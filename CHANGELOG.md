@@ -17,6 +17,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
   - **Upgrading:** a project whose every step is skipped (no code a step keys on, no tests yet) now fails on code changes until a step runs; docs-only changes still pass. `crew pr open` also refuses a `last-check.json` written by an older crew for a run that skipped every step.
 
 ### Fixed
+- A change can no longer switch a check step off by deleting the file the step keys on (`when_exists`). When that file exists on the base, the step fails and names the file; adding the file still turns the step on. Without a base, `crew check` says that it could not verify removals (#12).
 - `crew tick` no longer checks a PR against the PR's own `crew.config.json` when the base commit has none (it reports an error). A run that verified nothing, or deferred a step, is a failure on the machine doing the CI work (#10).
 
 ## [0.15.2] — 2026-11-28

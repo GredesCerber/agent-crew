@@ -141,11 +141,20 @@ export default {
     const id = Number(/^(?:crew|hk)\/(\d+)-/.exec(currentBranch(root))?.[1]) || null;
     const leaseCheck = deps.checkLease ?? checkLease;
     if (id) leaseCheck({ id, me: agentId() });
+    // The commit this change is compared with (#10, #12); null when unknown (no origin/main, no CREW_BASE_SHA).
+    const base = resolveBase(root, { base: baseArg });
     const results = [];
     let log = '';
     for (const s of steps) {
       // when_exists: the step only makes sense if that part of the project already exists (web/package.json etc.)
       if (s.when_exists && !existsSync(join(root, s.when_exists))) {
+        // #12: the file exists on the base, so this change removes it and the step would silently stop running.
+        // The check list comes from the base; the files that switch its steps on must not come off in the same change.
+        if (base && git(['cat-file', '-e', `${base}:${s.when_exists}`], { cwd: root, allowFail: true }).code === 0) {
+          results.push({ name: s.name, ok: false, exit: -1, switched_off: true, excerpt: `${s.when_exists} exists on the base (${base.slice(0, 7)}) but this change removes it, so step "${s.name}" would stop running. Restore ${s.when_exists}; if the step really has to go, a human removes it from crew.config.json → check first` });
+          if (s.stop_on_fail !== false) break;
+          continue;
+        }
         results.push({ name: s.name, ok: true, skipped: true, reason: `${s.when_exists} is missing`, exit: 0, excerpt: '' });
         continue;
       }
@@ -189,7 +198,6 @@ export default {
     const partial = !!only;
     const passedSteps = results.every((r) => r.ok) && results.length === steps.length;
     // What the run proved, against what changed since the base (#10): skipped steps prove nothing.
-    const base = partial ? null : resolveBase(root, { base: baseArg });
     const changed = partial ? null : changedFiles(root, base);
     const outcome = partial ? 'partial' : outcomeOf(results, { changed });
     // green = may be handed in: a full run of all config steps (`--only` does not unlock crew pr open) with a submittable outcome.
@@ -227,6 +235,7 @@ export default {
         next_actions: [
           ...leaseNote,
           ...(outcome === 'deferred' ? ['the PR can be opened: CI (or crew tick on a machine with the tool) runs the deferred steps; do not merge before they pass'] : []),
+          ...(!base && results.some((r) => r.skipped && /is missing$/.test(r.reason ?? '')) ? ['no base commit to compare with (no origin/main, no CREW_BASE_SHA): crew could not check that this change keeps every check step running; git fetch origin and run crew check again'] : []),
           ...(noTests.length ? [`no acceptance tests yet (${noTests.join(', ')}) — per AGENTS.md they are written in the task first commit`] : []),
           ...(partial ? ['crew check (full run)'] : dirty ? ['crew commit -m "..."', 'crew check (again, after the commit)', 'crew pr open'] : ['crew pr open']),
         ],
