@@ -228,7 +228,8 @@ export default {
       merged = mergeProtection(plan.at(-1).body, prot.data);
       plan.at(-1).body = merged.body;
       if (merged.kept.length) plan.at(-1).summary += `; kept from the existing rules: ${merged.kept.join(', ')}`;
-      if (local_checks) merged.warnings.push(`${branch} counts check and crew-guard from any source: keep crew tick running on a team machine, and run crew github setup --apply (without --local_checks) once GitHub Actions work again`);
+      // #11: say plainly what this mode gives up, so nobody mistakes it for a control
+      if (local_checks) merged.warnings.push(`${branch} counts check and crew-guard from any source: any token can post them, agent sessions included (they run with a human's gh login), so this is an honest-agent mode, not a control. Keep crew tick running on a team machine, watch crew digest for merges past the gates, and run crew github setup --apply (without --local_checks) once GitHub Actions work again`);
     }
 
     if (!apply) {

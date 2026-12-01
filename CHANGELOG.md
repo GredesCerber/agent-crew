@@ -6,6 +6,12 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Added
+- **Merges past the gates are reported (#11).** `crew digest` (a "Merged past the gates" section, last 7 days), `crew status` (counts) and `crew flow` list merged PRs in three groups, from timestamps and provenance:
+  - **red at merge:** a required `check` or `crew-guard` had already failed;
+  - **still running or missing at merge;**
+  - **not opened by `crew pr open`** (unless a human waived it).
+
+  Nothing is called an override, because GitHub does not record whether protection was on at the time. These views no longer use GitHub search, which can be unavailable for a repository while plain listing works. `crew github setup --local_checks` and `crew doctor` now say that in local-checks mode any token can post the required statuses, agent sessions included. README states the trust model.
 - **The captain sees where the project stands (#14).**
   - In discovery, `crew discover status` and `crew digest` name the first thing blocking the build phase and the next command that moves it. For example: create the research tasks with `crew discover plan --apply`; get the PRD onto main through a reviewed PR; then `crew kickoff --apply`.
   - Source code accumulating in `spikes/` during discovery is reported as possible workflow drift by `discover status`, `digest` and `doctor`. It is advisory only: it never blocks.

@@ -13,15 +13,30 @@ const HINT = {
   review: 'PRs wait for review and merge: run a reviewer (crew task next hands out reviews) and keep checks green; with Actions down, crew tick',
 };
 
+const nums = (xs) => xs.slice(0, 8).map((p) => `#${p.number}`).join(', ') + (xs.length > 8 ? ` +${xs.length - 8}` : '');
+
+/** One line on merges that went past the gates (#11), or null when there were none. */
+export function pastGatesLine(g, days) {
+  if (!g) return null;
+  const parts = [
+    g.red_at_merge.length ? `${g.red_at_merge.length} merged with a required check already red (${nums(g.red_at_merge)})` : null,
+    g.pending_at_merge.length ? `${g.pending_at_merge.length} merged while a required check was still running or missing (${nums(g.pending_at_merge)})` : null,
+    g.outside_crew.length ? `${g.outside_crew.length} not opened by crew pr open (${nums(g.outside_crew)})` : null,
+  ].filter(Boolean);
+  return parts.length ? `merged past the gates in ${days} days: ${parts.join('; ')}. Whether protection was on at the time is not recorded; crew digest lists who merged` : null;
+}
+
 /** The flow numbers for the last `days`, read from GitHub (j: gh → JSON, stubbed in tests). */
 export function flowFromGithub({ j = (args) => ghJson(args), now = Date.now(), days = 14 } = {}) {
-  const from = new Date(now - days * 86_400_000).toISOString().slice(0, 10);
+  // No --search: GitHub search can be unavailable for a repo while plain listing works (seen on a live project), so
+  // the newest merged PRs and closed issues are listed, and flow() keeps the ones inside the window by their dates.
   const prs = [
-    ...(j(['pr', 'list', '--state', 'merged', '--search', `merged:>=${from}`, '--limit', '300', '--json', 'number,createdAt,mergedAt,body,isDraft,state']) ?? []),
+    // mergedBy, statusCheckRollup, headRefOid and comments: which merges went past the gates (#11)
+    ...(j(['pr', 'list', '--state', 'merged', '--limit', '300', '--json', 'number,createdAt,mergedAt,mergedBy,body,isDraft,state,headRefOid,statusCheckRollup,comments']) ?? []),
     ...(j(['pr', 'list', '--state', 'open', '--limit', '100', '--json', 'number,createdAt,mergedAt,body,isDraft,state']) ?? []),
   ];
   const issues = [
-    ...(j(['issue', 'list', '--state', 'closed', '--search', `closed:>=${from}`, '--limit', '300', '--json', 'number,createdAt,closedAt,state,labels,comments']) ?? []),
+    ...(j(['issue', 'list', '--state', 'closed', '--limit', '300', '--json', 'number,createdAt,closedAt,state,labels,comments']) ?? []),
     ...(j(['issue', 'list', '--state', 'open', '--limit', '300', '--json', 'number,createdAt,closedAt,state,labels,comments']) ?? []),
   ];
   return flow({ issues, prs, now, days });
@@ -46,6 +61,7 @@ export default {
       next_actions: [
         ...(f.bottleneck ? [HINT[f.bottleneck]] : []),
         ...(f.bypassed.length ? [`${f.bypassed.length} merged PR(s) closed no task (${f.bypassed.slice(0, 8).map((n) => `#${n}`).join(', ')}): work went around crew, so nobody claimed, checked or reviewed it the crew way`] : []),
+        ...(pastGatesLine(f.past_gates, window) ? [pastGatesLine(f.past_gates, window)] : []),
         `work in progress now: ${Object.entries(f.wip).map(([k, v]) => `${k} ${v}`).join(', ')}`,
       ],
     };
