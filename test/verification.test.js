@@ -166,7 +166,7 @@ test('R4: crew tick fails closed: deferred is a failure on the checking machine,
   let seenBase;
   const deferred = checkPr(pr, '/repo', {
     git: gitWithBase, tmp, exists: () => false, post: () => {},
-    check: ({ base }) => { seenBase = base; return { status: 'warning', summary: 'Not run on this machine', artifacts: { outcome: 'deferred' } }; },
+    check: (opts, d) => { seenBase = d?.base; return { status: 'warning', summary: 'Not run on this machine', artifacts: { outcome: 'deferred' } }; },
   });
   assert.equal(deferred.state, 'failure', 'the machine doing CI work cannot defer to CI');
   assert.equal(seenBase, 'b0', 'crew check compares the PR with its base commit');

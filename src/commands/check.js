@@ -116,11 +116,10 @@ export default {
   name: 'check',
   summary: 'Run the checks (linter, types, tests) from crew.config.json',
   usesCwd: true,
-  args: [
-    { name: 'only', type: 'string', description: 'run only the step with this name' },
-    { name: 'base', type: 'string', description: 'the commit to compare with (default: CREW_BASE_SHA, else the merge base with origin/main)' },
-  ],
-  run({ only, cwd, base: baseArg }, deps = {}) {
+  args: [{ name: 'only', type: 'string', description: 'run only the step with this name' }],
+  // The base is never an argument: the agent being checked must not choose what it is compared with. crew tick passes
+  // the PR's base in deps (CLI and MCP calls cannot fill deps); CI uses CREW_BASE_SHA or the merge base with origin/main.
+  run({ only, cwd }, deps = {}) {
     const { config, root } = loadConfig(cwd);
     const all = config.check ?? [];
     const steps = all.filter((s) => !only || s.name === only);
@@ -142,7 +141,7 @@ export default {
     const leaseCheck = deps.checkLease ?? checkLease;
     if (id) leaseCheck({ id, me: agentId() });
     // The commit this change is compared with (#10, #12); null when unknown (no origin/main, no CREW_BASE_SHA).
-    const base = resolveBase(root, { base: baseArg });
+    const base = resolveBase(root, { base: deps.base });
     const results = [];
     let log = '';
     for (const s of steps) {

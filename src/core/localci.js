@@ -65,7 +65,7 @@ export function checkPr(pr, root, deps) {
       if (r.code !== 0) return result('failure', `dependencies: ${s.cwd}: ${s.run} failed`);
     }
     let env;
-    try { env = deps.check({ cwd: dir, base: pr.baseRefOid }); } catch (e) { env = { status: 'error', summary: String(e?.message ?? e) }; }
+    try { env = deps.check({ cwd: dir }, { base: pr.baseRefOid }); } catch (e) { env = { status: 'error', summary: String(e?.message ?? e) }; }
     if (env.status === 'error') return result('failure', `crew check: ${env.summary}`);
     // this machine is the CI: a step deferred for a missing tool, or a run that verified nothing, is not a pass (#10)
     const outcome = env.artifacts?.outcome;
