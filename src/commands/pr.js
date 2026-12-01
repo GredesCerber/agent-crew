@@ -208,7 +208,7 @@ export const prOpen = {
       '_(the agent fills this in: 2–5 bullets)_',
       '',
       '## Checks',
-      checkLine({ outcome, results: lc.results }, sha),
+      checkLine({ outcome, results: lc.results, uncovered: lc.uncovered }, sha),
       '',
       '## Review checklist (filled in by a reviewer from another vendor)',
       '- [ ] No behavioural regressions / demo path not broken',

@@ -2,7 +2,7 @@
 // the full log goes to .crew/logs/, the result to .crew/last-check.json (required by crew pr open).
 import { pruneLogs } from '../core/logs.js';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { ok, fail } from '../core/output.js';
 import { runShell, run, git, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
@@ -54,6 +54,32 @@ export function isFullRun(results = [], steps = []) {
 const NON_CODE_RE = /^(docs\/.+|.+\.(md|mdx|markdown|txt|rst)|LICENSE(\.\w+)?)$/i;
 export const isNonCode = (path) => NON_CODE_RE.test(String(path).replace(/\\/g, '/'));
 
+/** Executable source: what a check step has to look at for a change to count as checked (#13). Config and data are not. */
+const SOURCE_RE = /\.(m?[jt]sx?|c[jt]s|py|go|rs|java|kts?|rb|php|cs|swift|vue|svelte|sh)$/i;
+export const isSource = (path) => SOURCE_RE.test(String(path)) && !isNonCode(path);
+
+const normDir = (p) => String(p ?? '').replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/\/+$/, '').replace(/^\.$/, '');
+
+/**
+ * The part of the repo a step checks (#13): its cwd, else the folder of its when_exists file (the stack steps run
+ * `npm --prefix web` keyed on web/package.json), else its tests_dir, else the whole repo ('').
+ */
+export function stepScope(s = {}) {
+  if (s.cwd) return normDir(s.cwd);
+  if (s.when_exists) return normDir(posix.dirname(String(s.when_exists).replace(/\\/g, '/')));
+  if (s.tests_dir) return normDir(s.tests_dir);
+  return '';
+}
+
+/** Changed source files that no step which ran looks at (#13). [] without a base: #10's not_verified decides then. */
+export function uncoveredFiles(changed, steps = [], results = []) {
+  if (!changed) return [];
+  const ran = new Set(results.filter((r) => !r.skipped).map((r) => r.name));
+  const scopes = steps.filter((s) => ran.has(s.name)).map(stepScope);
+  if (scopes.includes('')) return [];
+  return changed.filter(isSource).filter((p) => !scopes.some((sc) => p === sc || p.startsWith(`${sc}/`)));
+}
+
 /** Outcomes that may be handed in (crew pr open): verified, nothing to verify, or deferred to CI by a missing tool. */
 export const SUBMITTABLE = ['pass', 'not_applicable', 'deferred'];
 
@@ -101,12 +127,12 @@ export function changedFiles(root, base, { sh = (args) => git(args, { cwd: root,
 const skipNote = (r) => `${r.name}${r.reason ? ` (${r.reason})` : ''}`;
 
 /** The "Checks" line of a PR body: what actually ran, never "green" for a run that verified nothing. */
-export function checkLine({ outcome, results = [] } = {}, sha = '') {
+export function checkLine({ outcome, results = [], uncovered = [] } = {}, sha = '') {
   const at = String(sha).slice(0, 7);
   const ran = results.filter((r) => !r.skipped).map((r) => r.name);
   const skipped = results.filter((r) => r.skipped).map(skipNote);
   const tail = `${skipped.length ? `; skipped: ${skipped.join(', ')}` : ''}`;
-  if (outcome === 'pass') return `- [x] crew check passed on ${at}: ran ${ran.join(', ')}${tail}`;
+  if (outcome === 'pass') return `- [x] crew check passed on ${at}: ran ${ran.join(', ')}${tail}${uncovered?.length ? `; not covered by any step: ${uncovered.slice(0, 10).join(', ')}${uncovered.length > 10 ? ` (+${uncovered.length - 10} more)` : ''}` : ''}`;
   if (outcome === 'not_applicable') return `- [x] crew check on ${at}: nothing to verify (only non-code files changed)${tail}`;
   if (outcome === 'deferred') return `- [ ] crew check on ${at}: not run on the author's machine: ${skipped.join(', ')}; CI must run it`;
   return `- [ ] crew check on ${at}: ${outcome ?? 'unknown'}${tail}`;
@@ -199,9 +225,11 @@ export default {
     // What the run proved, against what changed since the base (#10): skipped steps prove nothing.
     const changed = partial ? null : changedFiles(root, base);
     const outcome = partial ? 'partial' : outcomeOf(results, { changed });
+    // #13: changed code no step that ran looks at. Advisory in this release: named in the result and the PR body.
+    const uncovered = outcome === 'pass' ? uncoveredFiles(changed, all, results) : [];
     // green = may be handed in: a full run of all config steps (`--only` does not unlock crew pr open) with a submittable outcome.
     const green = !partial && isFullRun(results, all) && SUBMITTABLE.includes(outcome);
-    writeFileSync(join(root, '.crew', 'last-check.json'), JSON.stringify({ sha, dirty, green, partial, outcome, base, at: new Date().toISOString(), results }, null, 2));
+    writeFileSync(join(root, '.crew', 'last-check.json'), JSON.stringify({ sha, dirty, green, partial, outcome, base, ...(uncovered.length ? { uncovered } : {}), at: new Date().toISOString(), results }, null, 2));
 
     // On a task branch, check also counts as activity: we extend the lease (at most once per 5 minutes).
     const lease = id ? leaseCheck({ id, me: agentId() }) : null;
@@ -228,11 +256,14 @@ export default {
         : outcome === 'not_applicable' ? `Nothing to verify: ${changed?.length ? 'only non-code files changed' : 'no changes since the base'}`
           : outcome === 'deferred' ? 'Not run on this machine: a required tool is missing here; CI runs it'
             : 'All checks green';
-      return ok(`${headline} (${ran.length ? ran.join(', ') : 'ran: none'}${skipped.length ? `; skipped: ${skipped.join(', ')}` : ''})`, {
-        status: partial || outcome === 'deferred' || leaseNote.length ? 'warning' : 'success',
-        artifacts: { log: logPath, sha, partial, green, outcome, verified: outcome === 'pass', base, ...(lease ? { lease: lease.state } : {}) },
+      const notCovered = uncovered.length ? ` — not covered by any step: ${uncovered.slice(0, 5).join(', ')}${uncovered.length > 5 ? ` (+${uncovered.length - 5} more)` : ''}` : '';
+      const uncoveredDirs = [...new Set(uncovered.map((p) => posix.dirname(p)))].slice(0, 5);
+      return ok(`${headline} (${ran.length ? ran.join(', ') : 'ran: none'}${skipped.length ? `; skipped: ${skipped.join(', ')}` : ''})${notCovered}`, {
+        status: partial || outcome === 'deferred' || uncovered.length || leaseNote.length ? 'warning' : 'success',
+        artifacts: { log: logPath, sha, partial, green, outcome, verified: outcome === 'pass', base, ...(uncovered.length ? { uncovered } : {}), ...(lease ? { lease: lease.state } : {}) },
         next_actions: [
           ...leaseNote,
+          ...(uncovered.length ? [`changed code that no crew check step looks at (${uncoveredDirs.join(', ')}): a human adds a step for it to crew.config.json → check, e.g. { "name": "...", "run": "...", "cwd": "${uncoveredDirs[0]}" } (agents do not change that file). Reported now; it becomes a failure in a later release (#13)`] : []),
           ...(outcome === 'deferred' ? ['the PR can be opened: CI (or crew tick on a machine with the tool) runs the deferred steps; do not merge before they pass'] : []),
           ...(!base && results.some((r) => r.skipped && /is missing$/.test(r.reason ?? '')) ? ['no base commit to compare with (no origin/main, no CREW_BASE_SHA): crew could not check that this change keeps every check step running; git fetch origin and run crew check again'] : []),
           ...(noTests.length ? [`no acceptance tests yet (${noTests.join(', ')}) — per AGENTS.md they are written in the task first commit`] : []),
