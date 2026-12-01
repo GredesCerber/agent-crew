@@ -6,6 +6,10 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Added
+- **The captain sees where the project stands (#14).**
+  - In discovery, `crew discover status` and `crew digest` name the first thing blocking the build phase and the next command that moves it. For example: create the research tasks with `crew discover plan --apply`; get the PRD onto main through a reviewed PR; then `crew kickoff --apply`.
+  - Source code accumulating in `spikes/` during discovery is reported as possible workflow drift by `discover status`, `digest` and `doctor`. It is advisory only: it never blocks.
+  - Staying in discovery stays a legitimate choice, and the output says so. Nothing changes the phase or approves a plan on anyone's behalf.
 - `crew check` names changed code that no step which ran looks at, for example product code under `spikes/` when only the `web/` and `api/` steps run (#13).
   - A step's scope is its `cwd`, else the folder of its `when_exists` file, else its `tests_dir`, else the whole repo.
   - The run stays submittable with a warning, the files appear in the PR body, and the next action says which step a human should add.

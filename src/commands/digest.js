@@ -12,6 +12,8 @@ import { QUESTION_LABEL } from '../core/questions.js';
 import { digestModel, renderDigest, DIGEST_LABEL, DIGEST_TITLE } from '../core/digest.js';
 import { loadIdeas } from './idea.js';
 import { loadActingCaptain } from './captain.js';
+import { captainLifecycle } from './discover.js';
+import { phaseOf } from '../core/discovery.js';
 
 const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest';
 
@@ -63,7 +65,9 @@ export default {
     const { config, root } = deps.config ? { config: deps.config, root: '.' } : loadConfig();
     const data = deps.data ?? { ...githubData(root), acting: loadActingCaptain(root, config) };
     const now = deps.now ?? Date.now();
-    const model = digestModel({ ...data, config, now });
+    // #14: in discovery the phase line carries the blocker and the next command (tests pass data, so no lookup then)
+    const lc = deps.lifecycle !== undefined ? deps.lifecycle : deps.data || phaseOf(config) !== 'discovery' ? null : captainLifecycle(root, config);
+    const model = digestModel({ ...data, config, lifecycle: lc, now });
     const markdown = renderDigest(model, { now });
     let posted = null;
     if (post) {
