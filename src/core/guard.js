@@ -16,6 +16,7 @@ import { compareSemver } from './semver.js';
 import { isTrustedComment } from './issues.js';
 import { sameAgent, baseId } from './session.js';
 import { phaseProblems } from './discovery.js';
+import { scanPrFiles } from './secrets.js';
 
 const isBot = (c) => /\[bot\]$|^github-actions$/.test(c?.author?.login ?? '');
 
@@ -249,6 +250,16 @@ export function evaluateGuard({ files = [], body = '', issueBody = '', issueTrus
       rule: 'protected_paths',
       message: `the PR changes agent rules or CI (${protectedHits.join(', ')}): not allowed for agents; only the harness developer changes these`,
       files: protectedHits,
+    });
+  }
+  // #18: secrets at merge, the same check as crew commit, so a plain git commit + push cannot skip it. Never waivable;
+  // the message names the file and the kind of secret, never the value.
+  const secrets = scanPrFiles(files);
+  if (secrets.length) {
+    problems.push({
+      rule: 'secret_suspected',
+      message: `looks like secrets: ${secrets.map((s) => `${s.file} (${s.reason})`).join(', ')}. Remove them from the PR (secrets belong in .env, which is gitignored) and rotate any real key that was pushed`,
+      files: [...new Set(secrets.map((s) => s.file))],
     });
   }
   // The phase (crew.config.json from main): no product code during discovery, no spikes after it.

@@ -6,6 +6,10 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Added
+- **crew-guard scans the PR for secrets at merge (#18),** with the same rules as `crew commit`: `.env`, keys, credentials files, and token-shaped added lines.
+  - A plain `git commit` + push no longer skips the check.
+  - The new rule `secret_suspected` blocks and cannot be waived. It names the file and the kind of secret, never the value. Removed files and lines, and `.env.example` with empty values, are fine.
+  - The scanner moved to `src/core/secrets.js`; `crew commit` uses it unchanged.
 - **Merges past the gates are reported (#11).** `crew digest` (a "Merged past the gates" section, last 7 days), `crew status` (counts) and `crew flow` list merged PRs in three groups, from timestamps and provenance:
   - **red at merge:** a required `check` or `crew-guard` had already failed;
   - **still running or missing at merge;**

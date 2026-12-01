@@ -8,9 +8,12 @@ import { gh, ghJson, git } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
 import { evaluateGuard, pinnedVersion, linkedIssue, taskMarkers, GUARD_CONTEXT, PENDING_DIR } from '../core/guard.js';
 
-/** PR files from the GitHub API (with status and previous_filename; gh pr view does not return them). */
-function prFiles(pr, cwd) {
-  const out = gh(['api', '--paginate', `repos/{owner}/{repo}/pulls/${pr}/files`, '--jq', '.[] | {filename, status, previous_filename, additions, deletions, changes}'], { cwd }).stdout;
+/**
+ * PR files from the GitHub API (with status and previous_filename; gh pr view does not return them), and the patch so
+ * crew-guard can scan added lines for secrets (#18; GitHub leaves the patch out of very large files).
+ */
+export function prFiles(pr, cwd, fetch = gh) {
+  const out = fetch(['api', '--paginate', `repos/{owner}/{repo}/pulls/${pr}/files`, '--jq', '.[] | {filename, status, previous_filename, additions, deletions, changes, patch}'], { cwd }).stdout;
   return out.split('\n').filter(Boolean).map((l) => JSON.parse(l));
 }
 
