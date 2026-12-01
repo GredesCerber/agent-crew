@@ -17,7 +17,13 @@ A short survey of what already exists. Stars and activity come from third-party 
 - **MCP**: Codex reads the project `.codex/config.toml` (`[mcp_servers.<name>]` tables, secrets via `env_vars`) only in trusted projects; Claude Code uses `.mcp.json`.
 
 ## Conclusion
-We found no ready-made **cross-vendor team** solution: existing tools either target one vendor (CCPM) or orchestrate agents on a single machine. Our niche is a thin protocol on top of GitHub that any agent understands, plus protection against the usual failure modes of shared repos (rules, integration, a main branch that is always releasable).
+Superseded by [ADR 0001](adr/0001-agent-discipline-harness.md) and the [RFC #9 review](https://github.com/GredesCerber/agent-crew/issues/9#issuecomment-7319402667), which compares the 2026 projects at pinned revisions.
+
+This survey once said no cross-vendor team solution existed. That no longer holds:
+- CCPM is now an Agent Skill for many hosts;
+- chipping-orchestrator implements with one vendor and reviews with another over GitHub labels.
+
+What remains specific to agent-crew is a shared, cross-machine claim and lease protocol combined with a vendor-neutral merge-time rule check, with no daemon and no hosted service, used to enforce engineering discipline rather than to run more agents.
 
 ## Sources
 - https://github.com/automazeio/ccpm, https://hn.svelte.dev/item/44960594

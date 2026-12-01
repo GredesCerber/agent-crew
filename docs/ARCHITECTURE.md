@@ -1,5 +1,7 @@
 # Architecture
 
+What agent-crew is for, and the order in which it changes, are recorded in [ADR 0001](adr/0001-agent-discipline-harness.md): a vendor-neutral harness that enforces engineering discipline for coding agents programmatically. This file describes how it is built.
+
 ## Layers
 
 ```
