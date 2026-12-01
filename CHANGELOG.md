@@ -5,6 +5,12 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Added
+- **The captain sees where the project stands (#14).**
+  - In discovery, `crew discover status` and `crew digest` name the first thing blocking the build phase and the next command that moves it. For example: create the research tasks with `crew discover plan --apply`; get the PRD onto main through a reviewed PR; then `crew kickoff --apply`.
+  - Source code accumulating in `spikes/` during discovery is reported as possible workflow drift by `discover status`, `digest` and `doctor`. It is advisory only: it never blocks.
+  - Staying in discovery stays a legitimate choice, and the output says so. Nothing changes the phase or approves a plan on anyone's behalf.
+
 ### Changed
 - **A check that verified nothing is no longer green (#10).** `crew check` now reports what a run proved.
   - **Outcomes.**

@@ -83,10 +83,11 @@ test('crew discover plan: dry-run lists, --apply creates only the missing ones a
 });
 
 test('crew discover status: says what is left, or that kickoff may go', () => {
-  const left = cmd('discover status').run({}, { config: { phase: 'discovery' }, status: { ready: false, missing: ['research still open: #5'], done: { research: 0, of: 1, decisions: 0 } } });
+  const left = cmd('discover status').run({}, { config: { phase: 'discovery' }, spikes: [], status: { ready: false, missing: ['research still open: #5'], done: { research: 0, of: 1, decisions: 0 } } });
   assert.equal(left.status, 'warning');
-  assert.deepEqual(left.next_actions, ['research still open: #5']);
-  const done = cmd('discover status').run({}, { config: { phase: 'discovery' }, status: { ready: true, missing: [], done: { research: 1, of: 1, decisions: 2 } } });
+  assert.equal(left.next_actions[0], 'research still open: #5');
+  assert.ok(left.next_actions.some((a) => /staying in discovery is allowed/.test(a)), 'a long discovery stays a valid choice (#14)');
+  const done = cmd('discover status').run({}, { config: { phase: 'discovery' }, spikes: [], status: { ready: true, missing: [], done: { research: 1, of: 1, decisions: 2 } } });
   assert.match(done.next_actions[0], /crew kickoff --apply: it switches the phase to build/);
 });
 

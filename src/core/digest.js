@@ -15,7 +15,7 @@ const minsSince = (now, iso) => Math.max(0, Math.round((now - Date.parse(iso ?? 
 const names = (xs) => (xs ?? []).map((x) => x.name);
 
 /** -> { sections: [{ key, title, lines }], counts } (pure, no network). */
-export function digestModel({ issues = [], prs = [], questions = [], ideas = [], team = null, claimComments = {}, lastCommits = {}, acting = null, collaborators = [], config = {}, now = Date.now() } = {}) {
+export function digestModel({ issues = [], prs = [], questions = [], ideas = [], team = null, claimComments = {}, lastCommits = {}, acting = null, collaborators = [], config = {}, lifecycle = null, now = Date.now() } = {}) {
   const lease = config.lease_minutes ?? 45;
   const reviewWait = config.review?.fallback_minutes ?? 30;
   const st = (i) => labelValue(i, 'status');
@@ -86,6 +86,7 @@ export function digestModel({ issues = [], prs = [], questions = [], ideas = [],
   return {
     captain,
     phase: phaseOf(config),
+    lifecycle: lifecycle ?? null,
     sections,
     counts: { ready: ready.length, claimed: claimed.length, human: human.length + blocked.length, stale: stale.length, prs: prLines.length, questions: unanswered.length, ideas: ideaLines.length, idle: idle.length, newcomers: newcomers.length },
   };
@@ -99,7 +100,11 @@ export function renderDigest(model, { now = Date.now() } = {}) {
     `**${c.ready}** ready · **${c.claimed}** in progress · **${c.human}** need a human · **${c.stale}** stale · **${c.prs}** PRs waiting`, ''];
   // The issue is rewritten every 15 minutes: break @mentions (ours and any in titles) so nobody gets pinged each time.
   const quiet = (l) => l.replace(/@(?=[\w-])/g, '@​');
-  if (model.phase === 'discovery') out.push('**Phase:** discovery: research and decisions, no product code until the plan (`crew discover status`)', '');
+  if (model.phase === 'discovery') {
+    const lc = model.lifecycle;
+    out.push(`**Phase:** discovery: research and decisions, no product code until the plan. Next: ${lc?.next ?? '`crew discover status`'}${lc?.blocker ? `. Blocked by: ${lc.blocker}` : ''}`, '');
+    if (lc?.drift) out.push(`**Possible workflow drift:** ${lc.drift.replace(/^possible workflow drift: /, '')}`, '');
+  }
   const cap = model.captain;
   if (cap) out.push(quiet(cap.acting ? `**Captain:** @${cap.captain}; **acting now:** @${cap.acting.login} (${cap.acting.why === 'handoff' ? `handed over until ${cap.acting.until}` : 'the captain has been quiet, automatic fallback'})` : `**Captain:** @${cap.captain}`), '');
   for (const s of model.sections) out.push(`### ${s.title}`, ...(s.lines.length ? s.lines.map((l) => `- ${quiet(l)}`) : ['- none']), '');

@@ -14,6 +14,40 @@ export const SPIKES_DIR = 'spikes/';
 
 export const phaseOf = (config = {}) => (PHASES.includes(config.phase) ? config.phase : 'build');
 
+/** Executable source files (a spike that grows these may have become the product). */
+const SOURCE_FILE_RE = /\.(m?[jt]sx?|c[jt]s|py|go|rs|java|kts?|rb|php|cs|swift|vue|svelte|sh)$/i;
+
+/** The command or action that moves a discovery blocker (the strings exitCriteria returns). */
+const NEXT_FOR = [
+  [/research tasks not created/, 'crew discover plan --apply'],
+  [/research still open/, 'finish the research tasks (crew task next hands them out) or close the ones no longer needed'],
+  [/waiting for a human/, 'answer them: crew inbox, then crew answer <n>'],
+  [/exit criteria not checked/, 'check the exit criteria in docs/discovery.md (in a PR)'],
+  [/no decision recorded/, 'record what was decided in docs/decisions.md (in a PR)'],
+  [/PRD .*is not on main/, 'write docs/prd.md with crew-task blocks (skill crew-kickoff) and open a PR; an agent of another vendor reviews it'],
+  [/differs from the PRD on main/, 'git pull on main, or get the local changes to docs/prd.md reviewed in a PR'],
+];
+
+/**
+ * The captain's view of the lifecycle (#14), pure: the phase, the first thing blocking the build phase, the next valid
+ * command, and an advisory when spikes/ holds source code during discovery. It never changes the phase or approves:
+ * staying in discovery is a legitimate choice. status: exitCriteria() or null (not loaded); spikes: paths under spikes/.
+ */
+export function lifecycle({ config = {}, status = null, spikes = [] } = {}) {
+  const phase = phaseOf(config);
+  if (phase !== 'discovery') return { phase, blocker: null, next: null, drift: null, stay: null };
+  const blocker = status && !status.ready ? (status.missing[0] ?? null) : null;
+  const next = !status ? 'crew discover status'
+    : status.ready ? 'crew kickoff (show the plan), then crew kickoff --apply: it switches the phase to build'
+      : (NEXT_FOR.find(([re]) => re.test(blocker ?? ''))?.[1] ?? blocker);
+  const code = spikes.filter((p) => SOURCE_FILE_RE.test(p));
+  const folders = new Set(code.map((p) => String(p).replace(/\\/g, '/').split('/')[1]).filter(Boolean));
+  const drift = code.length
+    ? `possible workflow drift: ${code.length} source file(s) in ${folders.size} spike folder(s) while the project is in discovery. If this is research, keep going. If it has become the product, finish discovery (next: ${next}); until then crew check runs only the steps in crew.config.json, which may not cover spikes/`
+    : null;
+  return { phase, blocker, next, drift, stay: 'staying in discovery is allowed: nothing changes until the captain runs crew kickoff --apply' };
+}
+
 /**
  * crew-guard problems that come from the phase (pure). files: [{ filename, status, previous_filename }].
  * discovery: only docs/ (and spikes/) — product code waits for the approved plan.

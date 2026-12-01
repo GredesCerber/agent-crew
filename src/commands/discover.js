@@ -10,8 +10,17 @@ import { HUMAN_LABEL, QUESTION_LABEL } from '../core/questions.js';
 import { hasCaptainPowers } from '../core/captain.js';
 import { loadActingCaptain } from './captain.js';
 import {
-  RESEARCH_LABEL, DISCOVERY_DOC, DECISIONS_DOC, phaseOf, parseResearch, researchIdOf, researchTitle, researchBody, exitCriteria,
+  RESEARCH_LABEL, DISCOVERY_DOC, DECISIONS_DOC, phaseOf, parseResearch, researchIdOf, researchTitle, researchBody, exitCriteria, lifecycle, SPIKES_DIR,
 } from '../core/discovery.js';
+
+/** Tracked files under spikes/ (local git, no network). */
+export function spikeFiles(root) {
+  const r = git(['ls-files', SPIKES_DIR], { cwd: root, allowFail: true });
+  return r.code === 0 ? r.stdout.split('\n').map((s) => s.trim()).filter(Boolean) : [];
+}
+
+/** The captain's lifecycle view for this project (#14): discovery status from GitHub and main, spikes from git. */
+export const captainLifecycle = (root, config) => lifecycle({ config, status: loadDiscoveryStatus(root), spikes: spikeFiles(root) });
 
 const read = (root, rel) => (existsSync(join(root, rel)) ? readFileSync(join(root, rel), 'utf8') : '');
 const myLogin = () => {
@@ -114,14 +123,21 @@ const status = {
     const { config, root } = loaded;
     const s = deps.status ?? loadDiscoveryStatus(root);
     const phase = phaseOf(config);
+    // #14: the captain's next step, and an advisory when spikes/ grows source code during discovery
+    const lc = lifecycle({ config, status: s, spikes: deps.spikes ?? spikeFiles(root) });
+    const advice = phase === 'discovery' ? [...(lc.drift ? [lc.drift] : []), lc.stay] : [];
     const head = `Phase ${phase}: research ${s.done.research}/${s.done.of} done, ${s.done.decisions} decision(s) recorded`;
     if (s.ready) {
-      return ok(`${head}. Discovery is done`, {
-        artifacts: { phase, ...s },
-        next_actions: phase === 'discovery' ? ['crew kickoff (show the plan), then crew kickoff --apply: it switches the phase to build'] : ['nothing to do: the project is in the build phase'],
+      return ok(`${head}. Discovery is done${phase === 'discovery' ? `. Next: ${lc.next}` : ''}`, {
+        status: lc.drift ? 'warning' : 'success',
+        artifacts: { phase, ...s, lifecycle: lc },
+        next_actions: phase === 'discovery' ? [lc.next, ...advice] : ['nothing to do: the project is in the build phase'],
       });
     }
-    return warn(`${head}. Not done yet: ${s.missing.length} item(s)`, { artifacts: { phase, ...s }, next_actions: s.missing });
+    return warn(`${head}. Not done yet: ${s.missing.length} item(s)${phase === 'discovery' ? `. Next: ${lc.next}` : ''}`, {
+      artifacts: { phase, ...s, lifecycle: lc },
+      next_actions: [...s.missing, ...advice],
+    });
   },
 };
 

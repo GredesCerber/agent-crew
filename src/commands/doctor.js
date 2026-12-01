@@ -2,6 +2,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join, win32 } from 'node:path';
 import { worktreesRoot } from './task.js';
+import { spikeFiles } from './discover.js';
+import { phaseOf, lifecycle } from '../core/discovery.js';
 import { ok, fail } from '../core/output.js';
 import { run } from '../core/exec.js';
 import { loadConfig, agentId, HARNESS_ROOT } from '../core/config.js';
@@ -126,7 +128,10 @@ export default {
     if (rules.length) items.rules = rules;
     const paths = path ? pathRisk(root, { config }) : [];
     if (paths.length) items.paths = paths;
-    const notes = [...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
+    // #14: the project phase; in discovery, source code piling up in spikes/ is an advisory (local git only, no network)
+    if (path) items.phase = phaseOf(config);
+    const drift = items.phase === 'discovery' ? lifecycle({ config, spikes: spikeFiles(root) }).drift : null;
+    const notes = [...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
     return ok(notes.length ? `Environment OK, but ${notes.join('; ')}` : 'Environment ready', {
       status: notes.length ? 'warning' : 'success',
       artifacts: items,
