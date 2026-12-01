@@ -5,7 +5,7 @@ import { ok, fail } from '../core/output.js';
 import { git, gh, ghJson, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { viewIssue, setStatus, labelValue } from '../core/issues.js';
-import { WAIVABLE, waiveMarker, authorAgent, reviewMarker, reviewPolicy, vendorOf } from '../core/guard.js';
+import { WAIVABLE, waiveMarker, authorAgent, reviewMarker, reviewPolicy, vendorOf, commitWriters, reviewCountsNow } from '../core/guard.js';
 import { checkLease, leaseLostError } from '../core/lease.js';
 import { isFullRun, SUBMITTABLE, checkLine, resolveBase, changedFiles, isNonCode } from './check.js';
 import { sameAgent } from '../core/session.js';
@@ -80,13 +80,13 @@ export const prReview = {
     if (verdict === 'changes' && !note) {
       return fail('bad_input', 'changes requires --note with the specific fixes', { retry: `crew pr review ${pr} --verdict changes --note "1) ... 2) ..."` });
     }
-    const view = ghJson(['pr', 'view', String(pr), '--json', 'number,body,headRefOid,state,url,commits'], { cwd: root });
+    const view = ghJson(['pr', 'view', String(pr), '--json', 'number,body,headRefOid,state,url,commits,comments,createdAt'], { cwd: root });
     if (!view || view.state !== 'OPEN') {
       return fail('pr_not_open', `PR #${pr} is not open`, { retry: 'gh pr list', stop_when: 'PR is already merged or closed' });
     }
     const author = authorAgent(view.body);
     // A PR without an **Agent:** line (made outside crew, waived): its commits' Agent: trailers name who wrote it.
-    const writers = [author, ...(view.commits ?? []).map((c) => /^Agent:\s*(\S+)/m.exec(`${c.messageHeadline ?? ''}\n${c.messageBody ?? ''}`)?.[1])].filter(Boolean);
+    const writers = [author, ...commitWriters(view.commits)].filter(Boolean);
     if (writers.some((w) => sameAgent(w, me))) {
       return fail('self_review', `You wrote PR #${pr} yourself (${me}) — a review of your own work does not count`, {
         retry: 'crew task next or review someone else PR',
@@ -94,13 +94,13 @@ export const prReview = {
       });
     }
     const policy = reviewPolicy(config);
-    const sameVendor = !!author && vendorOf(author) === vendorOf(me);
     const sha = view.headRefOid;
     const head = verdict === 'approve' ? `✅ **Review by ${me}: OK to merge**` : `❌ **Review by ${me}: changes needed**`;
     const body = [reviewMarker({ verdict, agent: me, sha }), `${head} (commit ${sha.slice(0, 7)})`, '', safeText(note ?? '')].join('\n').trim() + '\n';
     gh(['pr', 'comment', String(pr), '--body', body], { cwd: root });
-    const notCounted = policy.require === 'other-vendor' && sameVendor;
-    return ok(`Review of PR #${pr} recorded: ${verdict}${notCounted ? ` (same vendor as the author — counts only if no reviewer from another vendor appears within ${policy.fallback_minutes} min)` : ''}`, {
+    // counted_now: the same decision crew-guard makes (#4), every writer and the fallback included
+    const notCounted = !reviewCountsNow({ comments: view.comments ?? [], headSha: sha, author, commits: view.commits ?? [], me, verdict, policy, prCreatedAt: view.createdAt, now: Date.now() });
+    return ok(`Review of PR #${pr} recorded: ${verdict}${notCounted ? ` (not counted yet: same vendor as a writer of this PR — it counts only if no reviewer from another vendor appears within ${policy.fallback_minutes} min)` :''}`, {
       status: notCounted ? 'warning' : 'success',
       artifacts: { pr, verdict, agent: me, sha, author, counted_now: !notCounted },
       next_actions: verdict === 'approve' ? [`crew guard --pr ${pr} (status)`, 'crew task next'] : ['the author applies the fixes and pushes; then a new review is needed', 'crew task next'],

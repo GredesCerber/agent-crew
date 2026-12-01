@@ -16,7 +16,7 @@ import { captainLifecycle } from './discover.js';
 import { phaseOf } from '../core/discovery.js';
 import { pastGates } from '../core/flow.js';
 
-const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest';
+const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
 const MERGED_FIELDS = 'number,mergedAt,mergedBy,body,headRefOid,statusCheckRollup,comments';
 /** How far back the digest looks for merges past the gates (#11). */
 export const GATES_DAYS = 7;

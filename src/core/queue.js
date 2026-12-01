@@ -1,7 +1,7 @@
 // What an agent should do next (pure functions, no network): merge a ready PR, review, take a task.
 // Used by crew task next and crew status. Without it PRs hang without review
 // and the whole queue waits behind the skeleton.
-import { authorAgent, linkedIssue, reviewPolicy, reviewState, vendorOf } from './guard.js';
+import { authorAgent, linkedIssue, reviewPolicy, reviewState, vendorOf, commitWriters } from './guard.js';
 import { labelValue, tierAllows } from './issues.js';
 import { sameAgent } from './session.js';
 
@@ -46,12 +46,15 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
     // PR from a fork (public repo): its text and diff are foreign, so we do not hand it to agents for review (prompt injection).
     if (pr.isCrossRepository) continue;
     const author = authorAgent(pr.body);
-    // mine (exact name) decides who gets the fix; own (any session of the same agent) decides who may not review it
+    // every writer, as crew-guard sees them (#4): the PR body author and the Agent: trailers of its commits
+    const authors = commitWriters(pr.commits);
+    const writers = [...new Set([author, ...authors].filter(Boolean))];
+    // mine (exact name) decides who gets the fix; own (any session of any writer) decides who may not review it
     const mine = !!author && author === me;
-    const own = !!author && sameAgent(author, me);
+    const own = writers.some((w) => sameAgent(w, me));
     const risk = riskOfPr(pr);
     const need = risk === 'high' ? policy.approvals_high : policy.approvals;
-    const rs = reviewState(pr.comments ?? [], { headSha: pr.headRefOid, author, prLogin: pr.author?.login ?? null, policy, prCreatedAt: pr.createdAt, now });
+    const rs = reviewState(pr.comments ?? [], { headSha: pr.headRefOid, author, authors, prLogin: pr.author?.login ?? null, policy, prCreatedAt: pr.createdAt, now });
     const age = Math.max(0, Math.round((now - Date.parse(pr.createdAt ?? '')) / 60000)) || 0;
     const checks = prChecks(pr);
     const conflict = String(pr.mergeable ?? '').toUpperCase() === 'CONFLICTING';
@@ -75,7 +78,7 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
     }
     const sha7 = String(pr.headRefOid ?? '').slice(0, 7);
     const reviewedHead = !!sha7 && (pr.comments ?? []).some((c) => new RegExp(`<!-- (?:crew|hk):review [^>]*agent=${esc(me)} [^>]*sha=${esc(sha7)}`).test(c.body ?? ''));
-    const counts = policy.require === 'other-agent' || rs.fallback || !author || vendorOf(author) !== vendorOf(me);
+    const counts = policy.require === 'other-agent' || rs.fallback || !writers.length || !writers.some((w) => vendorOf(w) === vendorOf(me));
     const authorIsReviewer = reviewers.some((r) => lc(r) === lc(pr.author?.login));
     const turn = isReviewer || !reviewers.length || authorIsReviewer || age >= policy.fallback_minutes;
     const why_not = own ? 'own PR' : reviewedHead ? 'already reviewed this commit' : !counts ? 'needs a reviewer from another vendor' : !turn ? `the team reviewer goes first (${reviewers.join(', ')})` : null;
