@@ -86,7 +86,7 @@ export default {
       gh(args, { cwd: root });
     }
 
-    const artifacts = { pr, sha: view.headRefOid, state: res.state, risk, problems: res.problems, review: res.review, author: res.author, issue: res.issue, reported: report, advisories: res.advisories, test_change_exception: res.test_change_exception };
+    const artifacts = { pr, sha: view.headRefOid, state: res.state, risk, problems: res.problems, review: res.review, author: res.author, issue: res.issue, reported: report, advisories: res.advisories, test_change_exception: res.test_change_exception, allowed_test_reductions: res.allowed_test_reductions };
     const advisoryActions = res.advisories.map(a => a.message);
     const exceptionNote = res.test_change_exception ? `; no test change: ${res.test_change_exception}` : '';
     if (res.state === 'failure') {

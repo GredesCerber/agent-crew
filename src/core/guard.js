@@ -211,6 +211,55 @@ const testPath = (path) => sourcePath(path) && (
   /^tests\/(?:acceptance|pending|e2e)\//i.test(path)
 );
 
+// #16: net line loss is a review signal, not proof that test coverage decreased.
+function configuredTest(path, config) {
+  if (testPath(path)) return true;
+  return (config.check ?? []).some(step => {
+    if (!step.tests_pattern) return false;
+    const dir = step.tests_dir ? norm(step.tests_dir).replace(/\/+$/, '') : '';
+    if (dir && dir !== '.' && !path.startsWith(dir + '/')) return false;
+    try { return new RegExp(step.tests_pattern).test(path.split('/').at(-1)); }
+    catch { return false; }
+  });
+}
+
+function reductionPermissions(body) {
+  const lines = String(body ?? '').split(/\r?\n/);
+  const start = lines.findIndex(l => /^#{1,6}\s+Changes acceptance\s*$/i.test(l));
+  if (start < 0) return [];
+  const entries = [];
+  for (const line of lines.slice(start + 1)) {
+    if (/^#{1,6}\s/.test(line)) break;
+    const value = line.trim().replace(/^[-*]\s+/, '').replace(/^\x60([^\x60]+)\x60$/, '$1');
+    if (value && !/\s/.test(value) && !value.includes('..') && !value.startsWith('/') && !value.startsWith('\\')) entries.push(norm(value));
+  }
+  return entries;
+}
+
+export function testReductionAdvisory(files, { config = {}, issueBody, issueTrusted, issue } = {}) {
+  const permissions = issue && issueTrusted ? reductionPermissions(issueBody) : [];
+  const reduced = [];
+  for (const f of files) {
+    const previous = norm(f.previous_filename ?? f.filename ?? '');
+    const current = norm(f.filename ?? '');
+    if (!configuredTest(previous, config)) continue;
+    if (previous.startsWith('tests/acceptance/') || previous.startsWith('tests/pending/')) continue;
+    if (f.status === 'removed' ||
+        (f.status === 'renamed' && !configuredTest(current, config)) ||
+        (f.status !== 'added' && Number(f.deletions ?? 0) > Number(f.additions ?? 0))) reduced.push(previous);
+  }
+  const paths = [...new Set(reduced)];
+  const allowed = paths.filter(path => permissions.some(p => p === path || (p.endsWith('/**') && path.startsWith(p.slice(0, -2)))));
+  const remaining = paths.filter(path => !allowed.includes(path));
+  return {
+    allowed,
+    advisory: remaining.length ? {
+      rule: 'tests_weakened', files: remaining,
+      message: 'Test files were removed, reduced or renamed outside test discovery. Inspect whether behavior coverage was lost; list intentional changes in the linked task Changes acceptance section.',
+    } : null,
+  };
+}
+
 export function testChangeAdvisory(files = [], { issueBody = '', issueTrusted = false, issueRisk, issue } = {}) {
   const code = [...new Set(files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean).map(norm))
     .filter(p => sourcePath(p) && !testPath(p)))];
@@ -242,7 +291,8 @@ export function evaluateGuard({ files = [], body = '', issueBody = '', issueTrus
   const problems = [];
   const issue = linkedIssue(body);
   const testChange = testChangeAdvisory(files, { issueBody, issueTrusted, issueRisk, issue });
-  const advisories = testChange.advisory ? [testChange.advisory] : [];
+  const reductions = testReductionAdvisory(files, { config, issueBody, issueTrusted, issue });
+  const advisories = [testChange.advisory, reductions.advisory].filter(Boolean);
   if (!issue) problems.push({ rule: 'closes', message: 'the PR description has no "Closes #N": a PR must close a task' });
   // The client-side version gate is missing from the very versions it targets, so CI checks the stamp too.
   // A crew PR (it has the **Agent:** line) with no stamp was opened by a crew older than the stamp itself.
@@ -348,6 +398,7 @@ export function evaluateGuard({ files = [], body = '', issueBody = '', issueTrus
     problems,
     advisories,
     test_change_exception: testChange.exception,
+    allowed_test_reductions: reductions.allowed,
     waived,
     issue,
     author,
