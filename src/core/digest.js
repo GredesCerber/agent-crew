@@ -15,7 +15,7 @@ const minsSince = (now, iso) => Math.max(0, Math.round((now - Date.parse(iso ?? 
 const names = (xs) => (xs ?? []).map((x) => x.name);
 
 /** -> { sections: [{ key, title, lines }], counts } (pure, no network). */
-export function digestModel({ issues = [], prs = [], questions = [], ideas = [], team = null, claimComments = {}, lastCommits = {}, acting = null, collaborators = [], config = {}, lifecycle = null, now = Date.now() } = {}) {
+export function digestModel({ issues = [], prs = [], questions = [], ideas = [], team = null, claimComments = {}, lastCommits = {}, acting = null, collaborators = [], config = {}, lifecycle = null, pastGates = null, now = Date.now() } = {}) {
   const lease = config.lease_minutes ?? 45;
   const reviewWait = config.review?.fallback_minutes ?? 30;
   const st = (i) => labelValue(i, 'status');
@@ -71,7 +71,15 @@ export function digestModel({ issues = [], prs = [], questions = [], ideas = [],
     idle.push(`@${m.login}: nothing in progress, ${waiting ? `${waiting} ready task(s) assigned` : 'no ready tasks assigned'}`);
   }
 
+  // #11: merges that went past the gates (from pastGates() in core/flow), shown only when there are some
+  const by = (p) => (p.mergedBy ? `, merged by @${p.mergedBy}` : '');
+  const gateLines = pastGates ? [
+    ...pastGates.red_at_merge.map((p) => `#${p.number} red at merge (${(p.contexts ?? []).join(', ')})${by(p)}`),
+    ...pastGates.pending_at_merge.map((p) => `#${p.number} still running or missing at merge (${[...(p.late ?? []), ...(p.missing ?? [])].join(', ')})${by(p)}`),
+    ...pastGates.outside_crew.map((p) => `#${p.number} not opened by crew pr open${by(p)}`),
+  ] : [];
   const sections = [
+    ...(gateLines.length ? [{ key: 'gates', title: 'Merged past the gates', lines: gateLines }] : []),
     { key: 'human', title: 'Needs a human', lines: [...human, ...blocked] },
     { key: 'stale', title: 'Stale leases', lines: stale },
     { key: 'prs', title: 'Pull requests', lines: prLines },
