@@ -42,10 +42,13 @@ test('aggregate: completion rate, checks per task, median claim->PR, top errors'
   assert.equal(codex.claims, 2);
   assert.equal(codex.prs, 1);
   assert.equal(codex.completion_rate, 0.5);
-  assert.equal(codex.retries_per_task, 1.5); // 2 checks for #1, 1 for #2
+  assert.equal(codex.retries_per_task, 0.5); // one rerun across two checked tasks
   assert.equal(codex.median_claim_to_pr_ms, 30 * 60_000);
   assert.equal(codex.check_failures, 2);
   assert.equal(claude.claims, 2); // a failed claim does not count
+  assert.equal(claude.prs, 2);
+  assert.equal(claude.submissions, 3);
+  assert.equal(claude.submission_rate, 1);
   assert.equal(claude.median_claim_to_pr_ms, 15 * 60_000); // median of 10 and 20 minutes
   assert.deepEqual(agg.top_errors, [{ code: 'ci_red', count: 2 }, { code: 'claim_conflict', count: 1 }]);
 });
@@ -144,4 +147,63 @@ test('crew metrics: an empty log -> warning, a bad --since -> bad_input; outside
   const bare = mkdtempSync(join(tmpdir(), 'crew-m3-'));
   crew(['metrics'], bare);
   assert.ok(!existsSync(join(bare, '.crew')));
+});
+
+
+test('one task with three submissions is one submitted task, not three completions (#8)', () => {
+  const a = aggregate([
+    ev('task claim', 'a', '10:00', { issue: 1 }),
+    ev('pr open', 'a', '10:10', { issue: 1 }),
+    ev('pr open', 'a', '10:20', { issue: 1 }),
+    ev('pr open', 'a', '10:30', { issue: 1, status: 'warning' }),
+  ]).agents[0];
+  assert.equal(a.claimed_tasks, 1);
+  assert.equal(a.submitted_tasks, 1);
+  assert.equal(a.submissions, 3);
+  assert.equal(a.submission_rate, 1);
+  assert.equal(a.completion_rate, 1); // deprecated alias, not acceptance
+  assert.equal(a.merged_tasks, null);
+  assert.equal(a.abandoned_tasks, null);
+  assert.equal(a.median_claim_to_pr_ms, 10 * 60_000);
+});
+
+test('release and reclaim reset check baseline and timing; missing history is explicit (#8)', () => {
+  const { agents: [a] } = aggregate([
+    ev('check', 'a', '09:00', { issue: 9 }),
+    ev('pr open', 'a', '09:05', { issue: 9 }),
+    ev('pr open', 'a', '09:10'),
+    ev('task claim', 'a', '10:00', { issue: 1 }),
+    ev('check', 'a', '10:05', { issue: 1 }),
+    ev('check', 'a', '10:10', { issue: 1 }),
+    ev('task release', 'a', '10:15', { issue: 1 }),
+    ev('task claim', 'a', '11:00', { issue: 1 }),
+    ev('check', 'a', '11:05', { issue: 1 }),
+    ev('pr open', 'a', '11:10', { issue: 1 }),
+    ev('task claim', 'a', '12:00', { issue: 2 }),
+  ]);
+  assert.equal(a.claims, 3);
+  assert.equal(a.claimed_tasks, 2);
+  assert.equal(a.submitted_tasks, 2);
+  assert.equal(a.submission_rate, 0.5);
+  assert.equal(a.unmatched_submissions, 2);
+  assert.equal(a.check_retries, 1);
+  assert.equal(a.unknown_check_runs, 1);
+  assert.equal(a.retries_per_task, 1);
+  assert.equal(a.released_without_submission, 1);
+  assert.equal(a.active_attempts, 1);
+  assert.equal(a.median_claim_to_pr_ms, 10 * 60_000);
+});
+
+test('different session logs do not fabricate a claim or a merge (#8)', () => {
+  const r = aggregate([
+    ev('task claim', 'codex/gpt@pc', '10:00', { issue: 1 }),
+    ev('check', 'codex/gpt@pc#2', '10:10', { issue: 1 }),
+    ev('pr open', 'codex/gpt@pc#2', '10:20', { issue: 1 }),
+  ]);
+  const a = r.agents.find(x => x.agent.endsWith('#2'));
+  assert.equal(a.submitted_tasks, 1);
+  assert.equal(a.submission_rate, null);
+  assert.equal(a.unmatched_submissions, 1);
+  assert.equal(a.unknown_check_runs, 1);
+  assert.equal(a.merged_tasks, null);
 });
