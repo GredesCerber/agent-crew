@@ -37,6 +37,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
   - **Upgrading:** a project whose every step is skipped (no code a step keys on, no tests yet) now fails on code changes until a step runs; docs-only changes still pass. `crew pr open` also refuses a `last-check.json` written by an older crew for a run that skipped every step.
 
 ### Fixed
+- Review submission accepts `--expected-head <full SHA>` and refuses stale reviewed heads before posting a verdict (#4). A push racing the comment can only leave a marker on the old SHA. The queue, worker and reviewer skill now carry the reviewed SHA; legacy invocations without it remain compatible but warn. This binds a declared revision, not proof that a reviewer actually inspected it.
 - **One review-eligibility decision (#4).**
   - Sessions and case variants of one reviewer (`codex/gpt@pc`, `codex/gpt@pc#2`, `Codex/GPT@PC`) are one principal: they fill one approval slot, and the principal's latest verdict wins.
   - The review queue now sees the Agent: trailers of a PR's commits, as crew-guard does. A commit writer is no longer offered the review, and a review by one is no longer counted there.
