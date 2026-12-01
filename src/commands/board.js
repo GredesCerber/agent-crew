@@ -27,7 +27,7 @@ import captainCmds, { loadActingCaptain } from './captain.js';
 import { loadDiscoveryStatus, mainDoc } from './discover.js';
 import { lastBranchCommitAt } from './task.js';
 
-const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest';
+const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
 const since = (days, now = Date.now()) => new Date(now - days * 86400000).toISOString().slice(0, 10);
 
 /** A list read through gh. A failed call throws, so the page says "could not load" instead of showing an empty list. */
