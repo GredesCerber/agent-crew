@@ -116,11 +116,10 @@ export default {
   name: 'check',
   summary: 'Run the checks (linter, types, tests) from crew.config.json',
   usesCwd: true,
-  args: [
-    { name: 'only', type: 'string', description: 'run only the step with this name' },
-    { name: 'base', type: 'string', description: 'the commit to compare with (default: CREW_BASE_SHA, else the merge base with origin/main)' },
-  ],
-  run({ only, cwd, base: baseArg }, deps = {}) {
+  args: [{ name: 'only', type: 'string', description: 'run only the step with this name' }],
+  // The base is never an argument: the agent being checked must not choose what it is compared with. crew tick passes
+  // the PR's base in deps (CLI and MCP calls cannot fill deps); CI uses CREW_BASE_SHA or the merge base with origin/main.
+  run({ only, cwd }, deps = {}) {
     const { config, root } = loadConfig(cwd);
     const all = config.check ?? [];
     const steps = all.filter((s) => !only || s.name === only);
@@ -189,7 +188,7 @@ export default {
     const partial = !!only;
     const passedSteps = results.every((r) => r.ok) && results.length === steps.length;
     // What the run proved, against what changed since the base (#10): skipped steps prove nothing.
-    const base = partial ? null : resolveBase(root, { base: baseArg });
+    const base = partial ? null : resolveBase(root, { base: deps.base });
     const changed = partial ? null : changedFiles(root, base);
     const outcome = partial ? 'partial' : outcomeOf(results, { changed });
     // green = may be handed in: a full run of all config steps (`--only` does not unlock crew pr open) with a submittable outcome.

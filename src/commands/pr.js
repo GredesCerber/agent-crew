@@ -7,7 +7,7 @@ import { loadConfig, agentId } from '../core/config.js';
 import { viewIssue, setStatus, labelValue } from '../core/issues.js';
 import { WAIVABLE, waiveMarker, authorAgent, reviewMarker, reviewPolicy, vendorOf } from '../core/guard.js';
 import { checkLease, leaseLostError } from '../core/lease.js';
-import { isFullRun, SUBMITTABLE, checkLine } from './check.js';
+import { isFullRun, SUBMITTABLE, checkLine, resolveBase, changedFiles, isNonCode } from './check.js';
 import { sameAgent } from '../core/session.js';
 import { safeText } from '../core/issues.js';
 import { REQUIRED_CHECKS } from './github.js';
@@ -134,11 +134,19 @@ export const prOpen = {
     const full = lc && isFullRun(lc.results ?? [], cfg.check ?? []);
     // What the run proved (#10). An older crew wrote no outcome and green:true for a run where every step was skipped.
     const outcome = lc && (lc.outcome ?? ((lc.results ?? []).some((r) => !r.ok) ? 'fail' : (lc.results ?? []).some((r) => !r.skipped) ? 'pass' : 'not_verified'));
-    if (!lc || !lc.green || lc.partial || !full || !SUBMITTABLE.includes(outcome) || lc.sha !== sha || lc.dirty) {
+    // "Nothing to verify" rests on the base the check compared with, which the agent being checked could have set
+    // (CREW_BASE_SHA). Compare with main again here, ignoring it: code changed means the check proved nothing.
+    let unverifiedCode = [];
+    if (outcome === 'not_applicable') {
+      const changed = changedFiles(root, resolveBase(root, { env: {} }));
+      unverifiedCode = changed === null ? ['(no origin/main to compare with: git fetch origin)'] : changed.filter((p) => !isNonCode(p));
+    }
+    if (!lc || !lc.green || lc.partial || !full || !SUBMITTABLE.includes(outcome) || unverifiedCode.length || lc.sha !== sha || lc.dirty) {
       return fail('check_required', 'No green full crew check for the current commit', {
         cause_hint: !lc ? 'crew check has not been run yet'
           : lc.partial ? 'the last run was partial (--only)'
           : outcome === 'not_verified' ? 'the last crew check verified nothing: no check step ran on this change (crew check says what to do)'
+          : unverifiedCode.length ? `the last crew check found nothing to verify, but compared with origin/main this change touches code: ${unverifiedCode.slice(0, 5).join(', ')}; run crew check without CREW_BASE_SHA`
           : !lc.green || !full ? 'the last check was red or did not run all crew.config.json steps'
           : 'there were changes after the check',
         retry: 'crew check',
