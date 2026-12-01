@@ -150,18 +150,23 @@ const median = (xs) => {
 const round = (x, d = 2) => (x == null ? null : Math.round(x * 10 ** d) / 10 ** d);
 
 /**
- * Pure aggregation of events per agent:
- *   completion_rate      successful `pr open` / successful `task claim`
- *   retries_per_task     average number of `check` runs per task (over tasks where check ran)
- *   median_claim_to_pr_ms median time from a successful claim to the first successful pr open on the same task
- * plus the top 5 error codes across all events.
+ * Local, possibly incomplete event history per exact agent/session ID.
+ * A successful pr open means submission, not acceptance. Old logs carry an
+ * issue number, not a PR identity or merge event; never infer those outcomes.
+ * Claims and submissions count events; task counts deduplicate known issues.
+ * Timing and retries require an observed claim in the same session.
  */
 export function aggregate(events) {
   const sorted = [...events].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const agents = new Map();
   const errors = new Map();
   const get = (id) => {
-    if (!agents.has(id)) agents.set(id, { claims: 0, prs: 0, checks: new Map(), check_failures: 0, claimedAt: new Map(), durations: [], errors: 0, events: 0 });
+    if (!agents.has(id)) agents.set(id, {
+      claims: 0, submissions: 0, unmatched_submissions: 0, tasks: new Map(),
+      checks: 0, check_failures: 0, check_retries: 0, unknown_check_runs: 0,
+      released_without_submission: 0, superseded_without_submission: 0,
+      durations: [], errors: 0, events: 0,
+    });
     return agents.get(id);
   };
   for (const e of sorted) {
@@ -173,36 +178,76 @@ export function aggregate(events) {
       const code = e.error_code ?? 'unknown';
       errors.set(code, (errors.get(code) ?? 0) + 1);
     }
+    const issue = Number(e.issue);
+    const knownIssue = Number.isSafeInteger(issue) && issue > 0;
+    if (knownIssue && !a.tasks.has(issue)) {
+      a.tasks.set(issue, { claimed: false, submitted: false, matched: false, checked: false, attempt: null });
+    }
+    const task = knownIssue ? a.tasks.get(issue) : null;
     if (e.command === 'task claim' && success) {
       a.claims++;
-      if (e.issue != null && !a.claimedAt.has(e.issue)) a.claimedAt.set(e.issue, Date.parse(e.at));
+      if (task) {
+        if (task.attempt && !task.attempt.submitted) a.superseded_without_submission++;
+        task.claimed = true;
+        task.attempt = { at: Date.parse(e.at), submitted: false, checks: 0 };
+      }
+    } else if (e.command === 'task release' && success) {
+      if (task?.attempt && !task.attempt.submitted) a.released_without_submission++;
+      if (task) task.attempt = null;
     } else if (e.command === 'pr open' && success) {
-      a.prs++;
-      const t0 = e.issue != null ? a.claimedAt.get(e.issue) : undefined;
-      if (t0 !== undefined) {
-        a.durations.push(Date.parse(e.at) - t0);
-        a.claimedAt.delete(e.issue); // a repeated pr open on the same task is not counted
+      a.submissions++;
+      if (task) task.submitted = true;
+      if (!task?.attempt) a.unmatched_submissions++;
+      else {
+        task.matched = true;
+        if (!task.attempt.submitted) {
+          const elapsed = Date.parse(e.at) - task.attempt.at;
+          if (Number.isFinite(elapsed) && elapsed >= 0) a.durations.push(elapsed);
+          task.attempt.submitted = true;
+        }
       }
     } else if (e.command === 'check') {
-      const key = e.issue ?? 'no task';
-      a.checks.set(key, (a.checks.get(key) ?? 0) + 1);
+      a.checks++;
       if (e.status === 'error') a.check_failures++;
+      if (!task?.attempt) a.unknown_check_runs++;
+      else {
+        task.checked = true;
+        if (task.attempt.checks++ > 0) a.check_retries++;
+      }
     }
   }
   const rows = [...agents.entries()]
     .map(([agent, a]) => {
-      const perTask = [...a.checks.entries()].filter(([k]) => k !== 'no task').map(([, n]) => n);
+      const tasks = [...a.tasks.values()];
+      const claimed = tasks.filter((t) => t.claimed).length;
+      const submitted = tasks.filter((t) => t.submitted).length;
+      const matched = tasks.filter((t) => t.matched).length;
+      const checked = tasks.filter((t) => t.checked).length;
+      const rate = claimed ? round(matched / claimed) : null;
       return {
         agent,
         events: a.events,
         errors: a.errors,
         claims: a.claims,
-        prs: a.prs,
-        completion_rate: a.claims ? round(a.prs / a.claims) : null,
-        checks: [...a.checks.values()].reduce((s, n) => s + n, 0),
+        claimed_tasks: claimed,
+        prs: submitted, // compatibility alias: known tasks submitted, not distinct PR identities
+        submitted_tasks: submitted,
+        submissions: a.submissions,
+        unmatched_submissions: a.unmatched_submissions,
+        submission_rate: rate,
+        completion_rate: rate, // deprecated compatibility alias; NOT accepted/merged completion
+        merged_tasks: null,
+        abandoned_tasks: null,
+        active_attempts: tasks.filter((t) => t.attempt && !t.attempt.submitted).length,
+        released_without_submission: a.released_without_submission,
+        superseded_without_submission: a.superseded_without_submission,
+        checks: a.checks,
         check_failures: a.check_failures,
-        retries_per_task: perTask.length ? round(perTask.reduce((s, n) => s + n, 0) / perTask.length) : null,
+        check_retries: a.check_retries,
+        unknown_check_runs: a.unknown_check_runs,
+        retries_per_task: checked ? round(a.check_retries / checked) : null,
         median_claim_to_pr_ms: median(a.durations),
+        claim_to_pr_samples: a.durations.length,
       };
     })
     .sort((x, y) => x.agent.localeCompare(y.agent));
