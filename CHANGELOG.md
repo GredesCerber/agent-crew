@@ -6,6 +6,10 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Added
+- **crew-guard scans the PR for secrets at merge (#18),** with the same rules as `crew commit`: `.env`, keys, credentials files, and token-shaped added lines.
+  - A plain `git commit` + push no longer skips the check.
+  - The new rule `secret_suspected` blocks and cannot be waived. It names the file and the kind of secret, never the value. Removed files and lines, and `.env.example` with empty values, are fine.
+  - The scanner moved to `src/core/secrets.js`; `crew commit` uses it unchanged.
 - **The captain sees where the project stands (#14).**
   - In discovery, `crew discover status` and `crew digest` name the first thing blocking the build phase and the next command that moves it. For example: create the research tasks with `crew discover plan --apply`; get the PRD onto main through a reviewed PR; then `crew kickoff --apply`.
   - Source code accumulating in `spikes/` during discovery is reported as possible workflow drift by `discover status`, `digest` and `doctor`. It is advisory only: it never blocks.

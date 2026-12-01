@@ -8,51 +8,10 @@ import { loadConfig, agentId } from '../core/config.js';
 import { checkLease, leaseLostError } from '../core/lease.js';
 import { issueFromBranch } from './pr.js';
 
-/** Files that are almost always secrets or dumps (by name). */
-const SECRET_FILES = [
-  [/(^|\/)\.env(\.[^/]*)?$/i, '.env file'],
-  [/\.(pem|key|p12|pfx|jks|keystore)$/i, 'key/certificate'],
-  [/(^|\/)id_(rsa|dsa|ecdsa|ed25519)(\.pub)?$/i, 'SSH key'],
-  [/(^|\/)(credentials|service[-_]?account|secrets?)[^/]*\.(json|ya?ml|toml)$/i, 'credentials file'],
-  [/\.(sqlite3?|db|dump)$/i, 'database / dump'],
-];
-const SECRET_FILE_OK = [/(^|\/)\.env\.(example|sample|template)$/i];
+import { scanStaged } from '../core/secrets.js';
 
-/** Lines that look like tokens and keys (in added diff lines). */
-const SECRET_TEXT = [
-  [/-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----/, 'private key'],
-  [/\bAKIA[0-9A-Z]{16}\b/, 'AWS access key'],
-  [/\bgh[pousr]_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{40,}\b/, 'GitHub token'],
-  [/\bsk-ant-[A-Za-z0-9_-]{20,}/, 'Anthropic API key'],
-  [/\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}/, 'OpenAI API key'],
-  [/\bxox[abposr]-[A-Za-z0-9-]{10,}/, 'Slack token'],
-  [/\bAIza[0-9A-Za-z_-]{35}\b/, 'Google API key'],
-];
-
-/**
- * Simple index check before committing (pure function).
- * names — paths from `git diff --cached --name-only`; diff — `git diff --cached -U0`.
- * → [{ file, reason }]
- */
-export function scanStaged(names = [], diff = '') {
-  const hits = [];
-  for (const f of names) {
-    const p = f.replace(/\\/g, '/');
-    if (SECRET_FILE_OK.some((re) => re.test(p))) continue;
-    const m = SECRET_FILES.find(([re]) => re.test(p));
-    if (m) hits.push({ file: p, reason: m[1] });
-  }
-  let file = null;
-  for (const line of diff.split(/\r?\n/)) {
-    if (line.startsWith('+++ ')) file = line.replace(/^\+\+\+ (b\/)?/, '');
-    // Template names are allowed, but their contents must still be scanned for credentials.
-    else if (line.startsWith('+') && file) {
-      const m = SECRET_TEXT.find(([re]) => re.test(line));
-      if (m && !hits.some((h) => h.file === file && h.reason === m[1])) hits.push({ file, reason: m[1] });
-    }
-  }
-  return hits;
-}
+// The scanner lives in core (crew-guard runs it on the PR at merge too, #18); re-exported for existing callers.
+export { scanStaged };
 
 export default {
   name: 'commit',
