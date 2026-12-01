@@ -126,11 +126,11 @@ test('init -> adapters --check -> check -> commit (no GitHub)', () => {
 
   // stack steps are skipped while web/ and api/ do not exist
   const skipped = crew(['check'], proj);
-  // nothing ran: not a failure, but not "green" either (a new user must not read it as "the code passes")
-  assert.equal(skipped.out.status, 'warning');
+  // nothing ran and crew cannot tell what changed (no origin/main): not verified, so not green and not submittable (#10)
+  assert.equal(skipped.out.status, 'error');
+  assert.equal(skipped.out.error.code, 'not_verified');
   assert.match(skipped.out.summary, /Nothing was verified.*skipped/);
-  assert.equal(skipped.out.artifacts.verified, false);
-  assert.equal(skipped.out.artifacts.green, true, 'crew pr open is still allowed on a fresh project');
+  assert.equal(skipped.out.error.artifacts?.verified ?? skipped.out.artifacts?.verified, false);
 
   // a red step -> ci_red with a recovery contract
   const cfgPath = join(proj, 'crew.config.json');

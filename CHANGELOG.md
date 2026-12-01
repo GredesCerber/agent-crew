@@ -5,6 +5,20 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- **A check that verified nothing is no longer green (#10).** `crew check` now reports what a run proved.
+  - **Outcomes.**
+    - `pass`: a step ran and none failed.
+    - `not_applicable`: nothing ran, and only docs changed since the base.
+    - `deferred`: nothing ran because a required tool is missing on this machine; CI runs the step.
+    - `not_verified`: nothing ran, and code changed or the base is unknown. This is an error with exit code 1: CI fails, `crew pr open` refuses, and `crew tick` posts a failure. Each skipped step says why, and the error says who adds a missing check step (a human: `crew.config.json` is protected).
+  - **The base** is `CREW_BASE_SHA` (CI), the PR's base (`crew tick`), or the merge base with `origin/main`. It is never a command-line argument, so the agent being checked cannot choose what it is compared with. `crew pr open` re-checks a "nothing to verify" result against `origin/main`.
+  - **The PR body** now lists the steps that ran and the ones skipped, instead of "crew check green".
+  - **Upgrading:** a project whose every step is skipped (no code a step keys on, no tests yet) now fails on code changes until a step runs; docs-only changes still pass. `crew pr open` also refuses a `last-check.json` written by an older crew for a run that skipped every step.
+
+### Fixed
+- `crew tick` no longer checks a PR against the PR's own `crew.config.json` when the base commit has none (it reports an error). A run that verified nothing, or deferred a step, is a failure on the machine doing the CI work (#10).
+
 ## [0.15.2] — 2026-11-28
 
 ### Fixed
