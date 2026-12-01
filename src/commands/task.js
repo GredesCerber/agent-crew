@@ -261,7 +261,7 @@ function teamFromPrd(root) {
 
 /** Open PRs with what the queue needs: body (author agent), comments (reviews), checks. */
 function openPrs(root) {
-  return ghJson(['pr', 'list', '--state', 'open', '--limit', '50', '--json', 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest'], { cwd: root, allowFail: true }) ?? [];
+  return ghJson(['pr', 'list', '--state', 'open', '--limit', '50', '--json', 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits'], { cwd: root, allowFail: true }) ?? [];
 }
 
 /**

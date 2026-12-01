@@ -14,7 +14,7 @@
 
 import { compareSemver } from './semver.js';
 import { isTrustedComment } from './issues.js';
-import { sameAgent } from './session.js';
+import { sameAgent, baseId } from './session.js';
 import { phaseProblems } from './discovery.js';
 import { scanPrFiles } from './secrets.js';
 
@@ -79,6 +79,27 @@ export function authorAgent(body = '') {
 
 /** Vendor from an agent id: claude/opus@petya -> claude. */
 export const vendorOf = (agent) => String(agent ?? '').split(/[/@]/)[0] || null;
+
+/** The reviewer principal behind an agent id: its sessions (#2) and case variants are one reviewer (#4). */
+export const principalOf = (agent) => baseId(agent).toLowerCase();
+
+/**
+ * Who wrote a PR's commits: their Agent: trailers. Accepts both shapes crew reads commits in: { agent } (crew guard,
+ * from the REST API and git interpret-trailers) and { messageHeadline, messageBody } (gh pr list / gh pr view).
+ */
+export function commitWriters(commits = []) {
+  return (commits ?? []).map((c) => c.agent ?? /^Agent:[ \t]*(\S[^\r\n]*)$/im.exec(`${c.messageHeadline ?? ''}\n${c.messageBody ?? ''}`)?.[1]?.trim() ?? null).filter(Boolean);
+}
+
+/**
+ * Would a verdict by `me` on this head count right now? The same decision crew-guard makes (#4): every writer (PR body
+ * author and commit writers), the vendor policy and its fallback. crew pr review reports it as counted_now.
+ */
+export function reviewCountsNow({ comments = [], headSha, author, commits = [], me, verdict, policy, prCreatedAt, now = Date.now() }) {
+  const mine = { body: reviewMarker({ verdict, agent: me, sha: headSha }), author: { login: null }, authorAssociation: 'MEMBER', createdAt: new Date(now).toISOString() };
+  const rs = reviewState([...comments, mine], { headSha, author, authors: commitWriters(commits), policy, prCreatedAt, now });
+  return (verdict === 'approve' ? rs.approvals : rs.changes).some((a) => principalOf(a) === principalOf(me));
+}
 
 /**
  * Which existing acceptance tests the task allows changing: the "Changes acceptance" section of the issue body.
@@ -147,7 +168,8 @@ export function reviewState(comments = [], { headSha, author, authors = [], prLo
     for (const m of String(c.body ?? '').matchAll(/<!-- (?:crew|hk):review((?: \w+=\S+)*) -->/g)) {
       const f = Object.fromEntries([...m[1].matchAll(/(\w+)=(\S+)/g)].map((x) => [x[1], x[2]]));
       if (!f.agent || !f.verdict || !f.sha) continue;
-      latest.set(f.agent, { agent: f.agent, verdict: f.verdict, sha: f.sha, at: c.createdAt });
+      // one principal per reviewer (#4): its sessions (claude@pc#2) and case variants share one slot, the latest verdict wins
+      latest.set(principalOf(f.agent), { agent: f.agent, verdict: f.verdict, sha: f.sha, at: c.createdAt });
     }
   }
   const onHead = [...latest.values()].filter((r) => headSha && r.sha.length >= 7 && headSha.startsWith(r.sha));

@@ -10,6 +10,12 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
   - A plain `git commit` + push no longer skips the check.
   - The new rule `secret_suspected` blocks and cannot be waived. It names the file and the kind of secret, never the value. Removed files and lines, and `.env.example` with empty values, are fine.
   - The scanner moved to `src/core/secrets.js`; `crew commit` uses it unchanged.
+- **Merges past the gates are reported (#11).** `crew digest` (a "Merged past the gates" section, last 7 days), `crew status` (counts) and `crew flow` list merged PRs in three groups, from timestamps and provenance:
+  - **red at merge:** a required `check` or `crew-guard` had already failed;
+  - **still running or missing at merge;**
+  - **not opened by `crew pr open`** (unless a human waived it).
+
+  Nothing is called an override, because GitHub does not record whether protection was on at the time. These views no longer use GitHub search, which can be unavailable for a repository while plain listing works. `crew github setup --local_checks` and `crew doctor` now say that in local-checks mode any token can post the required statuses, agent sessions included. README states the trust model.
 - **The captain sees where the project stands (#14).**
   - In discovery, `crew discover status` and `crew digest` name the first thing blocking the build phase and the next command that moves it. For example: create the research tasks with `crew discover plan --apply`; get the PRD onto main through a reviewed PR; then `crew kickoff --apply`.
   - Source code accumulating in `spikes/` during discovery is reported as possible workflow drift by `discover status`, `digest` and `doctor`. It is advisory only: it never blocks.
@@ -31,6 +37,10 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
   - **Upgrading:** a project whose every step is skipped (no code a step keys on, no tests yet) now fails on code changes until a step runs; docs-only changes still pass. `crew pr open` also refuses a `last-check.json` written by an older crew for a run that skipped every step.
 
 ### Fixed
+- **One review-eligibility decision (#4).**
+  - Sessions and case variants of one reviewer (`codex/gpt@pc`, `codex/gpt@pc#2`, `Codex/GPT@PC`) are one principal: they fill one approval slot, and the principal's latest verdict wins.
+  - The review queue now sees the Agent: trailers of a PR's commits, as crew-guard does. A commit writer is no longer offered the review, and a review by one is no longer counted there.
+  - `crew pr review` reports `counted_now` from the same decision as crew-guard, mixed writers and the fallback included.
 - A change can no longer switch a check step off by deleting the file the step keys on (`when_exists`). When that file exists on the base, the step fails and names the file; adding the file still turns the step on. Without a base, `crew check` says that it could not verify removals (#12).
 - `crew tick` no longer checks a PR against the PR's own `crew.config.json` when the base commit has none (it reports an error). A run that verified nothing, or deferred a step, is a failure on the machine doing the CI work (#10).
 

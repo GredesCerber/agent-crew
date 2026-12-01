@@ -14,8 +14,12 @@ import { loadIdeas } from './idea.js';
 import { loadActingCaptain } from './captain.js';
 import { captainLifecycle } from './discover.js';
 import { phaseOf } from '../core/discovery.js';
+import { pastGates } from '../core/flow.js';
 
-const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest';
+const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
+const MERGED_FIELDS = 'number,mergedAt,mergedBy,body,headRefOid,statusCheckRollup,comments';
+/** How far back the digest looks for merges past the gates (#11). */
+export const GATES_DAYS = 7;
 
 export const openQuestions = (root) =>
   ghJson(['issue', 'list', '--state', 'open', '--label', QUESTION_LABEL, '--limit', '100', '--json', 'number,title,body,labels,assignees,createdAt'], { cwd: root, allowFail: true }) ?? [];
@@ -34,6 +38,8 @@ export function githubData(root) {
   return {
     issues: listIssues({ limit: 500 }),
     prs: ghJson(['pr', 'list', '--state', 'open', '--limit', '50', '--json', PR_FIELDS], { cwd: root, allowFail: true }) ?? [],
+    // #11: the newest merges (no --search: GitHub search can be unavailable for a repo), filtered to the last week later
+    merged: ghJson(['pr', 'list', '--state', 'merged', '--limit', '100', '--json', MERGED_FIELDS], { cwd: root, allowFail: true }) ?? [],
     questions: openQuestions(root),
     ideas: loadIdeas(root),
     collaborators: (gh(['api', 'repos/{owner}/{repo}/collaborators', '--paginate', '--jq', '.[].login'], { cwd: root, allowFail: true }).stdout || '').split('\n').filter(Boolean),
@@ -67,7 +73,8 @@ export default {
     const now = deps.now ?? Date.now();
     // #14: in discovery the phase line carries the blocker and the next command (tests pass data, so no lookup then)
     const lc = deps.lifecycle !== undefined ? deps.lifecycle : deps.data || phaseOf(config) !== 'discovery' ? null : captainLifecycle(root, config);
-    const model = digestModel({ ...data, config, lifecycle: lc, now });
+    const gates = data.merged ? pastGates(data.merged, { since: now - GATES_DAYS * 86_400_000 }) : null;
+    const model = digestModel({ ...data, config, lifecycle: lc, pastGates: gates, now });
     const markdown = renderDigest(model, { now });
     let posted = null;
     if (post) {

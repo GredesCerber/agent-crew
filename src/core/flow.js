@@ -4,7 +4,40 @@
 //   review  PR opens → it merges (review, checks, the merge)
 // Lead time is created → merged. The bottleneck is the station with the longest median. Pure: data in, numbers out.
 import { parseMarkers } from './issues.js';
-import { linkedIssue } from './guard.js';
+import { linkedIssue, waivedRules } from './guard.js';
+
+/** The required contexts crew sets up on main (crew github setup): the Actions job `check` and the crew-guard status. */
+export const GATE_CONTEXTS = ['check', 'crew-guard'];
+const RED = ['FAILURE', 'ERROR', 'CANCELLED', 'TIMED_OUT', 'ACTION_REQUIRED', 'STARTUP_FAILURE'];
+const ctxName = (c) => c.name ?? c.context;
+const doneAt = (c) => Date.parse(c.completedAt ?? c.createdAt ?? '');
+
+/**
+ * Merged PRs that went past crew's gates (#11), from timestamps and provenance, never guessed (pure):
+ *   red_at_merge      a required context had already completed as a failure before the merge
+ *   pending_at_merge  a required context completed only after the merge, or never reported (only contexts the project uses)
+ *   outside_crew      not opened by crew pr open (no **Agent:** line, no crew:pr marker) and not waived by a human
+ * Whether branch protection was in force at the merge is not recorded here, so nothing is called an override.
+ * prs: [{ number, mergedAt, mergedBy:{login}, body, headRefOid, comments, statusCheckRollup }]
+ */
+export function pastGates(prs = [], { since = 0 } = {}) {
+  const merged = prs.filter((p) => p.mergedAt && Date.parse(p.mergedAt) >= since);
+  const used = GATE_CONTEXTS.filter((n) => merged.some((p) => (p.statusCheckRollup ?? []).some((c) => ctxName(c) === n)));
+  const out = { red_at_merge: [], pending_at_merge: [], outside_crew: [] };
+  for (const p of merged) {
+    const at = Date.parse(p.mergedAt);
+    const entry = { number: p.number, mergedAt: p.mergedAt, mergedBy: p.mergedBy?.login ?? null };
+    const ctx = (p.statusCheckRollup ?? []).filter((c) => used.includes(ctxName(c)));
+    const red = ctx.filter((c) => doneAt(c) <= at && RED.includes(String(c.conclusion ?? c.state ?? '').toUpperCase())).map(ctxName);
+    const late = ctx.filter((c) => !(doneAt(c) <= at)).map(ctxName);
+    const missing = used.filter((n) => !ctx.some((c) => ctxName(c) === n));
+    if (red.length) out.red_at_merge.push({ ...entry, contexts: red });
+    else if (late.length || missing.length) out.pending_at_merge.push({ ...entry, late, missing });
+    const viaCrew = /\*\*Agent:\*\*/.test(p.body ?? '') || /<!-- crew:pr version=/.test(p.body ?? '');
+    if (!viaCrew && !waivedRules(p.comments ?? [], p.headRefOid ?? '').has('not_crew_pr')) out.outside_crew.push(entry);
+  }
+  return out;
+}
 
 export const STATIONS = ['queue', 'build', 'review'];
 
@@ -64,6 +97,7 @@ export function flow({ issues = [], prs = [], now = Date.now(), days = 14 } = {}
     bottleneck: ranked[0] ?? null,
     wip,
     bypassed,
+    past_gates: pastGates(prs, { since }),
     items,
   };
 }

@@ -6,7 +6,7 @@ import { gh, ghJson } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
 import { prQueue } from '../core/queue.js';
 
-const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest';
+const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
 
 export default {
   name: 'merge-ready',
