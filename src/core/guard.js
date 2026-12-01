@@ -200,9 +200,49 @@ export const pinnedVersion = (spec = '') => /@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?
 // SemVer order: a release candidate is older than its release (0.13.0-rc.1 < 0.13.0)
 const older = (a, b) => compareSemver(a, b) === -1;
 
-export function evaluateGuard({ files = [], body = '', issueBody = '', issueTrusted = true, prLogin = null, requiredVersion = null, comments = [], commits = [], headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [] }) {
+/**
+ * #17 is an advisory about observable file changes, not proof of coverage or test quality.
+ * Follow the existing check source convention, with common native-language extensions.
+ * Tests are recognized by conventional filenames or dedicated acceptance/pending/e2e paths.
+ */
+const sourcePath = (path) => !/^docs\//i.test(path) && /\.(m?[jt]sx?|c[jt]s|py|go|rs|java|kts?|rb|php|cs|swift|vue|svelte|sh|c|cc|cpp|h|hpp)$/i.test(path);
+const testPath = (path) => sourcePath(path) && (
+  /(^|\/)(test_[^/]+\.py|[^/]+_test\.(py|go)|[^/]+\.(test|spec)\.[cm]?[jt]sx?|[^/]+(?:Test|Tests)\.(java|kt|cs|swift))$/i.test(path) ||
+  /^tests\/(?:acceptance|pending|e2e)\//i.test(path)
+);
+
+export function testChangeAdvisory(files = [], { issueBody = '', issueTrusted = false, issueRisk, issue } = {}) {
+  const code = [...new Set(files.flatMap(f => [f.filename, f.previous_filename].filter(Boolean).map(norm))
+    .filter(p => sourcePath(p) && !testPath(p)))];
+  if (!code.length) return { advisory: null, exception: null };
+  const hasTestChange = files.some(f => {
+    if (!f.filename || !testPath(norm(f.filename)) || f.status === 'removed') return false;
+    if (isPureMove(f)) return true;
+    if (f.status === 'added' || f.status === 'modified') return true;
+    if (f.status !== 'renamed') return false;
+    return (f.changes ?? ((f.additions ?? 0) + (f.deletions ?? 0))) > 0;
+  });
+  if (hasTestChange) return { advisory: null, exception: null };
+  if (issue && issueTrusted) {
+    const reason = /^[ \t]*(?:[-*][ \t]+)?No test change:[ \t]*(\S[^\r\n]*)$/im.exec(String(issueBody ?? ''))?.[1]?.trim();
+    if (reason) return { advisory: null, exception: reason };
+    if (issueRisk === 'low') return { advisory: null, exception: 'linked task is risk:low' };
+  }
+  return {
+    advisory: {
+      rule: 'no_tests_changed',
+      message: 'source files changed without an added or modified test file; check whether existing tests cover the change. If no test change is needed, record the reason on the linked task',
+      files: code,
+    },
+    exception: null,
+  };
+}
+
+export function evaluateGuard({ files = [], body = '', issueBody = '', issueTrusted = true, issueRisk = null, prLogin = null, requiredVersion = null, comments = [], commits = [], headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [] }) {
   const problems = [];
   const issue = linkedIssue(body);
+  const testChange = testChangeAdvisory(files, { issueBody, issueTrusted, issueRisk, issue });
+  const advisories = testChange.advisory ? [testChange.advisory] : [];
   if (!issue) problems.push({ rule: 'closes', message: 'the PR description has no "Closes #N": a PR must close a task' });
   // The client-side version gate is missing from the very versions it targets, so CI checks the stamp too.
   // A crew PR (it has the **Agent:** line) with no stamp was opened by a crew older than the stamp itself.
@@ -304,8 +344,10 @@ export function evaluateGuard({ files = [], body = '', issueBody = '', issueTrus
       : `waiting for review by ${who}: ${review.approvals.length}/${need}`) + (waived.length && !fail ? ` (waived: ${waived.join(', ')})` : '');
   return {
     state,
-    description: description.slice(0, 140),
+    description: (advisories.length && !fail ? `advisory: ${advisories.map(a => a.rule).join(', ')}; ${description}` : description).slice(0, 140),
     problems,
+    advisories,
+    test_change_exception: testChange.exception,
     waived,
     issue,
     author,

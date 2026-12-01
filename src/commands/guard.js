@@ -67,6 +67,7 @@ export default {
       commits,
       body: view.body,
       issueBody: issue?.body ?? '',
+      issueRisk: (issue?.labels ?? []).map(l => l.name ?? l).find(n => typeof n === 'string' && n.startsWith('risk:'))?.slice(5) ?? null,
       // the task text may relax the acceptance rule only if a team member wrote the issue (templates label anyone's issue)
       issueTrusted: issueNo ? ['OWNER', 'MEMBER', 'COLLABORATOR'].includes((gh(['api', `repos/{owner}/{repo}/issues/${issueNo}`, '--jq', '.author_association'], { cwd: root, allowFail: true }).stdout || '').trim()) : false,
       prLogin: view.author?.login ?? null,
@@ -85,7 +86,9 @@ export default {
       gh(args, { cwd: root });
     }
 
-    const artifacts = { pr, sha: view.headRefOid, state: res.state, risk, problems: res.problems, review: res.review, author: res.author, issue: res.issue, reported: report };
+    const artifacts = { pr, sha: view.headRefOid, state: res.state, risk, problems: res.problems, review: res.review, author: res.author, issue: res.issue, reported: report, advisories: res.advisories, test_change_exception: res.test_change_exception };
+    const advisoryActions = res.advisories.map(a => a.message);
+    const exceptionNote = res.test_change_exception ? `; no test change: ${res.test_change_exception}` : '';
     if (res.state === 'failure') {
       return fail('guard_failed', `PR #${pr}: ${res.problems.map((p) => p.message).join('; ')}`, {
         cause_hint: res.problems[0].message,
@@ -95,14 +98,15 @@ export default {
       });
     }
     if (res.state === 'pending') {
-      return warn(`PR #${pr}: ${res.description}`, {
+      return warn(`PR #${pr}: ${res.description}${exceptionNote}`, {
         artifacts,
-        next_actions: [`reviewer: skill crew-review → crew pr review ${pr} --verdict approve|changes --note "..."`],
+        next_actions: [...advisoryActions, `reviewer: skill crew-review → crew pr review ${pr} --verdict approve|changes --note "..."`],
       });
     }
-    return ok(`PR #${pr}: ${res.description}`, {
+    return ok(`PR #${pr}: ${res.description}${exceptionNote}`, {
+      status: res.advisories.length ? 'warning' : 'success',
       artifacts,
-      next_actions: risk === 'high' ? ['integrator merges first: gh pr merge <n> --merge --delete-branch'] : ['auto-merge will merge the PR itself'],
+      next_actions: [...advisoryActions, ...(risk === 'high' ? ['integrator merges first: gh pr merge <n> --merge --delete-branch'] : ['auto-merge will merge the PR itself'])],
     });
   },
 };
