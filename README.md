@@ -18,7 +18,7 @@ When several agents (and people) share one repository, the same problems show up
 - every vendor has its own instruction files, so the rules drift apart;
 - `main` is broken at the moment you need it working.
 
-agent-crew answers with a small protocol on top of GitHub, enforced by code and CI rather than by prose.
+agent-crew answers with a small protocol on top of GitHub, enforced by code and CI rather than by prose. What it enforces catches the mistakes of honest agents: it is not a security control against an agent that sets out to forge a review, or against an admin who merges past the checks. Such merges are not hidden: `crew digest`, `crew status` and `crew flow` list the PRs merged with a required check red or still running, and the ones not opened by `crew pr open`.
 
 ## What it consists of
 

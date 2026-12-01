@@ -41,6 +41,14 @@ const eol = (s) => String(s ?? '').replace(/\r\n/g, '\n');
  * CLAUDE.md's @AGENTS.md import), so without it agents work with no crew rules at all and nobody notices.
  * -> list of problems (empty = fine).
  */
+/**
+ * Required checks of main that accept a status from any source (app_id -1: crew github setup --local_checks). Any token
+ * can post them then, agent sessions included (#11). protection: the branch protection API object, or null.
+ */
+export function anySourceChecks(protection) {
+  return (protection?.required_status_checks?.checks ?? []).filter((c) => c.app_id === -1).map((c) => c.context);
+}
+
 export function agentRules(root, hosts = [], {
   exists = existsSync,
   read = (p) => readFileSync(p, 'utf8'),
@@ -131,7 +139,12 @@ export default {
     // #14: the project phase; in discovery, source code piling up in spikes/ is an advisory (local git only, no network)
     if (path) items.phase = phaseOf(config);
     const drift = items.phase === 'discovery' ? lifecycle({ config, spikes: spikeFiles(root) }).drift : null;
-    const notes = [...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
+    // #11: local-checks mode is an honest-agent mode, not a control: say so while it is on
+    const prot = path && items.gh_auth ? run('gh', ['api', 'repos/{owner}/{repo}/branches/main/protection'], { cwd: root, allowFail: true }) : null;
+    const open = prot?.code === 0 ? anySourceChecks((() => { try { return JSON.parse(prot.stdout); } catch { return null; } })()) : [];
+    if (open.length) items.local_checks = open;
+    const localChecksNote = open.length ? [`main accepts ${open.join(' and ')} from any source (crew github setup --local_checks): any token can post them, agent sessions included; crew digest lists merges past the gates; run crew github setup --apply without --local_checks once GitHub Actions work`] : [];
+    const notes = [...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
     return ok(notes.length ? `Environment OK, but ${notes.join('; ')}` : 'Environment ready', {
       status: notes.length ? 'warning' : 'success',
       artifacts: items,
