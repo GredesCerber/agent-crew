@@ -23,7 +23,7 @@ const PRS = [
   pr(2, { statusCheckRollup: [run('check', 'FAILURE', T(10)), status('crew-guard', 'SUCCESS', T(12))] }),
   pr(3, { statusCheckRollup: [run('check', 'SUCCESS', T(40)), status('crew-guard', 'SUCCESS', T(12))] }), // finished after the merge
   pr(4, { body: 'quick fix from a cloud session' }), // not opened by crew pr open
-  pr(5, { body: 'made outside crew', comments: [{ author: { login: 'owner' }, authorAssociation: 'OWNER', body: waiveMarker({ rule: 'not_crew_pr', sha: 'h5' }) }] }),
+  pr(5, { body: 'made outside crew', comments: [{ author: { login: 'owner' }, authorAssociation: 'OWNER', body: waiveMarker({ rule: 'not_crew_pr', sha: `h5${'0'.repeat(38)}` }) }] }),
   pr(6, { mergedAt: '2026-10-01T00:00:00Z', statusCheckRollup: [run('check', 'FAILURE', '2026-09-30T00:00:00Z')] }), // before the window
   pr(7, { statusCheckRollup: [run('check', 'SUCCESS', T(10))] }), // crew-guard never reported, while the project uses it
 ];
@@ -61,6 +61,13 @@ test('crew digest: a "Merged past the gates" section only when there is somethin
   assert.match(md, /#4 .*not opened by crew pr open/);
   const clean = renderDigest(digestModel({ config: {}, pastGates: pastGates([pr(1)], { since: SINCE }) }), { now: 0 });
   assert.doesNotMatch(clean, /Merged past the gates/);
+});
+
+test('crew doctor: required checks that accept any source (local-checks mode) are named', async () => {
+  const { anySourceChecks } = await import('../src/commands/doctor.js');
+  assert.deepEqual(anySourceChecks({ required_status_checks: { checks: [{ context: 'check', app_id: -1 }, { context: 'crew-guard', app_id: -1 }] } }), ['check', 'crew-guard']);
+  assert.deepEqual(anySourceChecks({ required_status_checks: { checks: [{ context: 'check', app_id: 15368 }] } }), []);
+  assert.deepEqual(anySourceChecks(null), [], 'no protection or no access: nothing to say');
 });
 
 test('crew github setup --local_checks says the statuses become writable by any token, agent sessions included', () => {
