@@ -50,12 +50,77 @@ export function isFullRun(results = [], steps = []) {
   return steps.length > 0 && steps.every((s) => names.has(s.name)) && results.every((r) => r.ok);
 }
 
+/** Changed paths that need no code verification: documentation and plain text. */
+const NON_CODE_RE = /^(docs\/.+|.+\.(md|mdx|markdown|txt|rst)|LICENSE(\.\w+)?)$/i;
+export const isNonCode = (path) => NON_CODE_RE.test(String(path).replace(/\\/g, '/'));
+
+/** Outcomes that may be handed in (crew pr open): verified, nothing to verify, or deferred to CI by a missing tool. */
+export const SUBMITTABLE = ['pass', 'not_applicable', 'deferred'];
+
+/**
+ * What a full run proved (#10). Skipped steps prove nothing, so "no step failed" is not enough.
+ *   fail            a step failed
+ *   pass            at least one step ran, none failed
+ *   not_applicable  nothing ran, and only non-code files changed since the base (or nothing changed)
+ *   deferred        nothing ran here because a required tool is missing on this machine; CI runs it (in CI it fails)
+ *   not_verified    nothing ran, and code changed or the base is unknown
+ * changed: the paths changed since the base, or null when the base is unknown.
+ */
+export function outcomeOf(results = [], { changed = null, ci = !!process.env.CI } = {}) {
+  if (results.some((r) => !r.ok)) return 'fail';
+  if (results.some((r) => !r.skipped)) return 'pass';
+  if (changed && changed.every(isNonCode)) return 'not_applicable';
+  if (!ci && results.some((r) => r.missing_tools?.length)) return 'deferred';
+  return 'not_verified';
+}
+
+/**
+ * The commit this change is compared with: an explicit base (crew tick passes the PR's base), CREW_BASE_SHA, else the
+ * merge base with origin/main (in CI after actions/checkout with fetch-depth 0, on a team machine after a fetch). null when unknown.
+ */
+export function resolveBase(root, { base, env = process.env, sh = (args) => git(args, { cwd: root, allowFail: true }) } = {}) {
+  const want = base || env.CREW_BASE_SHA;
+  if (want) {
+    const r = sh(['rev-parse', '--verify', '--quiet', `${want}^{commit}`]);
+    return r.code === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+  }
+  const mb = sh(['merge-base', 'HEAD', 'origin/main']);
+  return mb.code === 0 && mb.stdout.trim() ? mb.stdout.trim() : null;
+}
+
+/** Paths that differ between the base and the working tree, committed or not, untracked included. null without a base. */
+export function changedFiles(root, base, { sh = (args) => git(args, { cwd: root, allowFail: true }) } = {}) {
+  if (!base) return null;
+  const diff = sh(['diff', '--name-only', base]);
+  if (diff.code !== 0) return null;
+  const untracked = sh(['ls-files', '--others', '--exclude-standard']);
+  const lines = `${diff.stdout}\n${untracked.code === 0 ? untracked.stdout : ''}`.split('\n').map((s) => s.trim()).filter(Boolean);
+  return [...new Set(lines)];
+}
+
+const skipNote = (r) => `${r.name}${r.reason ? ` (${r.reason})` : ''}`;
+
+/** The "Checks" line of a PR body: what actually ran, never "green" for a run that verified nothing. */
+export function checkLine({ outcome, results = [] } = {}, sha = '') {
+  const at = String(sha).slice(0, 7);
+  const ran = results.filter((r) => !r.skipped).map((r) => r.name);
+  const skipped = results.filter((r) => r.skipped).map(skipNote);
+  const tail = `${skipped.length ? `; skipped: ${skipped.join(', ')}` : ''}`;
+  if (outcome === 'pass') return `- [x] crew check passed on ${at}: ran ${ran.join(', ')}${tail}`;
+  if (outcome === 'not_applicable') return `- [x] crew check on ${at}: nothing to verify (only non-code files changed)${tail}`;
+  if (outcome === 'deferred') return `- [ ] crew check on ${at}: not run on the author's machine: ${skipped.join(', ')}; CI must run it`;
+  return `- [ ] crew check on ${at}: ${outcome ?? 'unknown'}${tail}`;
+}
+
 export default {
   name: 'check',
   summary: 'Run the checks (linter, types, tests) from crew.config.json',
   usesCwd: true,
-  args: [{ name: 'only', type: 'string', description: 'run only the step with this name' }],
-  run({ only, cwd }, deps = {}) {
+  args: [
+    { name: 'only', type: 'string', description: 'run only the step with this name' },
+    { name: 'base', type: 'string', description: 'the commit to compare with (default: CREW_BASE_SHA, else the merge base with origin/main)' },
+  ],
+  run({ only, cwd, base: baseArg }, deps = {}) {
     const { config, root } = loadConfig(cwd);
     const all = config.check ?? [];
     const steps = all.filter((s) => !only || s.name === only);
@@ -81,7 +146,7 @@ export default {
     for (const s of steps) {
       // when_exists: the step only makes sense if that part of the project already exists (web/package.json etc.)
       if (s.when_exists && !existsSync(join(root, s.when_exists))) {
-        results.push({ name: s.name, ok: true, skipped: true, exit: 0, excerpt: '' });
+        results.push({ name: s.name, ok: true, skipped: true, reason: `${s.when_exists} is missing`, exit: 0, excerpt: '' });
         continue;
       }
       // requires: tools the step needs (e.g. docker). At the hackathon a Docker test in main blocked every
@@ -92,7 +157,7 @@ export default {
           results.push({ name: s.name, ok: false, exit: -1, missing_tools: missing, excerpt: `CI is missing required tools: ${missing.join(', ')}` });
           if (s.stop_on_fail !== false) break;
         } else {
-          results.push({ name: s.name, ok: true, skipped: true, missing_tools: missing, exit: 0, excerpt: '' });
+          results.push({ name: s.name, ok: true, skipped: true, missing_tools: missing, reason: `needs ${missing.join(', ')}: skipped here, CI runs it`, exit: 0, excerpt: '' });
         }
         continue;
       }
@@ -101,7 +166,7 @@ export default {
       // An agent cannot delete existing acceptance tests — crew-guard catches that.
       const tests = s.tests_dir ? countTests(join(root, s.tests_dir), s.tests_pattern) : null;
       if (s.tests_dir && tests === 0) {
-        results.push({ name: s.name, ok: true, skipped: true, no_tests: true, exit: 0, excerpt: '' });
+        results.push({ name: s.name, ok: true, skipped: true, no_tests: true, reason: `no tests yet in ${s.tests_dir}`, exit: 0, excerpt: '' });
         continue;
       }
       const timeout_s = Number(s.timeout_s) > 0 ? Number(s.timeout_s) : DEFAULT_TIMEOUT_S;
@@ -123,9 +188,13 @@ export default {
     const dirty = git(['status', '--porcelain'], { cwd: root, allowFail: true }).stdout !== '';
     const partial = !!only;
     const passedSteps = results.every((r) => r.ok) && results.length === steps.length;
-    // green — only a full run of all config steps: `--only` does not unlock crew pr open.
-    const green = !partial && isFullRun(results, all);
-    writeFileSync(join(root, '.crew', 'last-check.json'), JSON.stringify({ sha, dirty, green, partial, at: new Date().toISOString(), results }, null, 2));
+    // What the run proved, against what changed since the base (#10): skipped steps prove nothing.
+    const base = partial ? null : resolveBase(root, { base: baseArg });
+    const changed = partial ? null : changedFiles(root, base);
+    const outcome = partial ? 'partial' : outcomeOf(results, { changed });
+    // green = may be handed in: a full run of all config steps (`--only` does not unlock crew pr open) with a submittable outcome.
+    const green = !partial && isFullRun(results, all) && SUBMITTABLE.includes(outcome);
+    writeFileSync(join(root, '.crew', 'last-check.json'), JSON.stringify({ sha, dirty, green, partial, outcome, base, at: new Date().toISOString(), results }, null, 2));
 
     // On a task branch, check also counts as activity: we extend the lease (at most once per 5 minutes).
     const lease = id ? leaseCheck({ id, me: agentId() }) : null;
@@ -133,19 +202,31 @@ export default {
 
     if (passedSteps) {
       const ran = results.filter((r) => !r.skipped).map((r) => r.name);
-      const skipped = results.filter((r) => r.skipped).map((r) => (r.no_tests ? `${r.name} (no tests yet)` : r.missing_tools ? `${r.name} (needs ${r.missing_tools.join(', ')}: skipped here, CI runs it)` : r.name));
+      const skipped = results.filter((r) => r.skipped).map(skipNote);
       const noTests = results.filter((r) => r.no_tests).map((r) => r.name);
-      // Every step skipped (a fresh project, no tests yet): nothing failed, but nothing was verified either. Say so
-      // instead of "green", so nobody reads it as "the code passes".
-      const nothingRan = !ran.length;
+      // Every step skipped and code changed (or the base is unknown): nothing failed, but nothing was verified either.
+      // That is not green: CI fails and crew pr open refuses (#10), with what to do next.
+      if (outcome === 'not_verified') {
+        const code = (changed ?? []).filter((p) => !isNonCode(p));
+        return fail('not_verified', `Nothing was verified: no check step ran (skipped: ${skipped.join(', ')})`, {
+          cause_hint: changed === null
+            ? 'crew cannot tell what changed: there is no base commit to compare with (no origin/main, no CREW_BASE_SHA), and a run where every step was skipped proves nothing'
+            : `code changed (${code.slice(0, 5).join(', ')}${code.length > 5 ? `, +${code.length - 5} more` : ''}) but no check step ran on it`,
+          retry: 'make a step run: write the acceptance tests of your task (tests_dir) or the code a step keys on (when_exists); if no step covers this code, a human adds one to crew.config.json → check (agents do not change it); then crew check again',
+          stop_when: 'no step can cover this change: crew ask <area> --human --text "no crew check step runs <path>" and wait; never open a PR that verified nothing',
+          artifacts: { log: logPath, sha, outcome, green: false, verified: false, base, skipped, ...(code.length ? { unverified_code: code.slice(0, 50) } : {}) },
+        });
+      }
       const headline = partial ? `Step ${only} is green (partial run — crew pr open needs a full crew check)`
-        : nothingRan ? 'Nothing was verified: every check step was skipped' : 'All checks green';
+        : outcome === 'not_applicable' ? `Nothing to verify: ${changed?.length ? 'only non-code files changed' : 'no changes since the base'}`
+          : outcome === 'deferred' ? 'Not run on this machine: a required tool is missing here; CI runs it'
+            : 'All checks green';
       return ok(`${headline} (${ran.length ? ran.join(', ') : 'ran: none'}${skipped.length ? `; skipped: ${skipped.join(', ')}` : ''})`, {
-        status: partial || nothingRan || leaseNote.length ? 'warning' : 'success',
-        artifacts: { log: logPath, sha, partial, green, verified: !nothingRan, ...(lease ? { lease: lease.state } : {}) },
+        status: partial || outcome === 'deferred' || leaseNote.length ? 'warning' : 'success',
+        artifacts: { log: logPath, sha, partial, green, outcome, verified: outcome === 'pass', base, ...(lease ? { lease: lease.state } : {}) },
         next_actions: [
           ...leaseNote,
-          ...(nothingRan && !partial ? ['nothing ran: add tests (and code) for at least one step in crew.config.json → checks, then crew check again'] : []),
+          ...(outcome === 'deferred' ? ['the PR can be opened: CI (or crew tick on a machine with the tool) runs the deferred steps; do not merge before they pass'] : []),
           ...(noTests.length ? [`no acceptance tests yet (${noTests.join(', ')}) — per AGENTS.md they are written in the task first commit`] : []),
           ...(partial ? ['crew check (full run)'] : dirty ? ['crew commit -m "..."', 'crew check (again, after the commit)', 'crew pr open'] : ['crew pr open']),
         ],

@@ -265,7 +265,7 @@ Claude's code is reviewed by Codex or Antigravity (Gemini), and the other way ro
 |---|---|
 | `crew task next [--area web] [--tier low] [--wait 20]` | the next item for you: own PR to fix, a question to answer or an answer to read, your unfinished task (`resume`), a PR to merge, a review, or a free task for your area and model tier; with `--wait N` it polls once a minute for up to N minutes when idle (the in-chat loop for Codex) |
 | `crew task claim <id>` | take a task: label, lease, branch `crew/<id>-...`, separate worktree |
-| `crew check` | run lint/types/tests from `crew.config.json`; short error summary, full log in `.crew/logs/`; each step has `timeout_s` (default 600), a hung step is killed and yields `ci_red` |
+| `crew check` | run lint/types/tests from `crew.config.json`; short error summary, full log in `.crew/logs/`; each step has `timeout_s` (default 600), a hung step is killed and yields `ci_red`. Skipped steps prove nothing: `not_verified` when no step ran and code changed (or the base is unknown) fails like a red check; `not_applicable` when only docs changed; `deferred` when a required tool is missing on this machine (CI runs the step) |
 | `crew commit -m "feat: ..."` | commit with `Agent` and `Issue` trailers |
 | `crew pr open` | open a PR (only after a green check), task -> `review` |
 | `crew pr review <n> --verdict approve\|changes --note "..."` | a reviewing agent's verdict (counted by `crew-guard`; you cannot review your own work) |

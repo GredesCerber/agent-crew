@@ -55,16 +55,21 @@ export function checkPr(pr, root, deps) {
     if (git(['fetch', '--quiet', 'origin', `pull/${pr.number}/head`]).code !== 0) return result('error', 'crew tick could not fetch the PR head');
     if (git(['worktree', 'add', '--detach', '--force', dir, sha]).code !== 0) return result('error', 'crew tick could not check out the PR head');
     added = true;
-    // as in crew.yml: the check list comes from the base commit, so a PR cannot make itself green by editing it
+    // as in crew.yml: the check list comes from the base commit, so a PR cannot make itself green by editing it.
+    // No base config means no rules to check against: an error, never the PR's own crew.config.json (#10).
     const base = pr.baseRefOid ? git(['show', `${pr.baseRefOid}:crew.config.json`]) : { code: 1 };
-    if (base.code === 0 && base.stdout) writeFileSync(join(dir, 'crew.config.json'), base.stdout + '\n');
+    if (base.code !== 0 || !base.stdout) return result('error', 'crew tick: the base commit has no crew.config.json, so this PR cannot be checked against the rules of main');
+    writeFileSync(join(dir, 'crew.config.json'), base.stdout + '\n');
     for (const s of installSteps(dir, deps.exists)) {
       const r = sh(s.run, { cwd: join(dir, s.cwd), timeout_s: 900 });
       if (r.code !== 0) return result('failure', `dependencies: ${s.cwd}: ${s.run} failed`);
     }
     let env;
-    try { env = deps.check({ cwd: dir }); } catch (e) { env = { status: 'error', summary: String(e?.message ?? e) }; }
+    try { env = deps.check({ cwd: dir, base: pr.baseRefOid }); } catch (e) { env = { status: 'error', summary: String(e?.message ?? e) }; }
     if (env.status === 'error') return result('failure', `crew check: ${env.summary}`);
+    // this machine is the CI: a step deferred for a missing tool, or a run that verified nothing, is not a pass (#10)
+    const outcome = env.artifacts?.outcome;
+    if (outcome && !['pass', 'not_applicable'].includes(outcome)) return result('failure', `crew check (${outcome}): ${env.summary}`);
     return result('success', `crew check: ${env.summary}`);
   } catch (e) {
     return result('error', `crew tick: ${String(e?.message ?? e).split('\n')[0]}`);

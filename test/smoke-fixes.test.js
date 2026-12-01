@@ -40,7 +40,7 @@ test('gh without a GitHub remote: no_remote with how to connect, not a raw gh er
   assert.throws(() => run(process.execPath, fakeGh), (e) => e.code === 'no_remote' && /crew up/.test(e.retry ?? e.opts?.retry ?? JSON.stringify(e)));
 });
 
-test('a fresh project: check says nothing was verified (still allows pr open); adapters build says configs are up to date', () => {
+test('a fresh project: check says nothing was verified (not green: pr open waits for a step that runs, #10); adapters build says configs are up to date', () => {
   const dir = mkdtempSync(join(tmpdir(), 'crew-fresh-'));
   const proj = join(dir, 'proj');
   assert.equal(crew(['init', proj], dir).status, 'success');
@@ -48,8 +48,8 @@ test('a fresh project: check says nothing was verified (still allows pr open); a
   assert.match(a.summary, /already up to date/);
   assert.match(a.summary, /local to this machine/);
   const c = crew(['check'], proj);
-  assert.equal(c.status, 'warning');
+  assert.equal(c.status, 'error');
+  assert.equal(c.error.code, 'not_verified');
   assert.match(c.summary, /^Nothing was verified/);
-  assert.equal(c.artifacts.green, true);
-  assert.equal(c.artifacts.verified, false);
+  assert.match(c.error.retry, /human/, 'says who adds a check step (crew.config.json is protected)');
 });

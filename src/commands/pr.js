@@ -7,7 +7,7 @@ import { loadConfig, agentId } from '../core/config.js';
 import { viewIssue, setStatus, labelValue } from '../core/issues.js';
 import { WAIVABLE, waiveMarker, authorAgent, reviewMarker, reviewPolicy, vendorOf } from '../core/guard.js';
 import { checkLease, leaseLostError } from '../core/lease.js';
-import { isFullRun } from './check.js';
+import { isFullRun, SUBMITTABLE, checkLine } from './check.js';
 import { sameAgent } from '../core/session.js';
 import { safeText } from '../core/issues.js';
 import { REQUIRED_CHECKS } from './github.js';
@@ -132,10 +132,13 @@ export const prOpen = {
     const { config: cfg } = loadConfig(cwd);
     // Compared against the FULL list of config steps: a partial run (--only) or an old config does not count.
     const full = lc && isFullRun(lc.results ?? [], cfg.check ?? []);
-    if (!lc || !lc.green || lc.partial || !full || lc.sha !== sha || lc.dirty) {
+    // What the run proved (#10). An older crew wrote no outcome and green:true for a run where every step was skipped.
+    const outcome = lc && (lc.outcome ?? ((lc.results ?? []).some((r) => !r.ok) ? 'fail' : (lc.results ?? []).some((r) => !r.skipped) ? 'pass' : 'not_verified'));
+    if (!lc || !lc.green || lc.partial || !full || !SUBMITTABLE.includes(outcome) || lc.sha !== sha || lc.dirty) {
       return fail('check_required', 'No green full crew check for the current commit', {
         cause_hint: !lc ? 'crew check has not been run yet'
           : lc.partial ? 'the last run was partial (--only)'
+          : outcome === 'not_verified' ? 'the last crew check verified nothing: no check step ran on this change (crew check says what to do)'
           : !lc.green || !full ? 'the last check was red or did not run all crew.config.json steps'
           : 'there were changes after the check',
         retry: 'crew check',
@@ -197,7 +200,7 @@ export const prOpen = {
       '_(the agent fills this in: 2–5 bullets)_',
       '',
       '## Checks',
-      `- [x] crew check green on ${sha.slice(0, 7)} (${lc.results.map((r) => r.name).join(', ')})`,
+      checkLine({ outcome, results: lc.results }, sha),
       '',
       '## Review checklist (filled in by a reviewer from another vendor)',
       '- [ ] No behavioural regressions / demo path not broken',
