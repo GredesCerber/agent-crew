@@ -81,6 +81,70 @@ export function parseMarkers(comments = [], { trustedOnly = true } = {}) {
   return out;
 }
 
+/** Numbers from the marker <!-- crew:after issues=12,13 --> in the issue body (or null if there is no marker). */
+export function afterIssues(body = '') {
+  const m = parseMarkers([{ body }]).find((x) => x.kind === 'after');
+  if (!m) return null;
+  return String(m.issues ?? '').split(',').map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0);
+}
+
+/**
+ * How the issue a task waits for ended (pure) → 'open' | 'done' | 'cancelled'.
+ * dep: an issue { state, stateReason } as gh --json gives it, or just its state ('OPEN' | 'CLOSED').
+ * GitHub records why an issue was closed: gh gives stateReason COMPLETED | NOT_PLANNED | DUPLICATE, REST gives
+ * state_reason, which src/core/ghrest.js translates into the same field. Only a completed issue satisfies a dependency:
+ * one closed as "not planned" (or as a duplicate) was closed without its work being done, so it must not unlock the
+ * tasks that wait for it (#34).
+ * Compatibility: an issue closed with no stateReason (closed before GitHub recorded reasons, a host or a query that
+ * does not return the field) counts as completed, exactly as before this check existed.
+ */
+export function dependencyEnd(dep) {
+  const issue = dep !== null && typeof dep === 'object' ? dep : { state: dep };
+  if (String(issue.state ?? '').toUpperCase() !== 'CLOSED') return 'open';
+  const reason = String(issue.stateReason ?? '').toUpperCase();
+  return !reason || reason === 'COMPLETED' ? 'done' : 'cancelled';
+}
+
+/** GitHub's close reason in words, for messages: NOT_PLANNED → "not planned". */
+export const closeReason = (issue) => String(issue?.stateReason ?? '').toLowerCase().replace(/_/g, ' ');
+
+/**
+ * Which waiting tasks to move to ready (pure function).
+ * waiting: [{ number, body }]; stateOf: Map(number → { state, stateReason }, or the bare state 'OPEN'|'CLOSED').
+ * A dependency missing from the list counts as not closed — we do not unlock blindly.
+ * A cancelled dependency (see dependencyEnd) never unlocks: the task stays waiting until a human re-plans it.
+ * → { promote: [{ number, after }], wait: [{ number, pending }],
+ *     cancelled: [{ number, cancelled: [{ number, reason }], pending }], no_marker: [number] }
+ */
+export function decidePromotions(waiting = [], stateOf = new Map()) {
+  const out = { promote: [], wait: [], cancelled: [], no_marker: [] };
+  for (const i of waiting) {
+    const after = afterIssues(i.body ?? '');
+    if (!after) { out.no_marker.push(i.number); continue; }
+    const pending = after.filter((n) => dependencyEnd(stateOf.get(n)) === 'open');
+    const cancelled = after.filter((n) => dependencyEnd(stateOf.get(n)) === 'cancelled').map((n) => ({ number: n, reason: closeReason(stateOf.get(n)) }));
+    if (cancelled.length) out.cancelled.push({ number: i.number, cancelled, pending });
+    else if (pending.length) out.wait.push({ number: i.number, pending });
+    else out.promote.push({ number: i.number, after });
+  }
+  return out;
+}
+
+/** "#12 (closed as not planned)": the cancelled dependencies of one decidePromotions().cancelled entry, for messages. */
+export const cancelledText = (entry) => entry.cancelled.map((c) => `#${c.number} (closed as ${c.reason})`).join(', ');
+
+/**
+ * Waiting tasks and how every issue ended, through gh (j is stubbed in tests; opts go to gh: cwd, allowFail).
+ * stateReason is asked for on purpose: decidePromotions tells a completed dependency from a cancelled one by it.
+ * → { waiting: [{ number, title, body, labels, assignees }], states: [{ number, state, stateReason }] }
+ */
+export function loadDependencies(j = ghJson, opts) {
+  const waiting = j(['issue', 'list', '--state', 'open', '--label', 'status:waiting', '--limit', '500', '--json', 'number,title,body,labels,assignees'], opts) ?? [];
+  // nothing waits: nothing to look up
+  const states = waiting.length ? j(['issue', 'list', '--state', 'all', '--limit', '1000', '--json', 'number,state,stateReason'], opts) ?? [] : [];
+  return { waiting, states };
+}
+
 /** Who currently owns the task: the first claim after the last release. */
 export function currentOwner(comments) {
   const ms = parseMarkers(comments);
