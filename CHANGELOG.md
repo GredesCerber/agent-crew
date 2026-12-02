@@ -10,6 +10,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ### Changed
 - One definition of a source file (`src/core/source.js`) for crew check's uncovered-code report, the discovery drift advisory and crew-guard's test advisories. Before, crew-guard counted C/C++ files as code and the other two did not, so a changed `.c` file was seen by one rule and missed by another.
+- The README (English and Russian), `docs/ARCHITECTURE.md` and `docs/ROADMAP.md` now state the positioning and trust model of [ADR 0001](docs/adr/0001-agent-discipline-harness.md): a vendor-neutral harness that enforces engineering discipline for coding agents, with one agent or a team. The `package.json` description says the same.
 
 ### Fixed
 - **A cancelled prerequisite no longer unblocks the work that waits for it (#34).** Closing a dependency as "not planned" (or as a duplicate) used to move its `status:waiting` tasks to `ready`, as if it had been done. GitHub's close reason (`stateReason`) now decides, on the gh path and in REST mode alike:
