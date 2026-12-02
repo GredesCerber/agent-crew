@@ -73,16 +73,30 @@ export const prReview = {
     { name: 'pr', type: 'number', positional: true, required: true, description: 'PR number' },
     { name: 'verdict', type: 'string', required: true, enum: ['approve', 'changes'], description: 'approve — OK to merge; changes — fixes needed' },
     { name: 'note', type: 'string', description: 'summary of the crew-review checklist; for changes — the specific fixes (required)' },
+    { name: 'expected_head', type: 'string', description: 'full SHA of the commit actually reviewed (required for external reviews; legacy local calls warn)' },
   ],
-  run({ pr, verdict, note }) {
-    const { config, root } = loadConfig();
-    const me = agentId();
+  run({ pr, verdict, note, expected_head }, deps = {}) {
+    const { config, root } = (deps.loadConfig ?? loadConfig)();
+    const me = (deps.agentId ?? agentId)();
+    const expected = expected_head == null ? null : String(expected_head).toLowerCase();
+    if (expected !== null && !/^[a-f0-9]{40}$/.test(expected)) {
+      return fail('bad_input', '--expected-head must be a full 40-character commit SHA', { retry: `gh pr view ${pr} --json headRefOid; inspect that commit before submitting a verdict` });
+    }
     if (verdict === 'changes' && !note) {
       return fail('bad_input', 'changes requires --note with the specific fixes', { retry: `crew pr review ${pr} --verdict changes --note "1) ... 2) ..."` });
     }
-    const view = ghJson(['pr', 'view', String(pr), '--json', 'number,body,headRefOid,state,url,commits,comments,createdAt'], { cwd: root });
+    const view = (deps.ghJson ?? ghJson)(['pr', 'view', String(pr), '--json', 'number,body,headRefOid,state,url,commits,comments,createdAt'], { cwd: root });
     if (!view || view.state !== 'OPEN') {
       return fail('pr_not_open', `PR #${pr} is not open`, { retry: 'gh pr list', stop_when: 'PR is already merged or closed' });
+    }
+    if (!/^[a-f0-9]{40}$/i.test(view.headRefOid ?? '')) return fail('head_unknown', `PR #${pr} has no valid full head SHA`, { retry: `gh pr view ${pr} --json headRefOid`, stop_when: 'the reviewed commit cannot be established' });
+    if (expected !== null && expected !== view.headRefOid.toLowerCase()) {
+      return fail('stale_head', `PR #${pr} changed since the reviewed commit`, {
+        cause_hint: `reviewed ${expected}; current ${view.headRefOid}`,
+        retry: `review the new head of PR #${pr}, then crew pr review ${pr} --expected-head ${view.headRefOid} --verdict ${verdict} --note with new evidence`,
+        stop_when: 'the PR changes again: do not reuse the old verdict',
+        artifacts: { pr, expected_head: expected, current_head: view.headRefOid },
+      });
     }
     const author = authorAgent(view.body);
     // A PR without an **Agent:** line (made outside crew, waived): its commits' Agent: trailers name who wrote it.
@@ -94,15 +108,15 @@ export const prReview = {
       });
     }
     const policy = reviewPolicy(config);
-    const sha = view.headRefOid;
+    const sha = expected ?? view.headRefOid; // never re-read and substitute a later head when posting the marker
     const head = verdict === 'approve' ? `✅ **Review by ${me}: OK to merge**` : `❌ **Review by ${me}: changes needed**`;
     const body = [reviewMarker({ verdict, agent: me, sha }), `${head} (commit ${sha.slice(0, 7)})`, '', safeText(note ?? '')].join('\n').trim() + '\n';
-    gh(['pr', 'comment', String(pr), '--body', body], { cwd: root });
+    (deps.gh ?? gh)(['pr', 'comment', String(pr), '--body', body], { cwd: root });
     // counted_now: the same decision crew-guard makes (#4), every writer and the fallback included
     const notCounted = !reviewCountsNow({ comments: view.comments ?? [], headSha: sha, author, commits: view.commits ?? [], me, verdict, policy, prCreatedAt: view.createdAt, now: Date.now() });
-    return ok(`Review of PR #${pr} recorded: ${verdict}${notCounted ? ` (not counted yet: same vendor as a writer of this PR — it counts only if no reviewer from another vendor appears within ${policy.fallback_minutes} min)` :''}`, {
-      status: notCounted ? 'warning' : 'success',
-      artifacts: { pr, verdict, agent: me, sha, author, counted_now: !notCounted },
+    return ok(`Review of PR #${pr} recorded: ${verdict}${notCounted ? ` (not counted yet: same vendor as a writer of this PR — it counts only if no reviewer from another vendor appears within ${policy.fallback_minutes} min)` :''}${expected === null ? ' (legacy call: no --expected-head; reviewed revision not independently established)' : ''}`, {
+      status: notCounted || expected === null ? 'warning' : 'success',
+      artifacts: { pr, verdict, agent: me, sha, author, counted_now: !notCounted, head_pinned: expected !== null },
       next_actions: verdict === 'approve' ? [`crew guard --pr ${pr} (status)`, 'crew task next'] : ['the author applies the fixes and pushes; then a new review is needed', 'crew task next'],
     });
   },

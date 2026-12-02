@@ -384,10 +384,13 @@ The task number comes from the `id` argument, from `artifacts.issue` or from the
 
 | Metric | How it is computed |
 |---|---|
-| completion rate | successful `pr open` / successful `task claim` |
-| checks per task (retries) | average number of `crew check` runs per task |
-| claim -> PR | median time from claim to the first successful `pr open` of the same task |
+| claims / submissions | successful or warning claim and PR-open events, including repeat submissions |
+| submitted tasks / share | distinct known issues submitted; share of distinct observed claimed issues submitted during an observed attempt |
+| check reruns per task | checks after the first in each observed claim attempt, divided by distinct tasks checked in observed attempts |
+| claim -> PR | median elapsed time to the first successful submission per observed claim attempt |
 | frequent errors | top 5 `error.code` over all events |
+
+Local logs may omit other machines, sessions and history before a filter. Rows use exact agent IDs and cannot be summed into team-wide task counts. Unmatched submissions and checks are reported separately; merges and abandonment are unknown. The JSON fields `prs` and `completion_rate` are compatibility aliases for `submitted_tasks` and `submission_rate`, not actual PR identities or accepted outcomes. Use `crew flow` for GitHub-wide merges and `crew status` for current task state.
 
 `--agent codex` also matches `codex/gpt-5`; `--since` accepts a date, an ISO time or `30m` / `6h` / `2d`.
 
