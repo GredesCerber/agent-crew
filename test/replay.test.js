@@ -215,16 +215,19 @@ function stub(routes) {
 const ROUTES = [
   ['contents/crew.config.json', out({ phase: 'discovery', hosts: ['claude', 'codex'] })],
   ['commits?path=crew.config.json', rows([{ sha: 'c'.repeat(40), date: '2026-11-20T00:00:00Z' }])],
-  ['pr list', out([{ number: 8, mergedAt: T(30) }, { number: 7, mergedAt: T(30) }, { number: 9, mergedAt: T(30) }])],
+  ['pr list', out([{ number: 8, mergedAt: T(30) }, { number: 10, mergedAt: T(30) }, { number: 7, mergedAt: T(30) }, { number: 9, mergedAt: T(30) }])],
   ['pr view 7', out(view(7))],
   ['pr view 8', out(view(8, { body: 'Closes #6\n\n**Agent:** `claude/opus@pc`', mergedBy: null }))],
   ['pr view 9', out(view(9))],
+  ['pr view 10', out(view(10))],
   ['pulls/7/files', rows(FILES)],
   ['pulls/8/files', rows(FILES)],
   ['pulls/9/files', { code: 1, stdout: '', stderr: 'gh: Server Error (HTTP 502)' }],
+  ['pulls/10/files', rows(FILES)],
   ['pulls/7/commits', rows(COMMITS)],
   ['pulls/8/commits', rows(COMMITS.slice(0, 1))],
   ['pulls/9/commits', rows(COMMITS.slice(0, 1))],
+  ['pulls/10/commits', rows(COMMITS.slice(0, 1))],
   ['issues/5', out({ body: '## Task', labels: ['area:web'], authorAssociation: 'MEMBER', isPullRequest: false })],
   ['issues/6', out({ body: '<!-- crew:task id=T3 -->\n<!-- crew:tests issue=41 -->', labels: [], authorAssociation: 'OWNER', isPullRequest: false })],
   [`git/trees/${'b'.repeat(40)}`, out(['README.md', 'tests/pending/T3/a.test.mjs', 'tests/pending/T4/b.test.mjs'].join('\n'))],
@@ -248,15 +251,15 @@ test('fetch: read-only gh calls that name the repository, no search, every call 
     assert.ok(!line.includes('{owner}'), line);
     assert.equal(opts?.allowFail, true, 'a failed call is recorded, it does not throw');
   }
-  assert.equal(calls.filter((c) => c.args.join(' ').includes('issues/5')).length, 1, 'PRs #7 and #9 share a task: fetched once');
-  assert.deepEqual(calls.filter((c) => c.args[0] === 'pr' && c.args[1] === 'view').map((c) => c.args[2]), ['7', '8', '9'], 'one PR after another, by number');
+  assert.equal(calls.filter((c) => c.args.join(' ').includes('issues/5')).length, 1, 'PRs #7 and #10 share a task: fetched once');
+  assert.deepEqual(calls.filter((c) => c.args[0] === 'pr' && c.args[1] === 'view').map((c) => c.args[2]), ['7', '8', '9', '10'], 'one PR after another, by number');
 });
 
 test('fetch: what is stored is what the pure functions read, in their shape', () => {
   const { data } = fetched();
   assert.deepEqual(data.config, { phase: 'discovery', hosts: ['claude', 'codex'] });
   assert.deepEqual(data.configCommits, [{ sha: 'c'.repeat(40), date: '2026-11-20T00:00:00Z' }]);
-  assert.deepEqual(data.prs.map((p) => p.number), [7, 8]);
+  assert.deepEqual(data.prs.map((p) => p.number), [7, 8, 10]);
   const seven = data.prs[0];
   assert.deepEqual(Object.keys(seven).sort(), ['author', 'baseRefOid', 'body', 'comments', 'commits', 'createdAt', 'files', 'headRefOid', 'issue', 'labels', 'mergedAt', 'mergedBy', 'number', 'pendingFiles', 'statusCheckRollup']);
   assert.equal(seven.mergedBy, true, 'who merged is not stored, only that someone did');
@@ -287,16 +290,21 @@ test('fetch: a PR that could not be read completely is reported and left out; a 
   const bare = fetched(ROUTES.filter(([needle]) => !['contents/crew.config.json', 'issues/5'].includes(needle))).data;
   assert.equal(bare.config, null);
   assert.equal(bare.issues[5], null);
-  assert.deepEqual(bare.prs.map((p) => p.number), [7, 8], 'a missing task or config does not drop the PR');
+  assert.deepEqual(bare.prs.map((p) => p.number), [7, 8, 10], 'a missing task or config does not drop the PR');
+  assert.equal(bare.fetch.failures.length, 1, 'not found is an answer, not a failed call');
+  // a transient error on the task leaves the PR out too: its replay would silently lose the task's exceptions
+  const flaky = fetched(ROUTES.map(([needle, reply]) => (needle === 'issues/6' ? [needle, { code: 1, stdout: '', stderr: 'gh: Server Error (HTTP 500)' }] : [needle, reply]))).data;
+  assert.deepEqual(flaky.fetch.skipped, [8, 9]);
+  assert.deepEqual(flaky.prs.map((p) => p.number), [7, 10]);
 });
 
 test('fetch then replay: the stored shape replays without further mapping', () => {
   const f = fetched();
   const s = replay(f.data);
-  assert.equal(s.total, 2);
+  assert.equal(s.total, 3);
   assert.deepEqual(s.fetch, { calls: f.calls.length, failures: 1, skipped: [9] });
   assert.deepEqual(s.rules.agent_trailer.prs, [7], 'the commit without an Agent trailer');
-  assert.deepEqual(s.rules.discovery_phase.prs, [7, 8], 'the repo config says discovery, and the PRs touch web/');
+  assert.deepEqual(s.rules.discovery_phase.prs, [7, 8, 10], 'the repo config says discovery, and the PRs touch web/');
   assert.deepEqual(s.rules.pending_tests_not_moved.prs, [8]);
 });
 
