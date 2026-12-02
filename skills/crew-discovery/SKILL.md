@@ -15,6 +15,8 @@ While `crew.config.json` → `phase` is `discovery`, there is **no product code*
 4. When the research is in: write `docs/prd.md` from `docs/research/*` and `docs/decisions.md` (skill `crew-kickoff` for the format), link the decisions it relies on, and open it as a PR. It needs a review by an agent of **another vendor**; ask every area to check that its research is reflected.
 5. `crew discover status` until it says done (fix what it lists; check the exit checklist in docs/discovery.md honestly), then `crew kickoff`, show the plan, and after the human's approval `crew kickoff --apply`: it creates the tasks and switches the phase to `build`.
 
+A question that is not essential for the first plan can be **deferred**, when your human decides so: close its task as *not planned* and record why in `docs/decisions.md` with the line `Deferred research <id>: <reason>` (in a PR). `crew discover status` then shows it as deferred with that reason, never as answered; reopening the task resumes it. A task closed as not planned without that line still blocks the plan. Deferring never replaces the approval of the plan.
+
 ## If you take a research task (label crew:research)
 1. `crew task claim <n>` as usual; the task says the question, the output file and the time budget.
 2. Research, and write `docs/research/<id>.md`:
@@ -27,4 +29,8 @@ While `crew.config.json` → `phase` is `discovery`, there is **no product code*
 7. `crew check` → `crew commit` → `crew pr open` as usual.
 
 ## Later: a small discovery for a big feature
-A large accepted idea can get its own research before code: a new `crew-research` block in `docs/discovery.md` and `crew discover plan --apply`; the project stays in `build`, the rest of the team keeps working. Only the research document is committed (no `spikes/` in build).
+A large accepted idea can get its own research before code: a new `crew-research` block in `docs/discovery.md` and `crew discover plan --apply`; the project stays in `build`, the rest of the team keeps working, and only tasks that explicitly wait for the research are held. Only the research document is committed (no `spikes/` in build). `crew discover status` lists open, answered and deferred research there, apart from the initial exit criteria.
+
+A small lookup you need to finish a task you already have (reading a library's docs, comparing two options, a quick local experiment) is part of that task, within its scope and budget: no separate research task and no `crew-research` block. A research task is for a question that is independent or consequential: other tasks wait for it, it may change the plan or a recorded decision, or it needs its own owner and time budget.
+
+A research id is stable: do not reword the question of a block that already has a task. `crew discover plan` reports the difference and changes nothing; for a changed question add a block with a new id whose question mentions the old task.

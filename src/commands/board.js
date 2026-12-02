@@ -57,7 +57,7 @@ export function githubSource(root) {
     closed: (days = 7) => listOf(j, ['issue', 'list', '--state', 'closed', '--search', `closed:>=${since(days)}`, '--limit', '200', '--json', 'number,title,closedAt,assignees,labels,stateReason'], 'closed issues'),
     merged: (days = 7) => listOf(j, ['pr', 'list', '--state', 'merged', '--search', `merged:>=${since(days)}`, '--limit', '100', '--json', 'number,title,mergedAt,mergedBy'], 'merged pull requests'),
     events: () => readEvents(metricsRoot(root)),
-    research: () => listOf(j, ['issue', 'list', '--state', 'all', '--label', RESEARCH_LABEL, '--limit', '100', '--json', 'number,title,body,state,labels,assignees,comments'], 'research tasks'),
+    research: () => listOf(j, ['issue', 'list', '--state', 'all', '--label', RESEARCH_LABEL, '--limit', '100', '--json', 'number,title,body,state,stateReason,labels,assignees,comments'], 'research tasks'),
     discoveryStatus: () => loadDiscoveryStatus(root),
     doc: (rel) => mainDoc(root, rel) ?? '',
     // the PRD as it is in this folder: that is what crew kickoff --apply turns into tasks
