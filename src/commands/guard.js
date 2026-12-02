@@ -68,6 +68,7 @@ export default {
       body: view.body,
       issueBody: issue?.body ?? '',
       issueRisk: (issue?.labels ?? []).map(l => l.name ?? l).find(n => typeof n === 'string' && n.startsWith('risk:'))?.slice(5) ?? null,
+      issueArea: (issue?.labels ?? []).map(l => l.name ?? l).find(n => typeof n === 'string' && n.startsWith('area:'))?.slice(5) ?? null,
       // the task text may relax the acceptance rule only if a team member wrote the issue (templates label anyone's issue)
       issueTrusted: issueNo ? ['OWNER', 'MEMBER', 'COLLABORATOR'].includes((gh(['api', `repos/{owner}/{repo}/issues/${issueNo}`, '--jq', '.author_association'], { cwd: root, allowFail: true }).stdout || '').trim()) : false,
       prLogin: view.author?.login ?? null,

@@ -35,6 +35,6 @@ test('every task may touch its own acceptance tests and the changelog', () => {
 
 test('inactive without an area label or without configured areas', () => {
   assert.equal(outside(guard([file('api/server.ts')], { issueArea: null })), undefined);
-  assert.equal(outside(guard([file('api/server.ts')], { areas: undefined })), undefined);
+  assert.equal(outside(guard([file('api/server.ts')], { areas: null })), undefined);
   assert.equal(outside(guard([file('api/server.ts')], { issueArea: 'design' })), undefined, 'an area with no globs configured is not checked');
 });

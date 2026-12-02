@@ -17,6 +17,7 @@ import { isTrustedComment } from './issues.js';
 import { sameAgent, baseId } from './session.js';
 import { phaseProblems } from './discovery.js';
 import { scanPrFiles } from './secrets.js';
+import { pathInArea } from './prd.js';
 
 const isBot = (c) => /\[bot\]$|^github-actions$/.test(c?.author?.login ?? '');
 
@@ -287,12 +288,47 @@ export function testChangeAdvisory(files = [], { issueBody = '', issueTrusted = 
   };
 }
 
-export function evaluateGuard({ files = [], body = '', issueBody = '', issueTrusted = true, issueRisk = null, prLogin = null, requiredVersion = null, comments = [], commits = [], headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [] }) {
+/** Paths every task may touch, whatever its area (#15): its own acceptance tests and the changelog. */
+const ANY_AREA = ['tests/acceptance/', 'tests/pending/', 'CHANGELOG.md'];
+
+/** Paths a task lists under an "Other areas" section (one per line, bare or in backticks). */
+function otherAreasListed(issueBody = '') {
+  const lines = String(issueBody ?? '').split(/\r?\n/);
+  const start = lines.findIndex((l) => /^#{1,6}\s+Other areas\s*$/i.test(l));
+  if (start < 0) return [];
+  const out = [];
+  for (const l of lines.slice(start + 1)) {
+    if (/^#{1,6}\s/.test(l)) break;
+    const m = /^\s*[-*]?\s*`?([^\s`]+)`?/.exec(l);
+    if (m && !m[1].includes('..')) out.push(norm(m[1]));
+  }
+  return out;
+}
+
+/**
+ * #15: files outside the task's area (config.areas[<area:* label>] globs). Advisory in this release (the ADR rollout
+ * rule). Files the trusted task lists under "Other areas" are fine. Inactive without an area label or its globs.
+ */
+export function outsideAreaAdvisory(files = [], { config = {}, issueArea = null, issueBody = '', issueTrusted = false, issue = null } = {}) {
+  const globs = issueArea ? config.areas?.[issueArea] : null;
+  if (!globs?.length) return null;
+  const listed = issue && issueTrusted ? otherAreasListed(issueBody) : [];
+  const ok = (p, l) => p === l || (l.endsWith('/**') && p.startsWith(l.slice(0, -2))) || (l.endsWith('/') && p.startsWith(l));
+  const out = [...new Set(files.map((f) => norm(f.filename ?? '')).filter(Boolean))]
+    .filter((p) => !pathInArea(p, globs) && !ANY_AREA.some((a) => ok(p, a)) && !listed.some((l) => ok(p, l)));
+  return out.length ? {
+    rule: 'outside_area',
+    files: out,
+    message: `the PR changes files outside area:${issueArea} (${out.slice(0, 5).join(', ')}${out.length > 5 ? ', ...' : ''}): ask the owner of that area (crew ask <area>), or have the task list them under "Other areas"`,
+  } : null;
+}
+
+export function evaluateGuard({ files = [], body = '', issueBody = '', issueTrusted = true, issueRisk = null, issueArea = null, prLogin = null, requiredVersion = null, comments = [], commits = [], headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [] }) {
   const problems = [];
   const issue = linkedIssue(body);
   const testChange = testChangeAdvisory(files, { issueBody, issueTrusted, issueRisk, issue });
   const reductions = testReductionAdvisory(files, { config, issueBody, issueTrusted, issue });
-  const advisories = [testChange.advisory, reductions.advisory].filter(Boolean);
+  const advisories = [testChange.advisory, reductions.advisory, outsideAreaAdvisory(files, { config, issueArea, issueBody, issueTrusted, issue })].filter(Boolean);
   if (!issue) problems.push({ rule: 'closes', message: 'the PR description has no "Closes #N": a PR must close a task' });
   // The client-side version gate is missing from the very versions it targets, so CI checks the stamp too.
   // A crew PR (it has the **Agent:** line) with no stamp was opened by a crew older than the stamp itself.
