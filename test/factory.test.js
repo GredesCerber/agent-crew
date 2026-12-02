@@ -66,7 +66,7 @@ test('crew worker --station review: reviews only, in the main folder, counted wh
   assert.equal((await runWorker({ host: 'fake', station: 'deploy' }, deps)).error.code, 'bad_input');
 });
 
-test('crew factory: the line, the bottleneck with the worker to start, Actions, reviews that are not reviews', () => {
+test('crew factory: the line, the bottleneck with the worker to start, Actions, neutral review timing', () => {
   assert.deepEqual(staffing(['claude', 'codex']).review, 'crew worker --host codex --station review --wait', 'the reviewer is from the other vendor');
   assert.match(staffing(['claude']).review, /--host claude/);
   const flow = {
@@ -78,10 +78,12 @@ test('crew factory: the line, the bottleneck with the worker to start, Actions, 
   assert.deepEqual(v.stations.map((s) => [s.station, s.wip]), [['queue', 5], ['build', 2], ['review', 3]]);
   assert.deepEqual(v.stations[1].kit, ['crew-workflow']);
   assert.ok(v.stations[2].kit_missing.includes('crew-review'));
-  assert.match(v.advice[0], /^bottleneck: queue\. crew worker --host claude --station build --wait/);
+  assert.match(v.advice[0], /longest observed median: queue/);
+  assert.doesNotMatch(v.advice[0], /crew worker/);
   assert.match(v.advice.join('\n'), /GitHub Actions do not run \(billing\)/);
   assert.match(v.advice.join('\n'), /2 merged PR\(s\) closed no task/);
-  assert.match(v.advice.join('\n'), /review takes 11s at the median/);
+  assert.match(v.advice.join('\n'), /PR open to merge.*11s/);
+  assert.doesNotMatch(v.advice.join('\n'), /without a real review/);
   assert.match(v.advice.join('\n'), /no skills in the kit of: review/);
   assert.equal(factoryView({ flow: { wip: {}, stations: {} }, present: new Set(['crew-workflow', 'crew-review']) }).advice.length, 0, 'no data, no advice');
   assert.equal(findCommand(['factory']).name, 'factory');

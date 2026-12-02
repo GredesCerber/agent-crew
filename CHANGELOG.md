@@ -37,6 +37,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
   - **Upgrading:** a project whose every step is skipped (no code a step keys on, no tests yet) now fails on code changes until a step runs; docs-only changes still pass. `crew pr open` also refuses a `last-check.json` written by an older crew for a run that skipped every step.
 
 ### Fixed
+- Local metrics distinguish observed claim attempts, distinct submitted tasks and repeated PR submissions (#8). The submitted share is bounded to the observed claimed cohort, not a merge/completion rate; retries exclude the first check of each observed attempt, and unmatched events remain explicit. Factory reports short PR-open-to-merge time without diagnosing review quality or automatically recommending more workers.\n- **One review-eligibility decision (#4).**
 - Review submission accepts `--expected-head <full SHA>` and refuses stale reviewed heads before posting a verdict (#4). A push racing the comment can only leave a marker on the old SHA. The queue, worker and reviewer skill now carry the reviewed SHA; legacy invocations without it remain compatible but warn. This binds a declared revision, not proof that a reviewer actually inspected it.
 - **One review-eligibility decision (#4).**
   - Sessions and case variants of one reviewer (`codex/gpt@pc`, `codex/gpt@pc#2`, `Codex/GPT@PC`) are one principal: they fill one approval slot, and the principal's latest verdict wins.

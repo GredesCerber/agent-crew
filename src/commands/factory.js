@@ -40,11 +40,11 @@ export function factoryView({ flow, config = {}, present = new Set(), actions = 
     };
   });
   const advice = [];
-  if (flow.bottleneck) advice.push(`bottleneck: ${flow.bottleneck}. ${run[flow.bottleneck]}`);
+  if (flow.bottleneck) advice.push(`longest observed median: ${flow.bottleneck}. Inspect sample sizes, queueing, CI and rework before changing staffing`);
   if (actions.state === 'blocked') advice.push(`GitHub Actions do not run (${actions.reason}): crew tick --every 15 on one machine, and an admin runs crew github setup --local_checks --apply`);
   if (flow.bypassed?.length) advice.push(`${flow.bypassed.length} merged PR(s) closed no task: that work skipped the line (no claim, check or review); open agent sessions through crew`);
   const review = flow.stations?.review;
-  if (review?.median_ms != null && review.median_ms < 60_000 && (review.n ?? 0) >= 3) advice.push(`review takes ${humanMs(review.median_ms)} at the median: PRs merge without a real review. Staff the review station: ${run.review}`);
+  if (review?.median_ms != null && review.median_ms < 60_000 && (review.n ?? 0) >= 3) advice.push(`PR open to merge: ${humanMs(review.median_ms)} at the median (n=${review.n}); elapsed time alone cannot establish review quality. Inspect review evidence if needed`);
   const thin = stations.filter((s) => s.kit && !s.kit.length).map((s) => s.station);
   if (thin.length) advice.push(`no skills in the kit of: ${thin.join(', ')} (crew skills add ecc --preset builder, or reviewer)`);
   return { stations, actions, throughput_per_week: flow.throughput_per_week, lead_ms: flow.lead_ms, bottleneck: flow.bottleneck, advice };
@@ -52,7 +52,7 @@ export function factoryView({ flow, config = {}, present = new Set(), actions = 
 
 export default {
   name: 'factory',
-  summary: 'The line at a glance: each station with its work in progress, time, skill kit, the bottleneck and the worker to start',
+  summary: 'The line at a glance: each station with its work in progress, time, skill kit, observed bottleneck and available staffing options',
   args: [{ name: 'days', type: 'number', description: 'the window for the times, in days (default 14)' }],
   run({ days = 14 } = {}, deps = {}) {
     const loaded = loadConfig();
