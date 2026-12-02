@@ -32,6 +32,7 @@ const POSITIVE = [
   ['git add -A && git commit -m "wip"', TASK, 'raw_commit', 'warning', 'git commit'],
   ['git -c user.name=x -c user.email=y@example.com commit --amend --no-edit', TASK, 'raw_commit', 'warning', 'git commit'],
   ['/usr/bin/git commit -m x', TASK, 'raw_commit', 'warning', 'git commit'],
+  ['"C:/Program Files/Git/cmd/git.exe" commit -m "line one\nline \'two\'"', TASK, 'raw_commit', 'warning', 'git commit'],
   ['if git diff --quiet; then echo clean; else git commit -m x; fi', TASK, 'raw_commit', 'warning', 'git commit'],
   ['git commit -m "fix"', 'main', 'raw_commit', 'warning', 'git commit'],
   ['git commit -am "x"', OWN, 'raw_commit', 'warning', 'git commit'],
@@ -76,6 +77,8 @@ test('one command line, several findings: the most serious one is reported', () 
 const NEGATIVE = [
   'git status', 'git status --short && git log --oneline -5', 'git diff HEAD~1', 'git log --grep "git commit"', 'git show HEAD',
   'git fetch origin', 'git add -A', 'git mv a b', 'git branch --show-current', 'git merge origin/main', 'git stash list',
+  'git stash push -m "wip"', 'git config alias.ci commit', 'git log --oneline | grep commit', 'git submodule foreach git status',
+  'git tag -a v1 -m "git push origin main"', 'docker push registry/app', 'npm run push', 'gh pr merge 7 --auto --merge --delete-branch',
   'git --no-pager log -3', 'git commit --dry-run', 'git commit --help', 'git push --dry-run origin main', 'git push -n',
   'git push --tags', 'git push origin v1.2.3', 'git push origin tag v1.2.3', 'git push origin --delete old-branch',
   'gh pr view 5', 'gh pr list', 'gh pr diff 5', 'gh pr checks 5', 'gh issue view 29 -R acme/shop', 'gh pr create --web',
@@ -108,6 +111,9 @@ test('documented exceptions: the first commit of a project, the branch crew upgr
   // README: crew init, then "git add -A && git commit -m 'chore: crew init'"
   assert.equal(classifyCommand('git add -A && git commit -m "chore: crew init"', { branch: 'main', firstCommit: true }), null);
   assert.ok(classifyCommand('git commit -m "chore: more"', { branch: 'main', firstCommit: false }));
+  // HEAD carries crew commit's Agent trailer: the raw git commit left nothing behind (nothing to commit)
+  assert.equal(classifyCommand('git commit -m x || true', { branch: TASK, headHasTrailer: true }), null);
+  assert.equal(classifyCommand('git commit -m x || true', { branch: 'main', headHasTrailer: true }), null);
   // crew upgrade's own retry lines: git push -u origin crew/upgrade-<version>, open the PR by hand
   const up = 'crew/upgrade-0.16.0';
   assert.equal(classifyCommand(`git push -u origin ${up}`, { branch: up }), null);
@@ -305,6 +311,18 @@ test('crew drift: silent where there is nothing to say', () => {
   assert.equal(ask({ command: 'git add -A && git commit -m "chore: crew init"', cwd: fresh, session: 's1' }).artifacts.drift, null);
   g(fresh, 'commit', '-q', '--allow-empty', '-m', 'second');
   assert.equal(ask({ command: 'git commit -m "second"', cwd: fresh, session: 's1' }).artifacts.drift.rule, 'raw_commit');
+  // a throwaway repository inside the project folder (a test fixture) is not the project
+  const fixture = join(root, 'fixture');
+  g(root, 'init', '-q', '-b', 'main', fixture);
+  for (const m of ['a', 'b']) g(fixture, 'commit', '-q', '--allow-empty', '-m', m);
+  assert.equal(ask({ command: 'cd fixture && git commit -m x', cwd: root, session: 's1' }).artifacts.drift, null);
+  assert.equal(ask({ command: 'git commit -m x && git push origin main', cwd: fixture, session: 's1' }).artifacts.drift, null);
+  // a git commit that had nothing to commit: HEAD is still the crew commit, with its Agent trailer
+  const task = project({ branch: TASK });
+  g(task, 'commit', '-q', '--allow-empty', '-m', 'feat: x', '-m', 'Agent: claude@pc\nIssue: #12');
+  assert.equal(ask({ command: 'git commit -m x || true', cwd: task, session: 's1' }).artifacts.drift, null);
+  g(task, 'commit', '-q', '--allow-empty', '-m', 'raw');
+  assert.equal(ask({ command: 'git commit -m raw', cwd: task, session: 's1' }).artifacts.drift.rule, 'raw_commit');
 });
 
 test('crew drift: cd and git -C are followed into the folder they name', () => {

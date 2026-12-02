@@ -9,7 +9,7 @@ import { recordCommand } from '../src/core/metrics.js';
 
 const argv = process.argv.slice(2);
 // Every command that writes under the agent's name must know exactly which session is calling; these do not.
-const NO_IDENTITY = new Set(['status', 'idea list', 'captain', 'discover status', 'doctor', 'board', 'digest', 'pr logs', 'task lint', 'metrics', 'eval', 'labels sync', 'github setup', 'init', 'up', 'adapters build', 'upgrade', 'guard', 'merge-ready', 'task sweep', 'task promote', 'task cleanup', 'worker', 'compliance check', 'compliance disclosure', 'shots']);
+const NO_IDENTITY = new Set(['status', 'idea list', 'captain', 'discover status', 'doctor', 'board', 'digest', 'pr logs', 'task lint', 'metrics', 'eval', 'labels sync', 'github setup', 'init', 'up', 'adapters build', 'upgrade', 'guard', 'merge-ready', 'task sweep', 'task promote', 'task cleanup', 'worker', 'compliance check', 'compliance disclosure', 'shots', 'drift']);
 const json = argv.includes('--json') || process.env.CREW_JSON === '1' || !process.stdout.isTTY;
 const words = argv.filter((a) => a !== '--json');
 
@@ -66,7 +66,8 @@ async function main() {
       result = e instanceof CrewError ? e.toResult() : fail('internal', e.message, { stop_when: 'it repeats: report to a human' });
     }
   }
-  recordCommand({ command: cmd.name, opts, result, started }); // .crew/metrics.jsonl; never throws
+  // .crew/metrics.jsonl; never throws. A command a hook runs all the time (crew drift) opts out with metrics: false.
+  if (cmd.metrics !== false) recordCommand({ command: cmd.name, opts, result, started });
   console.log(render(result, { json }));
   if (result.status === 'error') process.exitCode = 1;
 }
