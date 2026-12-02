@@ -3,6 +3,7 @@
 import { pruneLogs } from '../core/logs.js';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
+import { isSource } from '../core/source.js';
 import { ok, fail } from '../core/output.js';
 import { runShell, run, git, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
@@ -55,8 +56,8 @@ const NON_CODE_RE = /^(docs\/.+|.+\.(md|mdx|markdown|txt|rst)|LICENSE(\.\w+)?)$/
 export const isNonCode = (path) => NON_CODE_RE.test(String(path).replace(/\\/g, '/'));
 
 /** Executable source: what a check step has to look at for a change to count as checked (#13). Config and data are not. */
-const SOURCE_RE = /\.(m?[jt]sx?|c[jt]s|py|go|rs|java|kts?|rb|php|cs|swift|vue|svelte|sh)$/i;
-export const isSource = (path) => SOURCE_RE.test(String(path)) && !isNonCode(path);
+// One definition shared with discovery and crew-guard (core/source.js); re-exported for existing callers.
+export { isSource };
 
 const normDir = (p) => String(p ?? '').replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/\/+$/, '').replace(/^\.$/, '');
 

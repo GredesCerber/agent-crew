@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- One definition of a source file (`src/core/source.js`) for crew check's uncovered-code report, the discovery drift advisory and crew-guard's test advisories. Before, crew-guard counted C/C++ files as code and the other two did not, so a changed `.c` file was seen by one rule and missed by another.
+
 ## [0.16.0] — 2026-12-02
 
 ### Added
