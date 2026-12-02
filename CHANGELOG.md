@@ -6,6 +6,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Added
+- **Discipline replay (#7, step 1):** `evals/replay/` runs today's crew rules offline over the PRs a project has already merged. `fetch.js` downloads them once, read-only, into a gitignored file; `replay.js` counts, per blocking rule, advisory and past-the-gates group, the merged PRs it flags, and splits every count by "opened through `crew pr open` or not". The first run and how its false positives were read are in `docs/experiments/0001-discipline-replay.md`. Counts are detections, not outcomes, and make no productivity claim.
 - crew-guard reports files outside the task's area (#15). For an `area:<name>` task, changed files outside `crew.config.json` → `areas.<name>` are listed in an `outside_area` advisory: ask that area's owner, or have the trusted task list them under an "Other areas" section. Acceptance tests and `CHANGELOG.md` are always fine. The rule is inactive without an area label or configured areas, and is **advisory in this release**.
 
 ### Changed
