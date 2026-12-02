@@ -38,6 +38,8 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ### Fixed
 - Local metrics distinguish observed claim attempts, distinct submitted tasks and repeated PR submissions (#8). The submitted share is bounded to the observed claimed cohort, not a merge/completion rate; retries exclude the first check of each observed attempt, and unmatched events remain explicit. Factory reports short PR-open-to-merge time without diagnosing review quality or automatically recommending more workers.\n- **One review-eligibility decision (#4).**
+- Review submission accepts `--expected-head <full SHA>` and refuses stale reviewed heads before posting a verdict (#4). A push racing the comment can only leave a marker on the old SHA. The queue, worker and reviewer skill now carry the reviewed SHA; legacy invocations without it remain compatible but warn. This binds a declared revision, not proof that a reviewer actually inspected it.
+- **One review-eligibility decision (#4).**
   - Sessions and case variants of one reviewer (`codex/gpt@pc`, `codex/gpt@pc#2`, `Codex/GPT@PC`) are one principal: they fill one approval slot, and the principal's latest verdict wins.
   - The review queue now sees the Agent: trailers of a PR's commits, as crew-guard does. A commit writer is no longer offered the review, and a review by one is no longer counted there.
   - `crew pr review` reports `counted_now` from the same decision as crew-guard, mixed writers and the fallback included.
