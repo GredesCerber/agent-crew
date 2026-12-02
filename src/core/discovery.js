@@ -4,6 +4,8 @@
 // The phase is crew.config.json → phase ("discovery" | "build"; missing = build). crew-guard enforces it.
 // Pure helpers, no network.
 
+import { isSource } from './source.js';
+
 export const PHASES = ['discovery', 'build'];
 export const RESEARCH_LABEL = 'crew:research';
 export const DISCOVERY_DOC = 'docs/discovery.md';
@@ -15,7 +17,7 @@ export const SPIKES_DIR = 'spikes/';
 export const phaseOf = (config = {}) => (PHASES.includes(config.phase) ? config.phase : 'build');
 
 /** Executable source files (a spike that grows these may have become the product). */
-const SOURCE_FILE_RE = /\.(m?[jt]sx?|c[jt]s|py|go|rs|java|kts?|rb|php|cs|swift|vue|svelte|sh)$/i;
+// what counts as source lives in core/source.js (one definition for check, discovery and guard)
 
 /** The command or action that moves a discovery blocker (the strings exitCriteria returns). */
 const NEXT_FOR = [
@@ -40,7 +42,7 @@ export function lifecycle({ config = {}, status = null, spikes = [] } = {}) {
   const next = !status ? 'crew discover status'
     : status.ready ? 'crew kickoff (show the plan), then crew kickoff --apply: it switches the phase to build'
       : (NEXT_FOR.find(([re]) => re.test(blocker ?? ''))?.[1] ?? blocker);
-  const code = spikes.filter((p) => SOURCE_FILE_RE.test(p));
+  const code = spikes.filter(isSource);
   const folders = new Set(code.map((p) => String(p).replace(/\\/g, '/').split('/')[1]).filter(Boolean));
   const drift = code.length
     ? `possible workflow drift: ${code.length} source file(s) in ${folders.size} spike folder(s) while the project is in discovery. If this is research, keep going. If it has become the product, finish discovery (next: ${next}); until then crew check runs only the steps in crew.config.json, which may not cover spikes/`
