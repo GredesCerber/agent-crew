@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Added
+- crew-guard reports files outside the task's area (#15). For an `area:<name>` task, changed files outside `crew.config.json` → `areas.<name>` are listed in an `outside_area` advisory: ask that area's owner, or have the trusted task list them under an "Other areas" section. Acceptance tests and `CHANGELOG.md` are always fine. The rule is inactive without an area label or configured areas, and is **advisory in this release**.
+
 ### Changed
 - One definition of a source file (`src/core/source.js`) for crew check's uncovered-code report, the discovery drift advisory and crew-guard's test advisories. Before, crew-guard counted C/C++ files as code and the other two did not, so a changed `.c` file was seen by one rule and missed by another.
 
