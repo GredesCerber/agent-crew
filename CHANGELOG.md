@@ -6,6 +6,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Added
+- **Advisory for source changes without test changes (#17).** `crew guard` reports `no_tests_changed` without failing the required status or bypassing review. A trusted linked task labeled `risk:low` or containing `No test change: <reason>` records the exception. Test deletions and pure renames do not satisfy the heuristic; promoting pending acceptance tests does. This reports file changes, not test quality or coverage.
 - **crew-guard scans the PR for secrets at merge (#18),** with the same rules as `crew commit`: `.env`, keys, credentials files, and token-shaped added lines.
   - A plain `git commit` + push no longer skips the check.
   - The new rule `secret_suspected` blocks and cannot be waived. It names the file and the kind of secret, never the value. Removed files and lines, and `.env.example` with empty values, are fine.
