@@ -158,8 +158,8 @@ const next = {
 
     // 1. First unblock the team: merge a ready risk:high PR, do a review.
     const reviewItem = (rv) => ok(`Review first: PR #${rv.number} ${rv.title} (${rv.risk}, approvals ${rv.have}/${rv.need}, waiting ${rv.age} min)`, {
-      artifacts: { kind: 'review', pr: rv.number, risk: rv.risk, waiting_min: rv.age },
-      next_actions: [`skill crew-review: gh pr view ${rv.number}, gh pr diff ${rv.number}`, `crew pr review ${rv.number} --verdict approve|changes --note "..."`, 'crew task next'],
+      artifacts: { kind: 'review', pr: rv.number, risk: rv.risk, waiting_min: rv.age, sha: rv.sha },
+      next_actions: [`skill crew-review: gh pr view ${rv.number}, gh pr diff ${rv.number}`, `crew pr review ${rv.number}${rv.sha ? ` --expected-head ${rv.sha}` : ""} --verdict approve|changes --note "..."`, 'crew task next'],
     });
     if (!tasks_only) {
       const prs = deps.prs ?? openPrs(root);
