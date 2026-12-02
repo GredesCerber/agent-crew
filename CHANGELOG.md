@@ -5,6 +5,8 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+## [0.16.0] — 2026-12-02
+
 ### Added
 - Advisory `tests_weakened` for deleted or net-shrunk non-acceptance test files (#16), including configured test patterns. Intentional reductions can be listed in the trusted task's Changes acceptance section; existing acceptance-test gates are unchanged. Line counts are a review signal, not coverage evidence.
 - **Advisory for source changes without test changes (#17).** `crew guard` reports `no_tests_changed` without failing the required status or bypassing review. A trusted linked task labeled `risk:low` or containing `No test change: <reason>` records the exception. Test deletions and pure renames do not satisfy the heuristic; promoting pending acceptance tests does. This reports file changes, not test quality or coverage.
