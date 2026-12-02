@@ -18,6 +18,7 @@ import { sameAgent, baseId } from './session.js';
 import { phaseProblems } from './discovery.js';
 import { scanPrFiles } from './secrets.js';
 import { pathInArea } from './prd.js';
+import { isSource } from './source.js';
 
 const isBot = (c) => /\[bot\]$|^github-actions$/.test(c?.author?.login ?? '');
 
@@ -206,7 +207,7 @@ const older = (a, b) => compareSemver(a, b) === -1;
  * Follow the existing check source convention, with common native-language extensions.
  * Tests are recognized by conventional filenames or dedicated acceptance/pending/e2e paths.
  */
-const sourcePath = (path) => !/^docs\//i.test(path) && /\.(m?[jt]sx?|c[jt]s|py|go|rs|java|kts?|rb|php|cs|swift|vue|svelte|sh|c|cc|cpp|h|hpp)$/i.test(path);
+const sourcePath = isSource; // one definition shared with crew check and discovery (core/source.js)
 const testPath = (path) => sourcePath(path) && (
   /(^|\/)(test_[^/]+\.py|[^/]+_test\.(py|go)|[^/]+\.(test|spec)\.[cm]?[jt]sx?|[^/]+(?:Test|Tests)\.(java|kt|cs|swift))$/i.test(path) ||
   /^tests\/(?:acceptance|pending|e2e)\//i.test(path)
