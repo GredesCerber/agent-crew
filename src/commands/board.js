@@ -19,7 +19,7 @@ import { boardModel, actionArgs, renderPage } from '../core/board.js';
 import { taskView, teamView, inboxView, discoveryView, prsView, activityView, pauseView, planView } from '../core/board-views.js';
 import { readEvents, metricsRoot } from '../core/metrics.js';
 import { RESEARCH_LABEL, DISCOVERY_DOC, DECISIONS_DOC } from '../core/discovery.js';
-import { DEFAULT_PRD, PRD_APPROVAL_LABEL, PRD_APPROVAL_TITLE, prdRevision, approvalFor, approvalComment, parsePrd, shortRev, MAX_PRD_CHARS } from '../core/prd.js';
+import { DEFAULT_PRD, PRD_APPROVAL_LABEL, PRD_APPROVAL_TITLE, APPROVAL_LIST_ARGS, prdRevision, approvalFor, approvalComment, approvalIssues, parsePrd, shortRev, MAX_PRD_CHARS } from '../core/prd.js';
 import { hasCaptainPowers } from '../core/captain.js';
 import { teamOf, claimCommentsOf } from './digest.js';
 import captainCmds, { loadActingCaptain, resolveCaptainRule, withCaptainRule } from './captain.js';
@@ -61,7 +61,7 @@ export function githubSource(root) {
     doc: (rel) => mainDoc(root, rel) ?? '',
     // the PRD as it is in this folder: that is what crew kickoff --apply turns into tasks
     prdLocal: (rel = DEFAULT_PRD) => (existsSync(join(root, rel)) ? readFileSync(join(root, rel), 'utf8') : null),
-    approvals: () => listOf(j, ['issue', 'list', '--label', PRD_APPROVAL_LABEL, '--state', 'all', '--limit', '20', '--json', 'number,comments'], 'PRD approvals'),
+    approvals: () => listOf(j, APPROVAL_LIST_ARGS, 'PRD approvals'),
     captain: (name, args, deps) => captainCmds.find((c) => c.name === name).run(args, deps),
   };
 }
@@ -145,7 +145,9 @@ export function boardHandler({ source: rawSource, token, repo, config = {}, allo
     const text = source.prdLocal?.(DEFAULT_PRD) ?? null;
     if (text === null) return null;
     const rev = prdRevision(text);
-    const rec = approvalFor((source.approvals?.() ?? []).flatMap((i) => i.comments ?? []), rev, mayApprove);
+    // every crew:prd-approval issue counts; the view names the record and the duplicates to close (#47)
+    const record = approvalIssues(source.approvals?.() ?? []);
+    const rec = { ...approvalFor(record.comments, rev, mayApprove), issue: record.issue, issues: record.issues, duplicates: record.duplicates };
     const onMain = source.doc?.(DEFAULT_PRD) || null;
     return planView({ text, rev, approval: rec, mainRev: onMain ? prdRevision(onMain) : null, tasks: safeCount(text), file: DEFAULT_PRD, max: MAX_PRD_CHARS });
   };
@@ -222,9 +224,11 @@ export function boardHandler({ source: rawSource, token, repo, config = {}, allo
       if (text.length > MAX_PRD_CHARS) return { error: `${DEFAULT_PRD} is longer than the board shows (${MAX_PRD_CHARS} characters): nobody can read all of it here; shorten it` };
       const rev = prdRevision(text);
       if (String(body.rev ?? '') !== rev) return { http: 409, error: `${DEFAULT_PRD} changed after this page loaded (now revision ${shortRev(rev)}): read it again, then approve` };
-      const list = source.approvals?.() ?? [];
-      if (approvalFor(list.flatMap((i) => i.comments ?? []), rev, mayApprove).approved) return { ok: true, noop: true };
-      let issue = list[0]?.number;
+      // One record (#47): an approval on any crew:prd-approval issue counts; a new one goes to the record (the oldest open
+      // issue, else the oldest closed one, never reopened); an issue is created only when none exists at all.
+      const record = approvalIssues(source.approvals?.() ?? []);
+      if (approvalFor(record.comments, rev, mayApprove).approved) return { ok: true, noop: true };
+      let issue = record.issue;
       if (!issue) {
         source.edit(['label', 'create', PRD_APPROVAL_LABEL, '--color', '0e8a16', '--description', 'PRD approvals: the captain approves one PRD revision; crew kickoff --apply needs it', '--force']);
         const c = source.edit(['issue', 'create', '--title', PRD_APPROVAL_TITLE, '--label', PRD_APPROVAL_LABEL, '--body', 'Each comment here approves one revision of the PRD (docs/prd.md). crew kickoff --apply creates tasks only from an approved revision; any edit to the PRD needs a new approval. Only the captain (or the acting captain) approves.']);

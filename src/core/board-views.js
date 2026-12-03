@@ -329,6 +329,10 @@ export function planView({ text = '', rev, approval = {}, mainRev = null, tasks 
     changed_since: !approval.approved && (approval.revs ?? []).length > 0,
     main_rev: mainRev,
     same_as_main: mainRev === null ? null : mainRev === rev,
+    // the crew:prd-approval issues (#47): the record, all of them, and the open duplicates to close
+    approval_issue: approval.issue ?? null,
+    approval_issues: approval.issues ?? [],
+    duplicate_issues: approval.duplicates ?? [],
     // the whole text as it is, comments included: the captain approves what agents will read, nothing hidden
     too_long: text.length > max,
     text: text.length > max ? '' : String(text).replace(/\r\n/g, '\n'),

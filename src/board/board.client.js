@@ -480,6 +480,7 @@ function planPanel(p) {
     : p.changed_since ? badge('warn', 'alert', 'changed since the last approval') : badge('warn', 'clock', 'not approved');
   const head = e('div', { class: 'row' }, e('span', { class: 'ic' }, icon('flag')), e('div', { class: 'grow' }, e('b', {}, p.file), e('div', { class: 'hint mono', title: p.rev }, 'revision ' + p.rev.slice(0, 12) + (p.tasks != null ? ' · ' + p.tasks + ' tasks' : ''))), state);
   const notes = [];
+  if (p.duplicate_issues && p.duplicate_issues.length) notes.push(e('div', { class: 'hint' }, 'Several crew:prd-approval issues (' + p.approval_issues.map((n) => '#' + n).join(', ') + '): an approval on any of them counts. #' + p.approval_issue + ' is the record; close ' + p.duplicate_issues.map((n) => '#' + n).join(', ') + ' as a duplicate.'));
   if (p.same_as_main === false) notes.push(e('div', { class: 'hint' }, 'This folder has a different PRD than main (main: ' + (p.main_rev || 'none') + '). You approve the text below; crew kickoff --apply publishes it.'));
   const body = p.too_long ? e('div', { class: 'hint' }, 'The PRD is too long to show here, so it cannot be approved here: shorten it.') : e('details', { style: 'margin-top:10px' }, e('summary', {}, 'Read the whole plan (exactly the text that gets approved)'), e('pre', { class: 'body' }, p.text || '(empty)'));
   const acts = e('div', { class: 'row', style: 'margin-top:12px' });
