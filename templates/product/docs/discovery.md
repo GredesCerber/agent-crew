@@ -10,7 +10,7 @@ How it works:
 5. The captain's agent writes `docs/prd.md` from the research and the decisions, as a PR: an agent of another vendor reviews it, and every area checks that its research is reflected.
 6. When `crew discover status` says done, `crew kickoff --apply` creates the tasks and switches the phase to `build`.
 
-A big new feature later can get a small discovery of its own: add a block here, `crew discover plan --apply`, the rest of the team keeps building.
+A big new feature later can get a small discovery of its own: add a block here, `crew discover plan --apply`, the rest of the team keeps building. Give it a new id: the question of a block that already has a task is not reworded. A small lookup inside an existing task needs no block.
 
 ## Research questions
 
@@ -26,7 +26,7 @@ budget_hours: 2
 
 ## Exit criteria
 
-Check each item (`- [x]`) when it is true. `crew discover status` also checks by itself: all research tasks closed, no question waiting for a human, at least one decision in `docs/decisions.md`, the PRD on main through a reviewed PR.
+Check each item (`- [x]`) when it is true. `crew discover status` also checks by itself: all research tasks closed (one closed as "not planned" is deferred, not answered, and needs its reason in `docs/decisions.md`: `Deferred research <id>: <reason>`), no question waiting for a human, at least one decision in `docs/decisions.md`, the PRD on main through a reviewed PR.
 
 - [ ] Every open question from `docs/brief-analysis.md` is answered, decided, or explicitly postponed (with a line in decisions.md)
 - [ ] The demo scenario is written down

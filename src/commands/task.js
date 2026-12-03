@@ -8,6 +8,7 @@ import { loadConfig, agentId } from '../core/config.js';
 import {
   listIssues, viewIssue, setStatus, comment, marker, currentOwner, parseMarkers, ownerState, safeText,
   labelValue, tierAllows, slugify, isStale, pauseIssues, PAUSE_LABEL, STATUS, TIERS,
+  afterIssues, decidePromotions, cancelledText, loadDependencies,
 } from '../core/issues.js';
 import { prQueue, taskOrder } from '../core/queue.js';
 import { updateHint } from '../core/version.js';
@@ -587,57 +588,41 @@ const sweep = {
   },
 };
 
-/** Numbers from the marker <!-- crew:after issues=12,13 --> in the issue body (or null if there is no marker). */
-export function afterIssues(body = '') {
-  const m = parseMarkers([{ body }]).find((x) => x.kind === 'after');
-  if (!m) return null;
-  return String(m.issues ?? '').split(',').map((x) => Number(x)).filter((n) => Number.isInteger(n) && n > 0);
-}
-
-/**
- * Which waiting tasks to move to ready (pure function).
- * waiting: [{ number, body }]; stateOf: Map(number → 'OPEN'|'CLOSED').
- * A dependency missing from the list counts as not closed — we do not unlock blindly.
- * → { promote: [{ number, after }], wait: [{ number, pending }], no_marker: [number] }
- */
-export function decidePromotions(waiting = [], stateOf = new Map()) {
-  const out = { promote: [], wait: [], no_marker: [] };
-  for (const i of waiting) {
-    const after = afterIssues(i.body ?? '');
-    if (!after) { out.no_marker.push(i.number); continue; }
-    const pending = after.filter((n) => String(stateOf.get(n) ?? '').toUpperCase() !== 'CLOSED');
-    if (pending.length) out.wait.push({ number: i.number, pending });
-    else out.promote.push({ number: i.number, after });
-  }
-  return out;
-}
+// The marker reader and the promotion decision are pure and live in src/core/issues.js: crew digest uses the same rule.
+export { afterIssues, decidePromotions };
 
 const promote = {
   name: 'task promote',
-  summary: 'Move status:waiting → ready when all dependencies (crew:after) are closed (for GitHub Actions)',
+  summary: 'Move status:waiting → ready when all dependencies (crew:after) are closed as completed; a task behind a dependency closed as not planned stays waiting and is reported (for GitHub Actions)',
   agent: false,
   args: [{ name: 'dry_run', type: 'boolean', description: 'show only' }],
-  run({ dry_run }) {
-    const waiting = ghJson(['issue', 'list', '--state', 'open', '--label', 'status:waiting', '--limit', '500', '--json', 'number,title,body,labels']) ?? [];
+  /** deps: { ghJson, setStatus, comment } for tests. */
+  run({ dry_run }, deps = {}) {
+    // The listing carries stateReason: a dependency closed as "not planned" is cancelled, not done (dependencyEnd).
+    const { waiting, states } = loadDependencies(deps.ghJson ?? ghJson);
     if (!waiting.length) return ok('No tasks in waiting', { artifacts: { promoted: [], waiting: [] } });
-    const all = ghJson(['issue', 'list', '--state', 'all', '--limit', '1000', '--json', 'number,state']) ?? [];
-    const d = decidePromotions(waiting, new Map(all.map((i) => [i.number, i.state])));
+    const d = decidePromotions(waiting, new Map(states.map((i) => [i.number, i])));
     if (!dry_run) {
       for (const p of d.promote) {
-        setStatus(p.number, 'ready', { from: ['waiting'] });
-        comment(p.number, `${marker('status', { agent: agentId(), state: 'ready', at: new Date().toISOString() })}
+        (deps.setStatus ?? setStatus)(p.number, 'ready', { from: ['waiting'] });
+        (deps.comment ?? comment)(p.number, `${marker('status', { agent: agentId(), state: 'ready', at: new Date().toISOString() })}
 🟢 Dependencies closed (${p.after.map((n) => `#${n}`).join(', ')}) — the task is ready to be claimed.`);
       }
     }
     const promoted = d.promote.map((p) => p.number);
-    const artifacts = { promoted, waiting: d.wait, no_marker: d.no_marker };
+    const artifacts = { promoted, waiting: d.wait, cancelled: d.cancelled, no_marker: d.no_marker };
     const summary = promoted.length ? `To ready: ${promoted.map((n) => `#${n}`).join(', ')}${dry_run ? ' (dry run)' : ''}` : 'No waiting task is ready yet';
-    return d.no_marker.length
-      ? warn(`${summary}; without a crew:after marker: ${d.no_marker.map((n) => `#${n}`).join(', ')}`, {
-        artifacts,
-        next_actions: ['dependencies of tasks without a marker are unknown — a human moves them to ready by hand (crew task status <id> ready)'],
-      })
-      : ok(summary, { artifacts });
+    // #34: a cancelled dependency does not unlock the task. It keeps status:waiting (no new status) until the captain
+    // resolves it. Said here and in crew digest, never as a comment on the task: this runs on every close and every tick.
+    const notes = [
+      ...(d.cancelled.length ? [`not promoted, a dependency was cancelled: ${d.cancelled.map((c) => `#${c.number} waits for ${cancelledText(c)}`).join('; ')}`] : []),
+      ...(d.no_marker.length ? [`without a crew:after marker: ${d.no_marker.map((n) => `#${n}`).join(', ')}`] : []),
+    ];
+    const next_actions = [
+      ...d.cancelled.map((c) => `#${c.number} waits for ${cancelledText(c)}, so it is not promoted. Captain: re-plan it (edit or close the task, or point its crew:after marker at the issue that replaces the cancelled one), or drop the dependency and move it to ready by hand: crew task status ${c.number} ready`),
+      ...(d.no_marker.length ? ['dependencies of tasks without a marker are unknown — a human moves them to ready by hand (crew task status <id> ready)'] : []),
+    ];
+    return notes.length ? warn(`${summary}; ${notes.join('; ')}`, { artifacts, next_actions }) : ok(summary, { artifacts });
   },
 };
 

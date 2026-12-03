@@ -2,7 +2,7 @@
 // The LLM writes only the PRD with ```crew-task / ```crew-epic blocks, this code does everything else (crew task lint, crew kickoff).
 // Format: skills/crew-kickoff/task-format.md.
 import { createHash } from 'node:crypto';
-import { TIERS, parseMarkers } from './issues.js';
+import { TIERS, parseMarkers, afterIssues, dependencyEnd, closeReason } from './issues.js';
 
 export const RISKS = ['low', 'med', 'high'];
 export const DEFAULT_RISK = 'med';
@@ -586,7 +586,10 @@ export function taskLabels(task, { waiting }) {
   return [`status:${status}`, `area:${task.fields.area}`, `tier:${task.fields.tier}`, `risk:${riskOf(task)}`];
 }
 
-/** crew:task / crew:epic markers in the bodies of existing issues -> Map(id -> { number, hash, state, prd }). */
+/**
+ * crew:task / crew:epic markers in the bodies of existing issues -> Map(id -> { number, hash, state, stateReason, prd, title, waits }).
+ * waits: the issue numbers an open status:waiting issue still waits for (its crew:after marker); empty for any other issue.
+ */
 export function indexExisting(existing = []) {
   const tasks = new Map();
   const epics = new Map();
@@ -597,8 +600,11 @@ export function indexExisting(existing = []) {
       for (const m of parseMarkers([{ body: i.body ?? '' }])) if (m.id && (m.kind === 'task' || m.kind === 'epic')) dropped.push({ id: m.id, number: i.number });
       continue;
     }
+    const state = String(i.state ?? 'OPEN').toUpperCase();
+    const isWaiting = state !== 'CLOSED' && (i.labels ?? []).some((l) => (l?.name ?? l) === 'status:waiting');
+    const waits = isWaiting ? afterIssues(i.body ?? '') ?? [] : [];
     for (const m of parseMarkers([{ body: i.body ?? '' }])) {
-      const entry = { number: i.number, hash: m.hash ?? null, prd: m.prd ?? null, state: String(i.state ?? 'OPEN').toUpperCase(), title: i.title };
+      const entry = { number: i.number, hash: m.hash ?? null, prd: m.prd ?? null, state, stateReason: i.stateReason ?? null, title: i.title, waits };
       if (m.kind === 'task' && m.id && !tasks.has(m.id)) tasks.set(m.id, entry);
       if (m.kind === 'epic' && m.id && !epics.has(m.id)) epics.set(m.id, entry);
     }
@@ -620,6 +626,12 @@ export function planKickoff(parsed, existing = [], { prd = DEFAULT_PRD } = {}) {
   const ops = [];
   const warnings = [];
   const map = {};
+  // #34: issues closed without their work being done ("not planned", a duplicate), by number. A dependency on one is
+  // not satisfied (the same rule as crew task promote: dependencyEnd). The plan reports it; no issue is rewritten.
+  const cancelled = new Map(existing.filter((i) => dependencyEnd(i) === 'cancelled').map((i) => [i.number, closeReason(i)]));
+  const droppedId = new Map(dropped.map((d) => [d.number, d.id]));
+  const closedAs = (n) => `#${n} (${droppedId.has(n) ? `${droppedId.get(n)}, ` : ''}closed as "${cancelled.get(n)}")`;
+  const behind = new Map(); // id of a task closed as "not planned" -> new tasks created as waiting for its new issue
   for (const t of topoOrder(parsed.tasks).order) {
     const deps = depsOf(t, skel, parsed.tasks);
     const found = have.get(t.id);
@@ -630,11 +642,19 @@ export function planKickoff(parsed, existing = [], { prd = DEFAULT_PRD } = {}) {
       if (changed) warnings.push(found.state === 'CLOSED'
         ? `${t.id} is already done in closed #${found.number}, but the PRD block differs: give the task a new id (T...) for new work`
         : `${t.id} (#${found.number}) changed in the PRD after the issue was created: leaving the issue alone, edit it by hand`);
+      // An existing waiting task whose crew:after marker still names a cancelled issue: promote will never unlock it.
+      const dead = found.waits.filter((n) => cancelled.has(n));
+      if (dead.length) warnings.push(`${t.id} (#${found.number}) waits for ${dead.map(closedAs).join(', ')}: crew task promote will not move it to ready. Leaving the issue alone: re-plan it, or point its crew:after marker at the issue that replaces the cancelled one, by hand`);
       continue;
     }
     map[t.id] = null;
-    // The dependency is already closed (repeat kickoff): nothing to wait for.
-    const waiting = deps.some((d) => have.get(d)?.state !== 'CLOSED');
+    // A dependency closed as completed (repeat kickoff): nothing to wait for. One closed without being done does not
+    // count. Closed as "not planned", it is not in `have` at all: its task is created anew and this one waits for the
+    // new issue. Closed for another reason (a duplicate), it stays in `have`, and this task waits and is reported.
+    const waiting = deps.some((d) => dependencyEnd(have.get(d)) !== 'done');
+    const dead = deps.filter((d) => dependencyEnd(have.get(d)) === 'cancelled');
+    if (dead.length) warnings.push(`${t.id} depends on ${dead.map((d) => `${d} ${closedAs(have.get(d).number)}`).join(', ')}: creating it as waiting, not ready. It will not be promoted: re-plan it, or point its crew:after marker at the issue that replaces the cancelled one, by hand`);
+    for (const d of deps) if (!have.has(d) && dropped.some((x) => x.id === d)) behind.set(d, [...(behind.get(d) ?? []), t.id]);
     const assignee = owners[t.fields.area] ?? null;
     ops.push({ op: 'create', kind: 'task', id: t.id, title: t.fields.title, labels: taskLabels(t, { waiting }), after: deps, ...(assignee ? { assignee } : {}) });
   }
@@ -653,7 +673,8 @@ export function planKickoff(parsed, existing = [], { prd = DEFAULT_PRD } = {}) {
   }
   const ids = new Set([...parsed.tasks, ...parsed.epics].map((b) => b.id));
   for (const d of dropped) {
-    if (ids.has(d.id) && !have.has(d.id) && !haveEpics.has(d.id)) warnings.push(`${d.id}: the old #${d.number} was closed as "not planned": creating a new issue`);
+    const waiters = behind.get(d.id) ?? [];
+    if (ids.has(d.id) && !have.has(d.id) && !haveEpics.has(d.id)) warnings.push(`${d.id}: the old #${d.number} was closed as "not planned": creating a new issue${waiters.length ? `; created as waiting for it, not ready: ${waiters.join(', ')}` : ''}`);
   }
   for (const [id, found] of [...have, ...haveEpics]) {
     if (ids.has(id) || (found.prd && found.prd !== prd)) continue;

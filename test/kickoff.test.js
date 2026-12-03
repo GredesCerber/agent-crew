@@ -292,6 +292,7 @@ test('decidePromotions: waiting -> ready only when all crew:after are closed', (
   assert.deepEqual(decidePromotions(waiting, states), {
     promote: [{ number: 20, after: [12, 13] }],
     wait: [{ number: 21, pending: [14] }, { number: 22, pending: [99] }],
+    cancelled: [],
     no_marker: [23],
   });
 });
