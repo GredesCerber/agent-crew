@@ -266,6 +266,8 @@ function kickoffGh(text) {
   const approval = { body: approvalComment({ rev: prdRevision(text), login: 'alice' }), author: { login: 'alice' }, authorAssociation: 'OWNER', createdAt: '2026-11-08T10:00:00Z' };
   const gh = (args) => {
     calls.push(args);
+    if (args[0] === 'api' && args[1] === 'user') return { code: 0, stdout: 'alice', stderr: '' };
+    if (args[0] === 'api' && /\/collaborators\/[\w-]+$/.test(args[1])) return { code: 0, stdout: '', stderr: '' };
     if (args[0] === 'label' && args[1] === 'list') return { code: 0, stdout: JSON.stringify(allLabels(DEFAULT_CONFIG).map((l) => ({ name: l.name }))), stderr: '' };
     if (args[0] === 'issue' && args[1] === 'list') return { code: 0, stdout: JSON.stringify(args.includes(PRD_APPROVAL_LABEL) ? [{ number: 50, comments: [approval] }] : []), stderr: '' };
     if (args[0] === 'issue' && args[1] === 'create') return { code: 0, stdout: `https://github.com/new/name/issues/${number++}`, stderr: '' };
