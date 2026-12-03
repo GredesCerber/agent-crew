@@ -11,7 +11,7 @@ import { DEFAULT_PRD, parsePrd } from '../core/prd.js';
 import { QUESTION_LABEL } from '../core/questions.js';
 import { digestModel, renderDigest, DIGEST_LABEL, DIGEST_TITLE } from '../core/digest.js';
 import { loadIdeas } from './idea.js';
-import { loadActingCaptain } from './captain.js';
+import { loadActingCaptain, captainRuleFor, withCaptainRule } from './captain.js';
 import { captainLifecycle } from './discover.js';
 import { phaseOf } from '../core/discovery.js';
 import { pastGates } from '../core/flow.js';
@@ -70,7 +70,10 @@ export default {
   summary: 'Team status without an LLM: needs-a-human, stale leases, PRs, open questions, idle members; --post updates the pinned issue',
   args: [{ name: 'post', type: 'boolean', description: 'create or update the pinned "crew digest" issue (the sweep job does this)' }],
   run({ post = false } = {}, deps = {}) {
-    const { config, root } = deps.config ? { config: deps.config, root: '.' } : loadConfig();
+    const loaded = deps.config ? { config: deps.config, root: '.' } : loadConfig();
+    const { root } = loaded;
+    // the captain line shows main's rule; the local one only marked as unverified (#44)
+    const config = withCaptainRule(loaded.config, captainRuleFor(root, loaded.config, deps));
     const data = deps.data ?? { ...githubData(root), acting: loadActingCaptain(root, config) };
     const now = deps.now ?? Date.now();
     // #14: in discovery the phase line carries the blocker and the next command (tests pass data, so no lookup then)

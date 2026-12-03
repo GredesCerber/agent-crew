@@ -98,7 +98,8 @@ export function digestModel({ issues = [], prs = [], questions = [], ideas = [],
     { key: 'research', title: 'Research over budget', lines: overBudget },
   ];
   // who decides right now (the captain, or a deputy during a handover / automatic fallback)
-  const captain = config.captain ? { captain: config.captain, acting: acting?.login && acting.why !== 'captain' ? acting : null } : null;
+  // unverified: main's crew.config.json could not be read, so this is the local rule (#44)
+  const captain = config.captain ? { captain: config.captain, acting: acting?.login && acting.why !== 'captain' ? acting : null, ...(config.captain_unverified ? { unverified: true } : {}) } : null;
   return {
     captain,
     phase: phaseOf(config),
@@ -122,7 +123,8 @@ export function renderDigest(model, { now = Date.now() } = {}) {
     if (lc?.drift) out.push(`**Possible workflow drift:** ${lc.drift.replace(/^possible workflow drift: /, '')}`, '');
   }
   const cap = model.captain;
-  if (cap) out.push(quiet(cap.acting ? `**Captain:** @${cap.captain}; **acting now:** @${cap.acting.login} (${cap.acting.why === 'handoff' ? `handed over until ${cap.acting.until}` : 'the captain has been quiet, automatic fallback'})` : `**Captain:** @${cap.captain}`), '');
+  const unverified = cap?.unverified ? ' _(unverified: from a local crew.config.json, origin/main could not be read)_' : '';
+  if (cap) out.push(quiet(cap.acting ? `**Captain:** @${cap.captain}; **acting now:** @${cap.acting.login} (${cap.acting.why === 'handoff' ? `handed over until ${cap.acting.until}` : 'the captain has been quiet, automatic fallback'})${unverified}` : `**Captain:** @${cap.captain}${unverified}`), '');
   for (const s of model.sections) out.push(`### ${s.title}`, ...(s.lines.length ? s.lines.map((l) => `- ${quiet(l)}`) : ['- none']), '');
   return out.join('\n');
 }

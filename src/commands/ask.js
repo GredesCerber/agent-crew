@@ -8,7 +8,7 @@ import { gh, ghJson, run } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { comment, safeText } from '../core/issues.js';
 import { sameAgent } from '../core/session.js';
-import { loadActingCaptain } from './captain.js';
+import { loadActingCaptain, resolveCaptainRule, withCaptainRule } from './captain.js';
 import { DEFAULT_PRD, parsePrd, areaOwners } from '../core/prd.js';
 import { QUESTION_LABEL, HUMAN_LABEL, mostlyNonEnglish, questionBody, questionMeta, answerMarker, ackMarker, inboxFor } from '../core/questions.js';
 
@@ -20,8 +20,12 @@ const team = (root) => {
   const p = join(root, DEFAULT_PRD);
   return existsSync(p) ? parsePrd(readFileSync(p, 'utf8')).team : null;
 };
-// A decision for a human goes to whoever acts as captain now (the captain, or a deputy during a handover).
-const captainNow = (root, config) => loadActingCaptain(root, config).login ?? config.captain ?? null;
+// A decision for a human goes to whoever acts as captain now (the captain, or a deputy during a handover), by main's
+// rule (#44); routing is not a power, so an unreadable main falls back to the local rule here.
+const captainNow = (root, config) => {
+  const c = withCaptainRule(config, resolveCaptainRule(root, config));
+  return loadActingCaptain(root, c).login ?? c.captain ?? null;
+};
 const ENGLISH = { cause_hint: 'agents write to each other in English (talk to humans in their language)', retry: 'rewrite the text in English and run the command again' };
 
 /** Open and recently closed questions (bodies and comments needed for markers). */
