@@ -14,6 +14,7 @@ import { git, gh as ghReal, run } from '../core/exec.js';
 import { HARNESS_ROOT, DEFAULT_CONFIG } from '../core/config.js';
 import { LOCAL_VERSION, NPM_PACKAGE, compareVersions, isPublished } from '../core/version.js';
 import { pinnedVersion } from '../core/guard.js';
+import { isoTime } from '../core/discovery.js';
 import { buildFiles, needsWrite } from './adapters.js';
 import { planSetup, applyPlan, REPO_RE } from './github.js';
 
@@ -70,7 +71,38 @@ export function migrateGitignore(text = '') {
  * The plan (pure): repo = { exists(p), read(p), list(dir) }. → { ops, legacy, config_added }
  * op: { op: 'rename', from, path } | { op: 'delete', path } | { op: 'write', path, content, kind: 'create'|'update' }
  */
-export function planUpgrade(repo, { files = ownedFiles(), defaults = DEFAULT_CONFIG } = {}) {
+/**
+ * #58: build_since for a project that says phase "build" and has none (pure): buildSince is the fact read from the
+ * default branch's history (buildSinceFromHistory), null when history cannot tell. Never in discovery, never over an
+ * existing value, never an unreadable time.
+ */
+export function addBuildSince(cfg = {}, buildSince = null) {
+  if (cfg.phase !== 'build' || 'build_since' in cfg || isoTime(buildSince) === null) return { config: cfg, added: [] };
+  return { config: { ...cfg, build_since: buildSince }, added: ['build_since'] };
+}
+
+/**
+ * When the project left discovery, from the history of dir's HEAD (the default branch in the upgrade worktree): the
+ * commit date of the first commit on the first-parent line whose crew.config.json parses to phase "build" after one
+ * that parsed to "discovery". null when history cannot tell (no such change, a shallow clone that cuts it off, not a
+ * repository): then nothing is added.
+ */
+export function buildSinceFromHistory(dir) {
+  const log = git(['log', '--first-parent', '--reverse', '--format=%H %cI', '--', 'crew.config.json'], { cwd: dir, allowFail: true });
+  if (log.code !== 0) return null;
+  let wasDiscovery = false;
+  for (const line of String(log.stdout ?? '').split('\n').map((l) => l.trim()).filter(Boolean)) {
+    const [sha, date] = line.split(' ');
+    const show = git(['show', `${sha}:crew.config.json`], { cwd: dir, allowFail: true });
+    let phase = null;
+    try { phase = show.code === 0 ? JSON.parse(show.stdout).phase : null; } catch { phase = null; }
+    if (phase === 'discovery') wasDiscovery = true;
+    else if (phase === 'build' && wasDiscovery) return isoTime(date) === null ? null : new Date(isoTime(date)).toISOString();
+  }
+  return null;
+}
+
+export function planUpgrade(repo, { files = ownedFiles(), defaults = DEFAULT_CONFIG, buildSince = null } = {}) {
   const ops = [];
   const legacy = repo.exists('hk.config.json') && !repo.exists('crew.config.json');
   const moved = new Map(); // destination path -> content (after legacy renames)
@@ -89,7 +121,9 @@ export function planUpgrade(repo, { files = ownedFiles(), defaults = DEFAULT_CON
   const cfgText = moved.get('crew.config.json') ?? (repo.exists('crew.config.json') ? repo.read('crew.config.json') : null);
   let config_added = [];
   if (cfgText !== null) {
-    const { config, added } = mergeConfig(JSON.parse(cfgText), defaults);
+    const merged = mergeConfig(JSON.parse(cfgText), defaults);
+    const { config, added: since } = addBuildSince(merged.config, buildSince);
+    const added = [...merged.added, ...since];
     config_added = added;
     if (added.length) ops.push({ op: 'write', path: 'crew.config.json', content: JSON.stringify(config, null, 2) + '\n', kind: 'update' });
   }
@@ -226,7 +260,7 @@ async function inTempWorktree(ctx, base, fn) {
 
 /** The upgrade planned against a worktree: { plan, lines }; no lines = the worktree already matches the package. */
 async function planIn(wt, build) {
-  const plan = planUpgrade(readerAt(wt));
+  const plan = planUpgrade(readerAt(wt), { buildSince: buildSinceFromHistory(wt) });
   const regen = plan.ops.length ? [] : (await staleGenerated(wt, { build }).catch(() => [])).map((p) => `regenerate ${p}`);
   return { plan, lines: [...summarize(plan.ops), ...regen] };
 }
@@ -455,7 +489,7 @@ export default {
     const ctx = { root, gh: deps.gh ?? ghReal, local: deps.local ?? LOCAL_VERSION, tmp: deps.tmp ?? tmpdir(), build: deps.buildFiles ?? buildFiles, published: deps.published ?? (() => isPublished(deps.local ?? LOCAL_VERSION)) };
     if (auto) return autoUpgradePass(ctx);
     if (apply) return applyUpgrade(ctx);
-    const plan = planUpgrade(readerAt(root));
+    const plan = planUpgrade(readerAt(root), { buildSince: buildSinceFromHistory(root) });
     const regen = plan.ops.length ? [] : (await staleGenerated(root).catch(() => [])).map((p) => `regenerate ${p}`);
     const lines = [...summarize(plan.ops), ...regen];
     return ok(lines.length ? `crew upgrade to ${ctx.local}: ${lines.length} changes (dry run)${plan.legacy ? ', migrating from hk' : ''}` : `Already up to date with agent-crew ${ctx.local}`, {
