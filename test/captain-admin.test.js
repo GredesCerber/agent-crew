@@ -76,22 +76,26 @@ test('isRepoAdmin: only a successful lookup that says admin counts; a failed loo
 const set = (opts, deps) => cap('captain set').run(opts, { config: CFG, now: NOW, ...deps });
 
 test('crew captain set: a repo admin who is not the captain gets a branch-and-PR plan (dry run by default)', () => {
-  const r = set({ to: '@ami' }, { login: 'root', isAdmin: (l) => l === 'root' });
+  const r = set({ to: '@zed' }, { login: 'root', isAdmin: (l) => l === 'root' });
   assert.equal(r.status, 'success', JSON.stringify(r));
-  assert.equal(r.artifacts.branch, 'crew/captain-ami');
+  assert.equal(r.artifacts.branch, 'crew/captain-zed');
   assert.equal(r.artifacts.base, 'main');
   assert.equal(r.artifacts.applied, false);
   assert.match(r.summary, /dry run/);
   const t = textOf(r);
-  assert.match(t, /crew captain set @ami --apply/);
+  assert.match(t, /crew captain set @zed --apply/);
   assert.match(t, /crew-guard fails .*by design/);
   assert.match(t, /admin rights/);
-  assert.equal(r.artifacts.config.captain, 'ami');
-  assert.ok(!r.artifacts.config.captain_handover.deputies.includes('ami'), 'the new captain is not their own deputy');
-  // the captain may do it too, and may keep themself as a deputy
+  assert.deepEqual(r.artifacts.config, { captain: 'zed' }, 'only the captain changes');
+  // the captain may do it too; the new captain is not their own deputy, and the old one may be kept as a deputy
   const own = set({ to: 'ami', keep_old: true }, { login: 'cap', isAdmin: () => false });
   assert.equal(own.status, 'success');
+  assert.equal(own.artifacts.config.captain, 'ami');
   assert.deepEqual(own.artifacts.config.captain_handover.deputies, ['Cap']);
+  // the only deputy becoming captain would leave mode deputies with nobody: said, with the way out
+  const empty = set({ to: 'ami' }, { login: 'cap', isAdmin: () => false });
+  assert.equal(empty.error?.code, 'bad_input');
+  assert.match(empty.error.retry, /--keep_old/);
 });
 
 test('crew captain set: a plain member, the acting captain and a failed admin lookup are refused', () => {
@@ -103,8 +107,8 @@ test('crew captain set: a plain member, the acting captain and a failed admin lo
   for (const gh of [() => ({ code: 1, stdout: '', stderr: 'HTTP 403' }), () => { throw new Error('offline'); }, () => ({ code: 0, stdout: 'maintain' })]) {
     assert.equal(set({ to: 'ami' }, { login: 'bob', gh, acting: ACT, activeAt: null }).error.code, 'not_captain');
   }
-  assert.equal(set({ to: 'ami' }, { login: 'bob', gh: () => ({ code: 0, stdout: 'admin' }) }).status, 'success', 'the same lookup saying admin');
-  assert.equal(set({ to: 'ami' }, { login: null, isAdmin: () => true }).error.code, 'not_captain', 'not logged in');
+  assert.equal(set({ to: 'zed' }, { login: 'bob', gh: () => ({ code: 0, stdout: 'admin' }) }).status, 'success', 'the same lookup saying admin');
+  assert.equal(set({ to: 'zed' }, { login: null, isAdmin: () => true }).error.code, 'not_captain', 'not logged in');
 });
 
 test('crew captain set: an invalid login, the same captain, or no login is rejected', () => {
@@ -186,7 +190,7 @@ test('crew captain set --apply: one commit on a new branch from origin/main; mai
   assert.match(t, /gh pr create --base main --head crew\/captain-carol/);
   assert.match(t, /crew-guard fails .*by design/);
   // a second run does not overwrite the branch
-  const again = cap('captain set').run({ to: '@carol', apply: true }, { root: dir, login: 'bob', isAdmin: (l) => l === 'bob' });
+  const again = cap('captain set').run({ to: '@carol', keep_old: true, apply: true }, { root: dir, login: 'bob', isAdmin: (l) => l === 'bob' });
   assert.equal(again.error?.code, 'branch_exists', JSON.stringify(again));
   // the rule comes from main: the local file naming mallory gives mallory nothing
   const mallory = cap('captain set').run({ to: '@mallory', apply: true }, { root: dir, login: 'mallory', isAdmin: () => false, activeAt: null, acting: { login: 'alice', why: 'captain' } });

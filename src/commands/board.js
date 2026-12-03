@@ -71,6 +71,8 @@ const json = (res, code, body) => {
   res.end(JSON.stringify(body));
 };
 const firstLine = (r) => (r.stderr || r.stdout || 'gh failed').split('\n')[0];
+// a refused captain action says who is captain, who acts now and the next step (#45), not only "only the captain"
+const captainError = (r) => (r.error?.code === 'not_captain' ? `${r.summary}. ${r.error.cause_hint} Next: ${r.next_actions.join('; ')}` : r.summary);
 // The board started without a readable origin/main: captain actions are refused (handoff and back refuse in crew captain).
 const UNVERIFIED = 'who is captain could not be read from main (crew.config.json on origin/main), so captain actions are off: run git fetch origin and restart crew board';
 
@@ -201,12 +203,12 @@ export function boardHandler({ source: rawSource, token, repo, config = {}, allo
       return { ok: true };
     },
     handoff: (body) => {
-      const r = source.captain('captain handoff', { to: String(body.value ?? ''), hours: Number(body.hours) || 6 }, { config, login: freshLogin(), members: freshMembers(), gh: (args) => source.edit(args) });
-      return r.status === 'error' ? { error: r.summary } : { ok: true, message: r.summary };
+      const r = source.captain('captain handoff', { to: String(body.value ?? ''), hours: Number(body.hours) || 6 }, { config, login: freshLogin(), members: freshMembers(), gh: (args) => source.edit(args), loadActing: source.acting });
+      return r.status === 'error' ? { error: captainError(r) } : { ok: true, message: r.summary };
     },
     back: () => {
-      const r = source.captain('captain back', {}, { config, login: freshLogin(), gh: (args) => source.edit(args) });
-      return r.status === 'error' ? { error: r.summary } : { ok: true, message: r.summary };
+      const r = source.captain('captain back', {}, { config, login: freshLogin(), gh: (args) => source.edit(args), loadActing: source.acting });
+      return r.status === 'error' ? { error: captainError(r) } : { ok: true, message: r.summary };
     },
     // The captain approves the PRD revision they are looking at. The page sends the revision it showed: if the file
     // changed since, the approval would be for a text nobody read.
