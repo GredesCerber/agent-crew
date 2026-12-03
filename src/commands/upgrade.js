@@ -357,6 +357,22 @@ function fetchOrigin(ctx) {
   });
 }
 
+/**
+ * Does origin's default branch differ from the crew files of the installed package? The comparison crew upgrade --auto
+ * makes (a fetch, then the upgrade planned in a temporary worktree at origin/<default branch>, removed afterwards).
+ * → true | false | null; null: it could not be compared (no origin, the fetch or the worktree failed, anything thrown).
+ */
+export async function differsFromPackage({ root, gh = ghReal, tmp = tmpdir(), build = buildFiles } = {}) {
+  const ctx = { root, gh, tmp };
+  try {
+    if (fetchOrigin(ctx)) return null;
+    const base = defaultBranch(ctx);
+    return await inTempWorktree(ctx, base, async (wt) => (await planIn(wt, build)).lines.length > 0);
+  } catch {
+    return null;
+  }
+}
+
 const prState = (pr) => String(pr.state ?? '').toLowerCase();
 
 /** crew upgrade --apply: refuse a downgrade, report an existing PR or branch, otherwise open the PR. */

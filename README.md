@@ -171,7 +171,7 @@ With `--apply` it:
 
 - protects `main`: PRs only, green `check` (tests) and `crew-guard` (PR rules + agent review) required, no force-push. **Zero manual approvals**: a human is not an "approve button". Rules `main` already has are kept (required checks, required human approvals, who may push), and nothing is changed if the current protection cannot be read;
 - enables auto-merge and plain merge commits only (squash and rebase are off because they lose the `Agent`/`Issue` trailers);
-- sets the `CREW_HARNESS` repo variable: the install spec CI uses, by default `@gredescerber/agent-crew@<version>` (another one via `--harness`);
+- sets the `CREW_HARNESS` repo variable: the install spec CI uses, by default `@gredescerber/agent-crew@<version>` (another one via `--harness`, applied as given). An existing pin is not moved while origin's default branch still differs from the installed crew's files, since CI would then fail every PR with `adapters_stale`: run `crew upgrade --apply` first, a person merges that PR, then the pin follows (`crew upgrade --auto`, or `crew github setup --apply` again). `crew doctor` reports a pin that is already ahead;
 - creates or updates all labels (like `crew labels sync`).
 
 Re-running is safe. The repo is taken from the current folder (`gh repo view`) or from `--repo owner/name`; another branch via `--branch`.
@@ -322,7 +322,7 @@ It never merges, never changes branch protection, never installs anything on a m
 | `crew skills` / `crew skills add <folder\|git URL\|ecc> [--only a,b] [--preset role]` / `crew skills remove <names>` / `crew skills ecc --on\|--off` | the project skill set under a budget (`skills.max`, default 20): add skills from a folder, a git repo or ECC (a role's picks from `ecc/profile.json`, not the whole plugin), remove them, switch the whole ECC plugin (humans) |
 | `crew compliance check` / `disclosure` | event mode: rules check / disclosure file for a submission |
 | `crew up`, `crew init`, `crew adapters build`, `crew labels sync`, `crew doctor` | setup (humans; `crew up` does it all, see docs/AGENT-SETUP.md) |
-| `crew github setup [--apply] [--local_checks]` | `main` protection, `CREW_HARNESS` variable, labels: the plan, or with `--apply` execute it (humans). `--local_checks`: while Actions do not run, `check` and `crew-guard` count from any source, so `crew tick` statuses unblock merges; run it again without the flag once Actions work |
+| `crew github setup [--apply] [--local_checks]` | `main` protection, `CREW_HARNESS` variable, labels: the plan, or with `--apply` execute it (humans). An existing `CREW_HARNESS` is not moved while the default branch differs from the installed crew (`crew upgrade --apply` first); `--harness` is applied as given. `--local_checks`: while Actions do not run, `check` and `crew-guard` count from any source, so `crew tick` statuses unblock merges; run it again without the flag once Actions work |
 | `crew drift [--command "<shell line>"]` | did this shell command go around the crew workflow (raw `git commit`, `git push` to `main` or of a non-task branch, `gh pr create`, `gh pr merge --admin`)? The Claude Code hook calls it after each Bash call to warn the person at the keyboard; it reports only and approves nothing (humans; see [docs/OPERATOR-WARNINGS.md](docs/OPERATOR-WARNINGS.md)) |
 | `crew mcp` | the MCP server: the same commands as `crew_*` tools for agents |
 
