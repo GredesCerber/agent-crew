@@ -2,8 +2,8 @@
 import { ok } from '../core/output.js';
 import { listIssues, labelValue } from '../core/issues.js';
 import { loadConfig, agentId } from '../core/config.js';
-import { ghJson, repoIdentity } from '../core/exec.js';
-import { noteStaleRemote } from '../core/remote.js';
+import { ghJson, remoteCheck } from '../core/exec.js';
+import { reportRemote } from '../core/remote.js';
 import { prQueue } from '../core/queue.js';
 import { pastGates } from '../core/flow.js';
 import { pastGatesLine } from './flow.js';
@@ -67,11 +67,11 @@ export default {
       ...(waiting_prs.length ? ['PRs waiting: reviewer — crew task next (hands out review/merge first)'] : []),
       'crew task next',
     ];
-    // #43: a stale remote name is said, so possibly incomplete lists are not read as facts
-    return noteStaleRemote(ok(`Open tasks: ${issues.length} · ${Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(' · ')}${waiting_prs.length ? ` · PRs waiting: ${waiting_prs.length}` : ''}`, {
+    // #43: a stale remote name is said, so possibly incomplete lists are not read as facts; #54: or repaired and said
+    return reportRemote(ok(`Open tasks: ${issues.length} · ${Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(' · ')}${waiting_prs.length ? ` · PRs waiting: ${waiting_prs.length}` : ''}`, {
       status: silent ? 'warning' : 'success',
       artifacts: { ...(captainLine ? { captain: captainLine, ...(silence ? { captain_last_active: silence.at } : {}) } : {}), counts, working, blocked, waiting_prs, past_gates },
       next_actions,
-    }), deps.repo !== undefined ? deps.repo : repoIdentity(root));
+    }), remoteCheck(root, deps));
   },
 };

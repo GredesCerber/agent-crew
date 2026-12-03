@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- **crew repairs a stale git remote instead of printing the command (#54).** When `origin` still names a repo GitHub now calls something else (transferred or renamed, #43), `crew doctor`, `crew status`, `crew digest`, `crew discover status`, `crew discover plan` and `crew kickoff` run `git remote set-url origin` once per process with the canonical owner/name in the same URL form (https or ssh, with or without `.git`), read `origin` back to confirm it, repair a separate push URL that names the old repo the same way, and say so in one line (`remote_repaired: { from, to }`). `discover plan --apply` and `kickoff --apply` then go on. Only `origin` is touched. Today's note, the `stale_remote` refusal and the printed command stay when the old name comes from `GH_REPO`, the URL form is not recognized, `git remote set-url` fails, or the read-back still shows the old name; when GitHub cannot tell the canonical name, nothing is changed.
+
 ## [0.17.0] — 2026-12-03
 
 ### Added

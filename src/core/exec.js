@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { CrewError } from './output.js';
 import { runSupervised } from './proc.js';
 import { ghViaRest } from './ghrest.js';
-import { identityOf, scopeToCanonical, wantsCanonical } from './remote.js';
+import { canonicalUrl, identityOf, sameRepo, scopeToCanonical, wantsCanonical } from './remote.js';
 
 /** Use the REST layer for gh issue/pr/repo/label? In Claude Code cloud sessions (GraphQL is blocked there), or on request. */
 export const restMode = (env = process.env) => env.CREW_GH_REST === '1' || (env.CLAUDE_CODE_REMOTE === 'true' && env.CREW_GH_REST !== '0');
@@ -68,8 +68,76 @@ export function repoIdentity(cwd, { run: r = run, env = process.env } = {}) {
   return id;
 }
 
-/** Drop the cached identities (tests; a process that just changed the remote). */
-export const forgetRepoIdentity = () => identities.clear();
+/** Drop the cached identities and repairs (tests; a process that just changed the remote). */
+export const forgetRepoIdentity = () => { identities.clear(); checks.clear(); };
+
+const checks = new Map();
+
+/**
+ * Point origin at the canonical repo (#54): git remote set-url origin in the same URL form, only owner/name changes,
+ * then read origin back. A push URL of its own that names the old repo is repaired the same way.
+ * → { repaired: true, from, to, url, push_url?, push_failed? } or { repaired: false, reason }. Never throws.
+ */
+export function repairRemote(cwd, identity, { run: r = run } = {}) {
+  if (!identity?.stale) return { repaired: false, reason: 'the remote is not stale' };
+  if (String(identity.fix ?? '').startsWith('set GH_REPO=')) return { repaired: false, reason: 'GH_REPO names the old repo: an environment variable, not the clone' };
+  const url = canonicalUrl(identity.url, identity.canonical);
+  if (!url) return { repaired: false, reason: `the URL form of origin is not recognized: ${identity.url}` };
+  try {
+    const set = r('git', ['remote', 'set-url', 'origin', url], { cwd, allowFail: true });
+    if (set.code !== 0) return { repaired: false, reason: `git remote set-url failed: ${(set.stderr || set.stdout || '').split('\n')[0]}` };
+    const back = r('git', ['remote', 'get-url', 'origin'], { cwd, allowFail: true });
+    const now = back.code === 0 ? repoFromRemote(back.stdout, {}) : null;
+    if (!sameRepo(now, identity.canonical)) return { repaired: false, reason: `origin still names ${now ?? 'nothing readable'} after git remote set-url` };
+    const done = { repaired: true, from: identity.remote, to: identity.canonical, url: back.stdout.trim() };
+    // a separate push URL (remote.origin.pushurl) that names the old repo: the same repair, with --push
+    const push = r('git', ['config', '--get', 'remote.origin.pushurl'], { cwd, allowFail: true });
+    const pushUrl = push.code === 0 ? push.stdout.trim() : '';
+    if (pushUrl && sameRepo(repoFromRemote(pushUrl, {}), identity.remote)) {
+      const next = canonicalUrl(pushUrl, identity.canonical);
+      const setPush = next ? r('git', ['remote', 'set-url', '--push', 'origin', next], { cwd, allowFail: true }) : null;
+      const pushBack = setPush?.code === 0 ? r('git', ['config', '--get', 'remote.origin.pushurl'], { cwd, allowFail: true }) : null;
+      if (pushBack?.code === 0 && sameRepo(repoFromRemote(pushBack.stdout, {}), identity.canonical)) done.push_url = pushBack.stdout.trim();
+      else done.push_failed = `git remote set-url --push origin ${next ?? `<the push URL with ${identity.canonical}>`}`;
+    }
+    return done;
+  } catch (e) {
+    return { repaired: false, reason: String(e?.message ?? e) };
+  }
+}
+
+/**
+ * The repo identity, with a stale origin repaired once per process and folder (#54): → { identity, repaired }.
+ * repaired: { from, to, url, push_url?, push_failed? } when crew pointed origin at the canonical name (identity is then
+ * the fresh one), else null and identity as repoIdentity found it (stale or not).
+ */
+export function checkRemote(cwd, { run: r = run, env = process.env } = {}) {
+  const key = cwd ?? process.cwd();
+  if (checks.has(key)) return checks.get(key);
+  const identity = repoIdentity(cwd, { run: r, env });
+  let out = { identity, repaired: null };
+  if (identity.stale) {
+    const fix = repairRemote(cwd, identity, { run: r });
+    if (fix.repaired) {
+      const { repaired: _ok, ...repaired } = fix;
+      const fresh = identityOf({ remote: identity.canonical, url: fix.url, canonical: identity.canonical });
+      identities.set(key, fresh);
+      out = { identity: fresh, repaired };
+    }
+  }
+  checks.set(key, out);
+  return out;
+}
+
+/**
+ * The remote check of a command (#54). deps.repo: an identity given by a test (no repair is tried); deps.run: the runner
+ * for git and gh (tests pass a fake); lookup: false when the command was given its data and must not look.
+ */
+export function remoteCheck(root, deps = {}, lookup = true) {
+  if (deps.repo !== undefined) return { identity: deps.repo, repaired: null };
+  if (deps.run) return checkRemote(root, { run: deps.run, ...(deps.env ? { env: deps.env } : {}) });
+  return lookup ? checkRemote(root) : { identity: null, repaired: null };
+}
 
 /**
  * Run an external command without a shell (cross-platform, no injection).

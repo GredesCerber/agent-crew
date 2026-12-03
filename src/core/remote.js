@@ -13,12 +13,37 @@ export const sameRepo = (a, b) => String(a ?? '').toLowerCase() === String(b ?? 
  * or without .git): only the trailing owner/name changes.
  */
 export function setUrlFix(url, canonical) {
+  return `git remote set-url origin ${canonicalUrl(url, canonical) ?? `https://github.com/${canonical}.git`}`;
+}
+
+/**
+ * The URL with its trailing owner/name replaced by canonical, in the same form (https or ssh, with or without .git),
+ * or null when the form is not recognized (then crew does not guess a URL to write).
+ */
+export function canonicalUrl(url, canonical) {
   const s = String(url ?? '').trim();
   // git@github.com:old/name.git, https://github.com/old/name, a proxy …/git/old/name: the last two parts are the repo
-  const re = /[\w.-]+\/[\w.-]+?(\.git)?\/?$/;
-  const next = re.test(s) ? s.replace(re, (_, git) => `${canonical}${git ?? ''}`) : `https://github.com/${canonical}.git`;
-  return `git remote set-url origin ${next}`;
+  const re = /(^|[/:])[\w.-]+\/[\w.-]+?(\.git)?\/?$/;
+  if (!s || !/[/:]/.test(s) || !re.test(s) || !/^[\w.-]+\/[\w.-]+$/.test(String(canonical ?? ''))) return null;
+  return s.replace(re, (_, sep, git) => `${sep}${canonical}${git ?? ''}`);
 }
+
+/** The one line a command says after crew repaired the remote (#54). */
+export const remoteRepairedLine = (repaired) =>
+  `crew repaired the git remote: origin named ${repaired.from}, now names ${repaired.to} (GitHub moved or renamed the repo)${repaired.push_failed ? `; its push URL still names ${repaired.from}: ${repaired.push_failed}` : ''}`;
+
+/** A result carrying the repair of the remote (one line and remote_repaired); unchanged when nothing was repaired. */
+export function withRemoteRepair(result, repaired) {
+  if (!repaired || !result) return result;
+  return {
+    ...result,
+    next_actions: [remoteRepairedLine(repaired), ...(result.next_actions ?? [])],
+    artifacts: { ...(result.artifacts ?? {}), remote_repaired: { from: repaired.from, to: repaired.to, url: repaired.url, ...(repaired.push_url ? { push_url: repaired.push_url } : {}) } },
+  };
+}
+
+/** A view's result after the remote check: the repair said, or the stale-remote note when crew could not repair it. */
+export const reportRemote = (result, check) => withRemoteRepair(noteStaleRemote(result, check?.identity), check?.repaired);
 
 /** The identity from what git and GitHub said. canonical: null when GitHub could not tell; then nothing is stale. */
 export function identityOf({ remote = null, url = null, canonical = null, ghRepoEnv = false } = {}) {

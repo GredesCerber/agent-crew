@@ -5,8 +5,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok, warn, fail } from '../core/output.js';
-import { gh, run, git, repoIdentity } from '../core/exec.js';
-import { noteStaleRemote, staleRemoteFail } from '../core/remote.js';
+import { gh, run, git, remoteCheck } from '../core/exec.js';
+import { noteStaleRemote, reportRemote, staleRemoteFail, withRemoteRepair } from '../core/remote.js';
 import { loadConfig, requireProject } from '../core/config.js';
 import { HUMAN_LABEL, QUESTION_LABEL } from '../core/questions.js';
 import { hasCaptainPowers } from '../core/captain.js';
@@ -84,7 +84,12 @@ const plan = {
   name: 'discover plan',
   summary: 'Turn the research questions of docs/discovery.md into research tasks (dry-run; --apply creates them, captain)',
   args: [{ name: 'apply', type: 'boolean', description: 'create the missing research tasks (the captain or the acting captain)' }],
-  run({ apply = false } = {}, deps = {}) {
+  // #54: a remote crew repaired on the way is said in whatever the plan returns, --apply included
+  run(args = {}, deps = {}) {
+    const seen = {};
+    return withRemoteRepair(plan.steps(args, deps, seen), seen.repaired);
+  },
+  steps({ apply = false } = {}, deps = {}, seen = {}) {
     const loaded = deps.config ? { config: deps.config, root: deps.root ?? '.', path: 'deps' } : loadConfig();
     const outside = requireProject(loaded);
     if (outside) return outside;
@@ -103,8 +108,11 @@ const plan = {
       retry: `fix ${DISCOVERY_DOC} and run crew discover plan again`,
       stop_when: 'the same error after two fixes: show the block to the human',
     });
-    // #43: on a moved or renamed repo the old name answers label lists with nothing: create nothing on top of that
-    const identity = deps.repo !== undefined ? deps.repo : deps.config ? null : repoIdentity(root);
+    // #43: on a moved or renamed repo the old name answers label lists with nothing: create nothing on top of that.
+    // #54: crew repairs the remote first; only a remote it could not repair still refuses.
+    const remote = remoteCheck(root, deps, !deps.config);
+    seen.repaired = remote.repaired;
+    const identity = remote.identity;
     if (apply && identity?.stale) return staleRemoteFail(identity, 'creating research tasks');
     const phase = phaseOf(config);
     const call = deps.gh ?? gh;
@@ -186,7 +194,8 @@ const status = {
     if (outside) return outside;
     const { config, root } = loaded;
     // #43: a stale remote name is said in every view, so possibly empty lists are not read as facts
-    const note = (r) => noteStaleRemote(r, deps.repo !== undefined ? deps.repo : deps.config ? null : repoIdentity(root));
+    // #54: or repaired once and said
+    const note = (r) => reportRemote(r, remoteCheck(root, deps, !deps.config));
     const s = deps.status ?? loadDiscoveryStatus(root);
     const phase = phaseOf(config);
     // #14: the captain's next step, and an advisory when spikes/ grows source code during discovery

@@ -3,8 +3,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { ok, warn, fail } from '../core/output.js';
-import { run, repoIdentity } from '../core/exec.js';
-import { noteStaleRemote, staleRemoteFail } from '../core/remote.js';
+import { run, remoteCheck } from '../core/exec.js';
+import { noteStaleRemote, staleRemoteFail, withRemoteRepair } from '../core/remote.js';
 import { loadConfig, agentId, requireProject } from '../core/config.js';
 import { hasCaptainPowers, isRepoAdmin, notCaptainFail, approverPowers } from '../core/captain.js';
 import { loadActingCaptain, loadCaptainActivity, resolveCaptainRule, captainRuleProblem, withCaptainRule } from './captain.js';
@@ -226,15 +226,24 @@ export async function applyKickoff(plan, { parsed, prd = DEFAULT_PRD, gh, sleep 
  * crew kickoff: lint → existing issues → plan → (with --apply and an approved PRD) creation.
  * deps: { gh, sleep, root, areas } — for tests.
  */
-export async function runKickoff({ file = DEFAULT_PRD, apply = false, skip_discovery = false } = {}, deps = {}) {
+export async function runKickoff(args = {}, deps = {}) {
+  // #54: a remote crew repaired on the way is said in whatever kickoff returns, --apply included
+  const seen = {};
+  return withRemoteRepair(await kickoffSteps(args, deps, seen), seen.repaired);
+}
+
+async function kickoffSteps({ file = DEFAULT_PRD, apply = false, skip_discovery = false } = {}, deps = {}, seen = {}) {
   const cfg = deps.root ? null : loadConfig();
   const root = deps.root ?? cfg.root;
   // One PRD for the whole flow: discovery checks docs/prd.md and kickoff publishes it, so --apply takes no other file.
   if (apply && file !== DEFAULT_PRD) {
     return fail('bad_input', `crew kickoff --apply works on ${DEFAULT_PRD} only`, { cause_hint: 'discovery reviews and kickoff publishes that file; another one would create tasks from a plan nobody checked', retry: `move the plan into ${DEFAULT_PRD}, then crew kickoff --apply` });
   }
-  // #43: on a moved or renamed repo the old name answers the approval and issue lists with nothing: create nothing then
-  const identity = deps.repo !== undefined ? deps.repo : cfg ? repoIdentity(root) : null;
+  // #43: on a moved or renamed repo the old name answers the approval and issue lists with nothing: create nothing then.
+  // #54: crew repairs the remote first; only a remote it could not repair still refuses.
+  const remote = remoteCheck(root, deps, !!cfg);
+  seen.repaired = remote.repaired;
+  const identity = remote.identity;
   if (apply && identity?.stale) return staleRemoteFail(identity, 'creating the plan tasks');
   const r = loadPrd({ file, root, areas: deps.areas ?? cfg?.config.areas });
   if (r.result) return r.result;
