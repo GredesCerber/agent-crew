@@ -5,7 +5,8 @@ import { worktreesRoot } from './task.js';
 import { spikeFiles } from './discover.js';
 import { phaseOf, lifecycle } from '../core/discovery.js';
 import { ok, fail } from '../core/output.js';
-import { run, repoIdentity } from '../core/exec.js';
+import { run, checkRemote } from '../core/exec.js';
+import { remoteRepairedLine } from '../core/remote.js';
 import { loadConfig, agentId, HARNESS_ROOT } from '../core/config.js';
 import { LOCAL_VERSION, updateHint } from '../core/version.js';
 import { loadAdapter } from './adapters.js';
@@ -66,12 +67,14 @@ export function agentRules(root, hosts = [], {
 }
 
 /**
- * Does origin still name a repo GitHub now calls something else (transferred or renamed, #43)? → { note, fix } or null.
+ * Does origin still name a repo GitHub now calls something else (transferred or renamed, #43)? crew repairs it once
+ * (#54): → { note, fix: null, repaired } after a repair, { note, fix } when crew could not repair it, or null.
  * GitHub redirects git and most gh calls, so everything else looks fine while label queries come back empty.
- * deps.run: the runner for git and gh (tests pass a fake).
+ * deps.run: the runner for git and gh (tests pass a fake); deps.env: the environment (GH_REPO).
  */
 export function remoteName(root, deps = {}) {
-  const id = repoIdentity(root, deps);
+  const { identity: id, repaired } = checkRemote(root, deps);
+  if (repaired) return { note: remoteRepairedLine(repaired), fix: null, repaired, remote: repaired.from, canonical: repaired.to };
   if (!id.stale) return null;
   return { note: `the git remote names ${id.remote}, but GitHub now calls this repo ${id.canonical} (moved or renamed): label queries on the old name come back empty; fix: ${id.fix}`, fix: id.fix, remote: id.remote, canonical: id.canonical };
 }
@@ -156,13 +159,14 @@ export default {
     if (open.length) items.local_checks = open;
     // #43: a moved or renamed repo still answers on the old name, except label queries
     const moved = path && items.gh_auth ? remoteName(root) : null;
-    if (moved) items.remote = { remote: moved.remote, canonical: moved.canonical };
+    if (moved?.repaired) items.remote_repaired = { from: moved.repaired.from, to: moved.repaired.to, url: moved.repaired.url };
+    else if (moved) items.remote = { remote: moved.remote, canonical: moved.canonical };
     const localChecksNote = open.length ? [`main accepts ${open.join(' and ')} from any source (crew github setup --local_checks): any token can post them, agent sessions included; crew digest lists merges past the gates; run crew github setup --apply without --local_checks once GitHub Actions work`] : [];
-    const notes = [...(moved ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
+    const notes = [...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
     return ok(notes.length ? `Environment OK, but ${notes.join('; ')}` : 'Environment ready', {
       status: notes.length ? 'warning' : 'success',
       artifacts: items,
-      next_actions: [...(moved ? [moved.fix] : []), ...(hint ? [hint] : []), ...(path ? ['crew status'] : ['crew init <dir> — create a project'])],
+      next_actions: [...(moved?.repaired ? [moved.note] : moved ? [moved.fix] : []), ...(hint ? [hint] : []), ...(path ? ['crew status'] : ['crew init <dir> — create a project'])],
     });
   },
 };
