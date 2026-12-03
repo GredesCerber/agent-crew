@@ -10,7 +10,7 @@ import { noteStaleRemote, staleRemoteFail } from '../core/remote.js';
 import { loadConfig, requireProject } from '../core/config.js';
 import { HUMAN_LABEL, QUESTION_LABEL } from '../core/questions.js';
 import { hasCaptainPowers } from '../core/captain.js';
-import { loadActingCaptain, captainRuleFor, captainRuleProblem, withCaptainRule } from './captain.js';
+import { loadActingCaptain, captainRuleFor, captainRuleProblem, withCaptainRule, captainRefusal } from './captain.js';
 import {
   RESEARCH_LABEL, DISCOVERY_DOC, DECISIONS_DOC, DEFERRAL_LINE, LOOKUP_RETRY, phaseOf, parseResearch, researchTitle, researchBody, researchPlan, researchRef,
   questionOf, exitCriteria, lifecycle, SPIKES_DIR,
@@ -145,7 +145,7 @@ const plan = {
     const login = deps.login !== undefined ? deps.login : myLogin();
     const acting = deps.acting !== undefined ? deps.acting : deps.loadActing ? deps.loadActing(captainConfig) : deps.config ? null : loadActingCaptain(root, captainConfig);
     if (!hasCaptainPowers(login, captainConfig, acting)) {
-      return fail('not_captain', `Only the captain ${captainConfig.captain} plans the research${login ? `, and you are ${login}` : ''}`, { cause_hint: 'the team has one research plan: a second one creates duplicate research tasks', retry: 'members: take research tasks from crew task next', stop_when: 'immediately' });
+      return captainRefusal(root, captainConfig, deps, { login, acting: acting ?? undefined, what: 'plan the research', reason: 'the team has one research plan: a second one creates duplicate research tasks', retry: 'members: take research tasks from crew task next', stop_when: 'immediately' });
     }
     if (lookup.error) {
       return fail('gh_failed', 'Could not read the existing research tasks from GitHub: no research task was created', {

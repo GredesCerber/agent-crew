@@ -1,14 +1,17 @@
-// crew captain | crew captain handoff @login [--hours 6] | crew captain back | crew captain policy --mode ...
+// crew captain | crew captain handoff @login [--hours 6] | crew captain back | crew captain policy --mode ... [--apply]
+// | crew captain set @login [--keep_old] [--apply] (captain or repo admin; a branch for a PR, never main: #45)
 // Who acts as captain, handing the role over for a while (when the captain or the captain's agent is away), and the
 // rule the repo owner chose for it (crew.config.json → captain_handover; see src/core/captain.js).
-import { readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ok, warn, fail } from '../core/output.js';
 import { gh, ghJson, run, git as realGit } from '../core/exec.js';
 import { loadConfig, requireProject } from '../core/config.js';
+import { LOGIN_RE } from '../core/prd.js';
 import {
   CAPTAIN_LABEL, CAPTAIN_TITLE, HANDOVER_MODES, handoverPolicy, explainPolicy, handoffProblem, handoffMarker,
-  handbackMarker, actingCaptain, captainLastActive, captainSilence, activityText, silenceWarning,
+  handbackMarker, actingCaptain, captainLastActive, captainSilence, activityText, silenceWarning, notCaptainFail, isRepoAdmin,
 } from '../core/captain.js';
 
 /** Fields of the captain rule where a and b differ (the handover rule compared with its defaults filled in). */
@@ -140,11 +143,114 @@ export function loadActingCaptain(root, config, { now = Date.now(), activeAt } =
   });
 }
 
-const notTheCaptain = (captain, login, what) => fail('not_captain', `Only the captain ${captain} can ${what}${login ? `, and you are ${login}` : ''}`, {
-  cause_hint: 'the captain role is handed over by the captain, and the rule is the repo owner\'s choice',
-  retry: 'ask the captain',
+/** Is login a repo admin? One read-only gh call; a failed lookup is "not an admin" (isRepoAdmin). */
+export const repoAdmin = (root, login, call = gh) => isRepoAdmin((args, o) => call(args, { cwd: root, allowFail: true, ...o }), login);
+
+/**
+ * The not_captain error of every command (#45), with the facts filled in: who acts now (deps.acting, deps.loadActing,
+ * or looked up), the captain's last activity (deps.activeAt or looked up) and whether the caller is a repo admin
+ * (deps.isAdmin or looked up). With an injected config (unit tests, crew board) nothing is looked up on GitHub: what
+ * deps does not give is reported as not looked up. opts: notCaptainFail's fields (what, reason, retry, stop_when, ...).
+ */
+export function captainRefusal(root, config, deps = {}, { login = null, acting, activeAt, admin, ...opts } = {}) {
+  const live = !deps.config;
+  const at = activeAt !== undefined ? activeAt : deps.activeAt !== undefined ? deps.activeAt
+    : live && config.captain ? loadCaptainActivity(root, config.captain) : undefined;
+  const act = acting ?? deps.acting ?? (deps.loadActing ? deps.loadActing(config) : live ? loadActingCaptain(root, config, { activeAt: at ?? null }) : null);
+  const isAdmin = admin !== undefined ? admin : deps.isAdmin ? !!(login && deps.isAdmin(login)) : live ? repoAdmin(root, login) : false;
+  return notCaptainFail({ config, login, acting: act, activeAt: at, admin: isAdmin, now: deps.now ?? Date.now(), ...opts });
+}
+
+const notTheCaptain = (root, config, deps, login, what) => captainRefusal(root, config, deps, {
+  login, what, allowed: `the captain${config.captain ? ` @${config.captain}` : ''}`,
+  reason: 'the captain role is handed over by the captain, under the rule in crew.config.json on main',
   stop_when: 'immediately: tell the human',
 });
+
+/**
+ * May login change the captain or the handover rule (#45)? The configured captain, or a repo admin (one read-only
+ * lookup: deps.isAdmin, else deps.gh, else gh; a failed lookup is not admin). The acting captain may not: a handover
+ * lends the captain's daily powers, not the choice of captain. anyone: a project with no captain (policy, as before).
+ * -> null or the not_captain error.
+ */
+function changerProblem(root, config, deps, login, what, { anyone = false } = {}) {
+  if (!config.captain && anyone) return null;
+  if (login && config.captain && lc(login) === lc(config.captain)) return null;
+  const admin = !login ? false : deps.isAdmin ? !!deps.isAdmin(login) : deps.gh ? isRepoAdmin(deps.gh, login) : deps.config ? false : repoAdmin(root, login);
+  if (admin) return null;
+  return captainRefusal(root, config, deps, {
+    login, what, admin: false,
+    allowed: `the captain${config.captain ? ` @${config.captain}` : ''} or a repo admin`,
+    reason: 'who is captain, and who may act as captain, decide who plans and approves; the acting captain cannot change them',
+    stop_when: 'immediately: tell the human',
+  });
+}
+
+const PROTECTED = 'crew.config.json is a protected file: crew-guard fails that PR by design, and a human with admin rights on the repo reviews and merges it';
+
+/**
+ * A change of the captain fields of crew.config.json, proposed as a PR and never written to main (#45).
+ * fields: the keys to set ({ captain } / { captain_handover }). Without apply: the plan only. With apply: a temporary
+ * worktree on a new branch from origin/main, main's file with the fields set, one commit, the worktree removed; this
+ * checkout (its branch, its files) and main are not touched, and nothing is pushed: the result lists the PR steps.
+ * The change starts from main's file, never from this checkout's (it may be stale or edited).
+ */
+export function proposeConfigChange(root, rule, { branch, title, fields, apply = false, command, by, artifacts = {}, git = realGit } = {}) {
+  const base = { branch, base: 'main', config: fields, ...artifacts };
+  if (!apply) {
+    return ok(`${title} (dry run)`, {
+      artifacts: { ...base, applied: false },
+      next_actions: [`${command} --apply: creates branch ${branch} from origin/main with one commit to crew.config.json (this checkout and main stay as they are)`, PROTECTED],
+    });
+  }
+  if (rule.source !== 'main') {
+    return rule.why === 'no_remote'
+      ? fail('no_remote', 'This project has no git remote, so there is no main to open a PR against', {
+        cause_hint: 'without a remote the local crew.config.json is the rule', retry: 'connect it first (crew up <folder> --repo <owner>/<name>), or edit crew.config.json by hand while there is no remote', stop_when: 'which repo to use is a human decision: ask them',
+      })
+      : fail('main_unreadable', 'crew.config.json on origin/main could not be read, and the change is made on top of it', {
+        cause_hint: rule.problem ?? 'the rule did not come from origin/main', retry: `git fetch origin, then ${command} --apply`, stop_when: 'git fetch origin fails again: tell the human',
+      });
+  }
+  const g = (args, cwd = root) => git(args, { cwd, allowFail: true });
+  const shown = g(['show', 'origin/main:crew.config.json']);
+  let raw;
+  try { raw = JSON.parse(shown.stdout); } catch { raw = null; }
+  if (shown.code !== 0 || !raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return fail('main_unreadable', 'crew.config.json on origin/main could not be read', { cause_hint: (shown.stderr || 'not a JSON object').split('\n')[0], retry: `git fetch origin, then ${command} --apply`, stop_when: 'it fails again: tell the human' });
+  }
+  const next = { ...raw, ...fields };
+  if (JSON.stringify(next) === JSON.stringify(raw)) return ok('Nothing to change: main already has this', { artifacts: { ...base, applied: false }, next_actions: ['crew captain'] });
+  if (g(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).code === 0) {
+    return fail('branch_exists', `Branch ${branch} exists already`, { cause_hint: 'an earlier crew captain change that was not merged or not deleted', retry: `open a PR from ${branch} if it is the same change, or git branch -D ${branch}, then ${command} --apply`, stop_when: 'you do not know whose branch it is: ask the human' });
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'crew-captain-'));
+  const cleanup = (dropBranch) => {
+    g(['worktree', 'remove', '--force', dir]);
+    rmSync(dir, { recursive: true, force: true });
+    g(['worktree', 'prune']);
+    if (dropBranch) g(['branch', '-D', branch]);
+  };
+  const added = g(['worktree', 'add', '--quiet', '-b', branch, dir, 'origin/main']);
+  if (added.code !== 0) {
+    cleanup(true);
+    return fail('git_failed', `Could not create ${branch} from origin/main`, { cause_hint: (added.stderr || added.stdout).split('\n')[0], retry: `${command} --apply`, stop_when: 'it fails the same way twice: tell the human with the output' });
+  }
+  writeFileSync(join(dir, 'crew.config.json'), JSON.stringify(next, null, 2) + '\n');
+  g(['add', 'crew.config.json'], dir);
+  const body = `Proposed by ${by ? `@${by}` : 'crew captain'} with ${command} --apply. ${PROTECTED}.`;
+  const c = g(['commit', '-q', '-m', title, '-m', body, '-m', 'Agent: crew-captain'], dir);
+  if (c.code !== 0) {
+    cleanup(true);
+    return fail('commit_failed', `Nothing was committed: the commit on ${branch} failed`, { cause_hint: (c.stderr || c.stdout).split('\n')[0], retry: `fix the cause (git user.name / user.email, a hook), then ${command} --apply`, stop_when: 'it fails the same way twice: tell the human with the output' });
+  }
+  const commit = g(['rev-parse', branch]).stdout.trim();
+  cleanup(false);
+  return ok(`${title}: committed on ${branch}, not pushed`, {
+    artifacts: { ...base, applied: true, commit },
+    next_actions: [`git push -u origin ${branch}`, `gh pr create --base main --head ${branch} --fill`, PROTECTED, 'after the merge: crew captain shows the new rule (everyone: git pull)'],
+  });
+}
 
 const status = {
   name: 'captain',
@@ -201,7 +307,7 @@ const handoff = {
     const config = withCaptainRule(loaded.config, rule);
     const login = deps.login !== undefined ? deps.login : myLogin();
     if (!config.captain) return fail('no_captain', 'This project has no captain in crew.config.json', { retry: 'crew up sets it' });
-    if (lc(login) !== lc(config.captain)) return notTheCaptain(config.captain, login, 'hand over the captain role');
+    if (lc(login) !== lc(config.captain)) return notTheCaptain(root, config, deps, login, 'hand over the captain role');
     const target = String(to).replace(/^@/, '');
     const problem = handoffProblem(target, config, { members: deps.members ?? (handoverPolicy(config).mode === 'team' ? members(root) : []) });
     if (problem) return fail('handoff_not_allowed', `Cannot hand the captain role to @${target}: ${problem}`, { retry: 'crew captain (shows the rule)', stop_when: 'the rule does not allow it: the repo owner changes it with crew captain policy' });
@@ -237,7 +343,7 @@ const back = {
     if (refused) return refused;
     const config = withCaptainRule(loaded.config, rule);
     const login = deps.login !== undefined ? deps.login : myLogin();
-    if (lc(login) !== lc(config.captain)) return notTheCaptain(config.captain, login, 'end a handover');
+    if (lc(login) !== lc(config.captain)) return notTheCaptain(root, config, deps, login, 'end a handover');
     const number = (deps.issue !== undefined ? deps.issue : captainIssue(root))?.number;
     if (!number) return ok('No handover to end', { next_actions: ['crew captain'] });
     const c = (deps.gh ?? gh)(['issue', 'comment', String(number), '--body', `${handbackMarker()}\n👑 @${login} is back as captain.`], { cwd: root, allowFail: true });
@@ -260,40 +366,87 @@ export function policyFrom({ mode, deputies, fallback_hours } = {}, current = {}
   return { value: { mode: m, deputies: list, fallback_hours: m === 'off' ? 0 : fh } };
 }
 
+/** The project, its root and main's captain rule, for set and policy. deps.root: the project folder (tests). */
+function loadForChange(deps) {
+  const loaded = deps.config ? { config: deps.config, root: deps.root ?? '.', path: 'deps' } : loadConfig(deps.root);
+  const outside = requireProject(loaded);
+  if (outside) return { error: outside };
+  // who may change it, and the rule the flags change, are main's: a stale or edited checkout is not the starting point
+  const rule = captainRuleFor(loaded.root, loaded.config, deps);
+  const refused = captainRuleProblem(rule);
+  if (refused) return { error: refused };
+  return { root: loaded.root, rule, config: withCaptainRule(loaded.config, rule) };
+}
+
+const APPLY_ARG = { name: 'apply', type: 'boolean', description: 'create the branch with the commit (without it: only show the plan); never writes to main, never pushes' };
+
 const policy = {
   name: 'captain policy',
-  summary: 'Captain: change who the captain role may be handed to (off | deputies | team) and the automatic fallback',
+  summary: 'Captain or repo admin: change who the captain role may be handed to (off | deputies | team) and the automatic fallback, as a branch for a PR',
   args: [
     { name: 'mode', type: 'string', enum: HANDOVER_MODES, description: 'off: nobody; deputies: listed people; team: anyone with write access' },
     { name: 'deputies', type: 'string', description: 'GitHub logins, comma-separated (the first one is the automatic fallback)' },
     { name: 'fallback_hours', type: 'number', description: 'hours of captain silence before the first deputy acts (0 = never)' },
+    APPLY_ARG,
   ],
   run(opts = {}, deps = {}) {
-    const { config: local, root, path } = deps.config ? { config: deps.config, root: '.', path: null } : loadConfig();
-    if (!deps.config) { const outside = requireProject({ path, root }); if (outside) return outside; }
-    // who may change it, and the rule the flags change, are main's: a stale or edited checkout is not the starting point
-    const rule = captainRuleFor(root, local, deps);
-    const refused = captainRuleProblem(rule);
-    if (refused) return refused;
-    const config = withCaptainRule(local, rule);
+    const l = loadForChange(deps);
+    if (l.error) return l.error;
+    const { root, rule, config } = l;
     const login = deps.login !== undefined ? deps.login : myLogin();
-    if (config.captain && lc(login) !== lc(config.captain)) return notTheCaptain(config.captain, login, 'change the handover rule');
+    // a project with no captain: anyone may set the rule, as before
+    const refused = changerProblem(root, config, deps, login, 'change the handover rule', { anyone: true });
+    if (refused) return refused;
     const p = policyFrom(opts, config.captain_handover);
     if (p.error) return fail('bad_input', p.error, { retry: 'crew captain policy --mode deputies --deputies alice,bob --fallback_hours 3' });
     const next = { ...config, captain_handover: p.value };
-    if (!deps.config) {
-      const file = path ?? join(root, 'crew.config.json');
-      const raw = JSON.parse(readFileSync(file, 'utf8'));
-      writeFileSync(file, JSON.stringify({ ...raw, captain_handover: p.value }, null, 2) + '\n');
-    }
-    return ok(`Captain handover: ${p.value.mode}`, {
+    const flags = [`--mode ${p.value.mode}`, ...(p.value.deputies.length ? [`--deputies ${p.value.deputies.join(',')}`] : []), `--fallback_hours ${p.value.fallback_hours}`].join(' ');
+    const r = proposeConfigChange(root, rule, {
+      branch: `crew/captain-policy-${p.value.mode}`, title: `chore: captain handover rule: ${p.value.mode}`, fields: { captain_handover: p.value },
+      apply: !!opts.apply, command: `crew captain policy ${flags}`, by: login, git: deps.git ?? realGit,
       artifacts: { captain_handover: p.value, rule: explainPolicy(next) },
-      next_actions: [
-        ...explainPolicy(next).map((l) => `explain to the team: ${l}`),
-        'crew.config.json is a protected file: commit it on a branch and open a PR; crew-guard fails it on purpose and a human merges it (or the captain, as admin, pushes it to main)',
-      ],
+    });
+    if (r.status === 'error') return r;
+    return { ...r, next_actions: [...r.next_actions, ...explainPolicy(next).map((x) => `explain to the team once it is merged: ${x}`)] };
+  },
+};
+
+const set = {
+  name: 'captain set',
+  summary: 'Captain or repo admin: change the captain in crew.config.json, as a branch for a PR a human merges (never on main)',
+  agent: false,
+  args: [
+    { name: 'to', type: 'string', positional: true, required: true, description: '@login of the new captain' },
+    { name: 'keep_old', type: 'boolean', description: 'list the old captain as a deputy (captain_handover.deputies)' },
+    APPLY_ARG,
+  ],
+  run({ to, keep_old = false, apply = false } = {}, deps = {}) {
+    const l = loadForChange(deps);
+    if (l.error) return l.error;
+    const { root, rule, config } = l;
+    const login = deps.login !== undefined ? deps.login : myLogin();
+    const refused = changerProblem(root, config, deps, login, 'change the captain');
+    if (refused) return refused;
+    const target = String(to ?? '').trim().replace(/^@/, '');
+    if (!LOGIN_RE.test(target)) return fail('bad_input', `"${String(to ?? '')}" is not a GitHub login`, { retry: 'crew captain set @login (letters, digits and single hyphens, at most 39)' });
+    if (config.captain && lc(target) === lc(config.captain)) return fail('bad_input', `@${target} is the captain already`, { retry: 'crew captain' });
+    const cur = handoverPolicy(config);
+    const deputies = cur.deputies.filter((d) => lc(d) !== lc(target));
+    if (keep_old && config.captain && !deputies.some((d) => lc(d) === lc(config.captain))) deputies.push(config.captain);
+    const changesHandover = keep_old || deputies.length !== cur.deputies.length;
+    const p = policyFrom({ mode: cur.mode, deputies: deputies.join(','), fallback_hours: cur.fallback_hours }, config.captain_handover);
+    if (p.error) {
+      return fail('bad_input', `With @${target} as captain the handover rule would have no deputy left: ${p.error}`, {
+        retry: `crew captain set @${target} --keep_old (the old captain becomes a deputy), or change the rule first with crew captain policy`,
+      });
+    }
+    const fields = { captain: target, ...(changesHandover ? { captain_handover: p.value } : {}) };
+    return proposeConfigChange(root, rule, {
+      branch: `crew/captain-${target}`, title: `chore: make @${target} the captain`, fields, apply: !!apply,
+      command: `crew captain set @${target}${keep_old ? ' --keep_old' : ''}`, by: login, git: deps.git ?? realGit,
+      artifacts: { from: config.captain ?? null, to: target },
     });
   },
 };
 
-export default [status, handoff, back, policy];
+export default [status, handoff, back, policy, set];

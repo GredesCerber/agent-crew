@@ -6,16 +6,12 @@ import { ok, warn, fail } from '../core/output.js';
 import { run, repoIdentity } from '../core/exec.js';
 import { noteStaleRemote, staleRemoteFail } from '../core/remote.js';
 import { loadConfig, agentId, requireProject } from '../core/config.js';
-import { hasCaptainPowers } from '../core/captain.js';
-import { loadActingCaptain, resolveCaptainRule, captainRuleProblem, withCaptainRule } from './captain.js';
+import { hasCaptainPowers, isRepoAdmin, notCaptainFail } from '../core/captain.js';
+import { loadActingCaptain, loadCaptainActivity, resolveCaptainRule, captainRuleProblem, withCaptainRule } from './captain.js';
 import { loadDiscoveryStatus, mainDoc } from './discover.js';
 
-/** Is login an admin of the repo? Approves the plan in a project with no captain. */
-export function isRepoAdmin(gh, login) {
-  if (!login) return false;
-  const r = gh(['api', `repos/{owner}/{repo}/collaborators/${login}/permission`, '--jq', '.permission']);
-  return r.code === 0 && String(r.stdout ?? '').trim() === 'admin';
-}
+/** Is login an admin of the repo? Approves the plan in a project with no captain (moved to core/captain.js, #45). */
+export { isRepoAdmin };
 
 /** The phase in main's crew.config.json (the local one is the fallback when main has none or it is unreadable). */
 export function mainPhase(root, localConfig = {}) {
@@ -250,11 +246,16 @@ export async function runKickoff({ file = DEFAULT_PRD, apply = false, skip_disco
     // the acting captain (a handover by the captain, or the automatic fallback) may plan too, if the project allows it
     const act = acting();
     if (!hasCaptainPowers(me, { captain }, act)) {
-      return fail('not_captain', `Only the captain ${captain}${act?.login && act.why !== 'captain' ? ` (or @${act.login}, acting now)` : ''} creates the plan and tasks${me ? `, and you are ${me}` : ''}`, {
-        cause_hint: 'the team has one plan: a second kickoff creates duplicate tasks and a foreign skeleton',
+      // #45: the error names the captain, who acts now and why, the captain's last activity and the next commands.
+      // With an injected gh (tests) activity is not looked up unless given.
+      const activeAt = deps.activeAt !== undefined ? deps.activeAt : deps.gh ? undefined : loadCaptainActivity(root, captain, { gh });
+      return notCaptainFail({
+        config: captainConfig, login: me, acting: act, activeAt, admin: deps.isAdmin || !deps.gh ? isAdmin(me) : false, now: deps.now ?? Date.now(),
+        what: 'create the plan and tasks',
+        reason: 'the team has one plan: a second kickoff creates duplicate tasks and a foreign skeleton',
         retry: 'members: do not plan, work through the crew-workflow cycle (crew task next)',
         stop_when: 'immediately: tell the human that the captain makes the plan',
-        artifacts: { captain, me },
+        artifacts: { me },
       });
     }
   }

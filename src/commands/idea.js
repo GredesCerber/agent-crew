@@ -8,7 +8,7 @@ import { loadConfig, agentId } from '../core/config.js';
 import { mostlyNonEnglish } from '../core/questions.js';
 import { safeText } from '../core/issues.js';
 import { IDEA_LABEL, ideaTitle, ideaBody, ideaMeta, canDecide, acceptArgs } from '../core/ideas.js';
-import { loadActingCaptain, captainRuleFor, captainRuleProblem, withCaptainRule } from './captain.js';
+import { loadActingCaptain, captainRuleFor, captainRuleProblem, withCaptainRule, captainRefusal } from './captain.js';
 
 const myLogin = () => {
   const r = run('gh', ['api', 'user', '--jq', '.login'], { allowFail: true });
@@ -21,8 +21,9 @@ export function loadIdeas(root) {
   return list.sort((a, b) => a.number - b.number);
 }
 
-const notCaptain = (captain, login) => fail('not_captain', `Only the captain ${captain} decides on ideas${login ? `, and you are ${login}` : ''}`, {
-  cause_hint: 'ideas change the plan; one person decides so the team does not get conflicting tasks',
+const notCaptain = (root, config, deps, login, acting) => captainRefusal(root, config, deps, {
+  login, acting: acting ?? undefined, what: 'decide on ideas',
+  reason: 'ideas change the plan; one person decides so the team does not get conflicting tasks',
   retry: 'leave the idea open: the captain sees it in crew task next, the digest and the board',
   stop_when: 'immediately: tell the human that the captain decides',
 });
@@ -34,7 +35,7 @@ function deciderProblem(root, config, deps, login) {
   if (refused) return refused;
   const captainConfig = withCaptainRule(config, rule);
   const acting = deps.acting !== undefined ? deps.acting : deps.loadActing ? deps.loadActing(captainConfig) : deps.config ? null : loadActingCaptain(root, captainConfig);
-  return canDecide(login, captainConfig, acting) ? null : notCaptain(captainConfig.captain, login);
+  return canDecide(login, captainConfig, acting) ? null : notCaptain(root, captainConfig, deps, login, acting);
 }
 
 const idea = {

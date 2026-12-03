@@ -7,6 +7,8 @@
 // Handovers are comments with markers in one issue labelled crew:captain; only the captain's own comments count.
 // Pure helpers, no network.
 import { parseMarkers } from './issues.js';
+import { fail } from './output.js';
+import { LOGIN_RE } from './prd.js';
 
 export const CAPTAIN_LABEL = 'crew:captain';
 export const CAPTAIN_TITLE = 'crew captain: handover log';
@@ -31,7 +33,7 @@ export function explainPolicy(config = {}) {
   if (p.mode === 'deputies') lines.push(`Handover: to deputies only (${p.deputies.length ? p.deputies.map((d) => `@${d}`).join(', ') : 'none listed yet'}). The captain runs "crew captain handoff @login --hours N"; it ends by itself or with "crew captain back".`);
   if (p.mode === 'team') lines.push('Handover: to anyone with write access. The captain runs "crew captain handoff @login --hours N"; it ends by itself or with "crew captain back".');
   if (p.fallback_hours) lines.push(`Automatic: if the captain shows no activity for ${p.fallback_hours} h, ${p.deputies[0] ? `@${p.deputies[0]}` : 'the first deputy'} acts as captain until the captain is back.`);
-  lines.push('Change it: crew captain policy --mode off|deputies|team [--deputies a,b] [--fallback_hours N] (a change of crew.config.json, reviewed by a human).');
+  lines.push('Change it (the captain or a repo admin): crew captain policy --mode off|deputies|team [--deputies a,b] [--fallback_hours N] --apply; change the captain: crew captain set @login --apply. Each makes a branch for a PR that a human merges (crew.config.json is protected).');
   return lines;
 }
 
@@ -129,7 +131,60 @@ export function activityText(s) {
 /** The one-line warning when captain-only steps wait for a silent captain, with the way out; null otherwise. */
 export function silenceWarning(s) {
   if (!s?.waiting) return null;
-  return `@${s.captain} has shown no activity for ${Math.floor(s.hours)} h (over ${s.threshold} h) and nobody else acts as captain: kickoff, plan approval, ideas and handover wait for them. Way out: crew captain shows the rule; the captain can allow a handover (crew captain policy); a repo admin can change captain in crew.config.json through a PR`;
+  return `@${s.captain} has shown no activity for ${Math.floor(s.hours)} h (over ${s.threshold} h) and nobody else acts as captain: kickoff, plan approval, ideas and handover wait for them. Way out: crew captain shows the rule; the captain can allow a handover (crew captain policy); a repo admin can change captain in crew.config.json through a PR (crew captain set @login --apply)`;
+}
+
+/**
+ * Is login an admin of the repo (GitHub permission "admin")? One read-only call through gh (injected). Only a lookup
+ * that succeeds and says admin counts: a failed, thrown or odd answer is "not an admin", never "admin" (#45).
+ */
+export function isRepoAdmin(gh, login) {
+  if (!login || !LOGIN_RE.test(String(login))) return false;
+  try {
+    const r = gh(['api', `repos/{owner}/{repo}/collaborators/${login}/permission`, '--jq', '.permission'], { allowFail: true });
+    return r?.code === 0 && String(r.stdout ?? '').trim() === 'admin';
+  } catch {
+    return false;
+  }
+}
+
+/** Who acts as captain now and why, in words (for errors). acting: actingCaptain's answer, or null when not looked up. */
+export function actingText(acting, config = {}) {
+  const cap = config.captain;
+  const p = handoverPolicy(config);
+  if (!cap) return 'nobody: there is no captain in crew.config.json';
+  if (!acting) return p.mode === 'off' ? `@${cap}, the captain (handover is off)` : 'not looked up';
+  if (acting.why === 'handoff') return `@${acting.login}, handed over by the captain until ${acting.until}`;
+  if (acting.why === 'fallback') return `@${acting.login}, automatic fallback: the captain has been quiet for over ${p.fallback_hours} h`;
+  return `@${acting.login ?? cap}, the captain (${p.mode === 'off' ? 'handover is off' : 'no handover in force'})`;
+}
+
+/**
+ * The one not_captain error (#45): what was refused and, so the person can act, the configured captain, who acts now
+ * and why, the captain's last activity, and the next commands (crew captain; the admin route, crew captain set).
+ * allowed: who may do it, in words. activeAt: ISO, null (nothing found) or undefined (not looked up). admin: the
+ * caller is a repo admin. reason / retry / stop_when: the command's own words, kept as they were.
+ */
+export function notCaptainFail({ config = {}, login = null, acting = null, activeAt, admin = false, what, allowed, reason = '', retry = '', stop_when = 'immediately: tell the human', artifacts = {}, now = Date.now() } = {}) {
+  const cap = config.captain ?? null;
+  const who = allowed ?? (cap ? `the captain @${cap} (or whoever acts as captain now)` : 'the captain');
+  const last = activeAt === undefined ? 'last activity not looked up' : activityText(captainSilence({ config: { captain: cap }, activeAt, now }));
+  const facts = [
+    `Captain: ${cap ? `@${cap}` : 'none in crew.config.json on main'}.`,
+    `Acting now: ${actingText(acting, config)}.`,
+    ...(cap ? [`@${cap}${activeAt === null || activeAt === undefined ? ': ' : ' '}${last}.`] : []),
+  ].join(' ');
+  const see = 'crew captain: who is captain, who acts as captain now, and the handover rule';
+  const route = admin
+    ? 'you are a repo admin: crew captain set @login --apply changes the captain (a branch and a PR that a human merges)'
+    : 'a repo admin can change the captain: crew captain set @login --apply (a branch and a PR that a human merges)';
+  return fail('not_captain', `Only ${who} can ${what}${login ? `, and you are @${String(login).replace(/^@/, '')}` : ''}`, {
+    cause_hint: `${reason ? `${reason.replace(/[.\s]*$/, '')}. ` : ''}${facts}`,
+    retry: `crew captain (who acts now)${retry ? `; ${retry}` : ''}`,
+    stop_when,
+    next_actions: [see, ...(retry ? [retry] : []), route],
+    artifacts: { captain: cap, acting, last_active: activeAt ?? null, you: login ?? null, repo_admin: !!admin, ...artifacts },
+  });
 }
 
 /** Captain powers: the captain always, plus whoever acts as captain now. A team without a captain: anyone. */
