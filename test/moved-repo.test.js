@@ -112,8 +112,9 @@ test('redirected repo over REST: gh issue list -R new/name reads repos/new/name,
   assert.ok(calls.every((p) => !p.includes('{owner}/{repo}')), calls.join(', '));
 });
 
-test('crew doctor: a stale remote name is reported with both names and the exact set-url command', () => {
+test('crew doctor: a stale remote name it cannot repair is reported with both names and the exact set-url command', () => {
   forgetRepoIdentity();
+  // this fake answers git remote set-url with a failure, so crew cannot repair the remote (#54) and says how to
   const f = movedRepo();
   const found = remoteName(fakeCwd(), { run: (c, a, o) => run(c, a, { ...o, spawn: f.spawn }) });
   assert.ok(found, 'a stale remote is a finding');
