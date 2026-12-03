@@ -8,7 +8,7 @@ import { gh, ghJson, run, git as realGit } from '../core/exec.js';
 import { loadConfig, requireProject } from '../core/config.js';
 import {
   CAPTAIN_LABEL, CAPTAIN_TITLE, HANDOVER_MODES, handoverPolicy, explainPolicy, handoffProblem, handoffMarker,
-  handbackMarker, actingCaptain,
+  handbackMarker, actingCaptain, captainLastActive, captainSilence, activityText, silenceWarning,
 } from '../core/captain.js';
 
 /** Fields of the captain rule where a and b differ (the handover rule compared with its defaults filled in). */
@@ -99,12 +99,25 @@ function captainIssue(root) {
   return (ghJson(['issue', 'list', '--state', 'open', '--label', CAPTAIN_LABEL, '--limit', '1', '--json', 'number,comments'], { cwd: root, allowFail: true }) ?? [])[0] ?? null;
 }
 
-/** The captain's last activity in this repo: the newer of their last commit and their last issue/PR comment. */
-function captainActiveAt(root, login) {
-  const commit = gh(['api', `repos/{owner}/{repo}/commits?author=${encodeURIComponent(login)}&per_page=1`, '--jq', '.[0].commit.author.date // empty'], { cwd: root, allowFail: true }).stdout?.trim();
-  const comment = gh(['api', 'repos/{owner}/{repo}/issues/comments?sort=updated&direction=desc&per_page=100', '--jq', `[.[] | select(.user.login == "${login}")][0].updated_at // empty`], { cwd: root, allowFail: true }).stdout?.trim();
-  const times = [commit, comment].filter((t) => t && Number.isFinite(Date.parse(t)));
-  return times.length ? times.sort().pop() : null;
+/**
+ * The captain's last activity in this repo (#46), for the automatic fallback and the views alike: three read-only API
+ * calls (their newest commit on the default branch, the newest 100 issue/PR comments, the newest 100 repo events:
+ * pushes to any branch, PRs opened and merged, reviews) plus prs: pull requests the caller already fetched (open and
+ * merged, gh shape). A failed call counts as no data. -> ISO or null (captainLastActive in core/captain.js).
+ */
+export function loadCaptainActivity(root, login, { prs = [], gh: call = gh } = {}) {
+  if (!login) return null;
+  const list = (path, jq) => {
+    const r = call(['api', path, '--jq', jq], { cwd: root, allowFail: true });
+    if (r.code !== 0) return [];
+    try { const v = JSON.parse(r.stdout || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+  };
+  return captainLastActive(login, {
+    commits: list(`repos/{owner}/{repo}/commits?author=${encodeURIComponent(login)}&per_page=1`, '[.[] | {at: .commit.author.date}]').map((c) => c.at),
+    comments: list('repos/{owner}/{repo}/issues/comments?sort=updated&direction=desc&per_page=100', '[.[] | {login: .user.login, at: .updated_at}]'),
+    events: list('repos/{owner}/{repo}/events?per_page=100', '[.[] | {login: .actor.login, at: .created_at}]'),
+    prs,
+  });
 }
 
 const members = (root) => (gh(['api', 'repos/{owner}/{repo}/collaborators', '--paginate', '--jq', '.[].login'], { cwd: root, allowFail: true }).stdout || '').split('\n').filter(Boolean);
@@ -113,14 +126,15 @@ const members = (root) => (gh(['api', 'repos/{owner}/{repo}/collaborators', '--p
  * Who acts as captain now, from GitHub. With handover off it costs no calls: the captain acts.
  * -> { login, why, until? }
  */
-export function loadActingCaptain(root, config, { now = Date.now() } = {}) {
+export function loadActingCaptain(root, config, { now = Date.now(), activeAt } = {}) {
   const p = handoverPolicy(config);
   if (!config.captain || p.mode === 'off') return { login: config.captain ?? null, why: 'captain' };
   const issue = captainIssue(root);
   return actingCaptain({
     config,
     comments: issue?.comments ?? [],
-    captainActiveAt: p.fallback_hours ? captainActiveAt(root, config.captain) : null,
+    // activeAt: the caller looked it up already (the views, with the PRs they fetched): the same fact, not a second one
+    captainActiveAt: p.fallback_hours ? (activeAt !== undefined ? activeAt : loadCaptainActivity(root, config.captain)) : null,
     members: p.mode === 'team' ? members(root) : [],
     now,
   });
@@ -144,20 +158,26 @@ const status = {
     // read-only: main's rule, or the local one marked as unverified when main cannot be read
     const rule = captainRuleFor(root, loaded.config, deps);
     const config = withCaptainRule(loaded.config, rule);
-    const acting = deps.acting ?? (deps.loadActing ?? ((c) => loadActingCaptain(root, c)))(config);
+    // #46: the captain's last activity (tests inject it; injected config without it: not looked up, nothing shown)
+    const activeAt = deps.activeAt !== undefined ? deps.activeAt : deps.config ? undefined : loadCaptainActivity(root, config.captain);
+    const acting = deps.acting ?? (deps.loadActing ?? ((c) => loadActingCaptain(root, c, { activeAt })))(config);
+    const silence = captainSilence({ config, activeAt, acting, now: deps.now ?? Date.now() });
+    const silent = silenceWarning(silence);
     const p = handoverPolicy(config);
     const now = acting.why === 'captain' ? `@${acting.login ?? 'nobody'} (the captain)`
       : acting.why === 'handoff' ? `@${acting.login} (handed over until ${acting.until})` : `@${acting.login} (the captain has been quiet for over ${p.fallback_hours} h)`;
     const note = ruleSourceNote(rule);
     const differs = rule.differs ?? [];
     const notes = [
-      ...(note ? [`the captain rule is ${note}${rule.verified ? '' : ': captain-only commands refuse until git fetch origin works'}`] : []),
+      ...(silent ? [silent] : []),
+      ...(silence ? [`@${config.captain} ${activityText(silence)}`] : []),
+      ...(note ?[`the captain rule is ${note}${rule.verified ? '' : ': captain-only commands refuse until git fetch origin works'}`] : []),
       ...(differs.length ? [`this checkout's crew.config.json differs from main in ${differs.join(', ')}: main's rule applies (shown here). git pull to update this checkout; to change the rule, merge it to main (crew captain policy, then a PR)`] : []),
     ];
     // a project with no remote (or a solo one) uses its local rule by design: said, not warned about
-    const result = !rule.verified || differs.length ? warn : ok;
+    const result = !rule.verified || differs.length || silent ? warn : ok;
     return result(`Acting captain: ${config.captain ? now : 'no captain in crew.config.json: anyone may decide'}${rule.verified ? '' : ' (unverified)'}`, {
-      artifacts: { captain: config.captain ?? null, acting, policy: p, rule: explainPolicy(config), source: rule.source, verified: rule.verified, differs },
+      artifacts: { captain: config.captain ?? null, acting, policy: p, rule: explainPolicy(config), source: rule.source, verified: rule.verified, differs, ...(silence ? { last_active: silence.at } : {}) },
       next_actions: [...notes, ...explainPolicy(config)],
     });
   },

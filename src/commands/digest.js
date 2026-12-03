@@ -12,13 +12,14 @@ import { DEFAULT_PRD, parsePrd } from '../core/prd.js';
 import { QUESTION_LABEL } from '../core/questions.js';
 import { digestModel, renderDigest, DIGEST_LABEL, DIGEST_TITLE } from '../core/digest.js';
 import { loadIdeas } from './idea.js';
-import { loadActingCaptain, captainRuleFor, withCaptainRule } from './captain.js';
+import { loadActingCaptain, loadCaptainActivity, captainRuleFor, withCaptainRule } from './captain.js';
 import { captainLifecycle } from './discover.js';
 import { phaseOf } from '../core/discovery.js';
 import { pastGates } from '../core/flow.js';
 
 const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
-const MERGED_FIELDS = 'number,mergedAt,mergedBy,body,headRefOid,statusCheckRollup,comments';
+// author, createdAt: a PR the captain opened counts as their activity (#46)
+export const MERGED_FIELDS = 'number,mergedAt,mergedBy,author,createdAt,body,headRefOid,statusCheckRollup,comments';
 /** How far back the digest looks for merges past the gates (#11). */
 export const GATES_DAYS = 7;
 
@@ -52,6 +53,16 @@ export function githubData(root) {
   };
 }
 
+/**
+ * githubData plus the captain: the last activity (#46, using the open and merged PRs fetched above) and who acts as
+ * captain, from the same activity, so the automatic fallback and the "last active" line agree.
+ */
+function liveData(root, config) {
+  const data = githubData(root);
+  const captainActiveAt = config.captain ? loadCaptainActivity(root, config.captain, { prs: [...data.prs, ...data.merged] }) : undefined;
+  return { ...data, captainActiveAt, acting: loadActingCaptain(root, config, { activeAt: captainActiveAt }) };
+}
+
 /** Create the pinned digest issue once, then edit its body. -> { issue, created } | { error } */
 export function postDigest(body, { root = '.', gh: ghf = gh, ghJson: ghj = ghJson } = {}) {
   const found = ghj(['issue', 'list', '--state', 'open', '--label', DIGEST_LABEL, '--limit', '1', '--json', 'number'], { cwd: root, allowFail: true }) ?? [];
@@ -75,7 +86,7 @@ export default {
     const { root } = loaded;
     // the captain line shows main's rule; the local one only marked as unverified (#44)
     const config = withCaptainRule(loaded.config, captainRuleFor(root, loaded.config, deps));
-    const data = deps.data ?? { ...githubData(root), acting: loadActingCaptain(root, config) };
+    const data = deps.data ?? liveData(root, config);
     const now = deps.now ?? Date.now();
     // #14: in discovery the phase line carries the blocker and the next command (tests pass data, so no lookup then)
     const lc = deps.lifecycle !== undefined ? deps.lifecycle : deps.data || phaseOf(config) !== 'discovery' ? null : captainLifecycle(root, config);

@@ -6,6 +6,7 @@ import { questionMeta, HUMAN_LABEL, QUESTION_LABEL } from './questions.js';
 import { IDEA_LABEL, ideaMeta } from './ideas.js';
 import { RESEARCH_LABEL, budgetOf, phaseOf } from './discovery.js';
 import { parseMarkers } from './issues.js';
+import { captainSilence, silenceWarning, activityText } from './captain.js';
 
 export const DIGEST_LABEL = 'crew:digest';
 export const DIGEST_TITLE = 'crew digest: team status';
@@ -18,7 +19,7 @@ const names = (xs) => (xs ?? []).map((x) => x.name);
  * -> { sections: [{ key, title, lines }], counts } (pure, no network).
  * waiting, states: the status:waiting tasks and how every issue ended (loadDependencies in core/issues.js).
  */
-export function digestModel({ issues = [], prs = [], questions = [], ideas = [], team = null, claimComments = {}, lastCommits = {}, acting = null, collaborators = [], config = {}, lifecycle = null, pastGates = null, waiting = [], states = [], now = Date.now() } = {}) {
+export function digestModel({ issues = [], prs = [], questions = [], ideas = [], team = null, claimComments = {}, lastCommits = {}, acting = null, captainActiveAt, collaborators = [], config = {}, lifecycle = null, pastGates = null, waiting = [], states = [], now = Date.now() } = {}) {
   const lease = config.lease_minutes ?? 45;
   const reviewWait = config.review?.fallback_minutes ?? 30;
   const st = (i) => labelValue(i, 'status');
@@ -27,8 +28,12 @@ export function digestModel({ issues = [], prs = [], questions = [], ideas = [],
   const ready = tasks.filter((i) => st(i) === 'ready');
   const claimed = tasks.filter((i) => st(i) === 'claimed');
 
-  const human = questions.filter((q) => names(q.labels).includes(HUMAN_LABEL))
-    .map((q) => `#${q.number} ${q.title} (asked by ${questionMeta(q)?.from ?? 'an agent'})`);
+  // #46: the captain's last activity (captainActiveAt: ISO, null = none found, undefined = not looked up), and one
+  // line here when captain-only steps wait for a silent captain with nobody else able to act
+  const silence = captainSilence({ config, activeAt: captainActiveAt, acting, now });
+  const silent = silenceWarning(silence);
+  const human = [...(silent ? [silent] : []), ...questions.filter((q) => names(q.labels).includes(HUMAN_LABEL))
+    .map((q) => `#${q.number} ${q.title} (asked by ${questionMeta(q)?.from ?? 'an agent'})`)];
   const blocked = tasks.filter((i) => ['blocked', 'needs-spec'].includes(st(i))).map((i) => `#${i.number} ${i.title} (${st(i)}, ${who(i)})`);
   // #34: the same decision as crew task promote. A waiting task whose dependency was closed as "not planned" is never
   // promoted, and only a human can re-plan it, so it is listed here instead of waiting silently.
@@ -99,7 +104,7 @@ export function digestModel({ issues = [], prs = [], questions = [], ideas = [],
   ];
   // who decides right now (the captain, or a deputy during a handover / automatic fallback)
   // unverified: main's crew.config.json could not be read, so this is the local rule (#44)
-  const captain = config.captain ? { captain: config.captain, acting: acting?.login && acting.why !== 'captain' ? acting : null, ...(config.captain_unverified ? { unverified: true } : {}) } : null;
+  const captain = config.captain ? { captain: config.captain, acting: acting?.login && acting.why !== 'captain' ? acting : null, ...(silence ? { activity: activityText(silence), last_active: silence.at } : {}), ...(config.captain_unverified ? { unverified: true } : {}) } : null;
   return {
     captain,
     phase: phaseOf(config),
@@ -124,7 +129,8 @@ export function renderDigest(model, { now = Date.now() } = {}) {
   }
   const cap = model.captain;
   const unverified = cap?.unverified ? ' _(unverified: from a local crew.config.json, origin/main could not be read)_' : '';
-  if (cap) out.push(quiet(cap.acting ? `**Captain:** @${cap.captain}; **acting now:** @${cap.acting.login} (${cap.acting.why === 'handoff' ? `handed over until ${cap.acting.until}` : 'the captain has been quiet, automatic fallback'})${unverified}` : `**Captain:** @${cap.captain}${unverified}`), '');
+  const active = cap?.activity ? `, ${cap.activity}` : '';
+  if (cap) out.push(quiet(cap.acting ? `**Captain:** @${cap.captain}${active}; **acting now:** @${cap.acting.login} (${cap.acting.why === 'handoff' ? `handed over until ${cap.acting.until}` : 'the captain has been quiet, automatic fallback'})${unverified}` : `**Captain:** @${cap.captain}${active}${unverified}`), '');
   for (const s of model.sections) out.push(`### ${s.title}`, ...(s.lines.length ? s.lines.map((l) => `- ${quiet(l)}`) : ['- none']), '');
   return out.join('\n');
 }

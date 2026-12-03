@@ -74,6 +74,64 @@ export function actingCaptain({ config = {}, comments = [], captainActiveAt = nu
   return { login: captain, why: 'captain' };
 }
 
+/** Hours of captain silence after which the views warn, when the handover rule sets no fallback_hours (#46). */
+export const CAPTAIN_QUIET_HOURS = 48;
+
+const loginOf = (x) => x?.login ?? x?.user?.login ?? x?.author?.login ?? x?.actor?.login ?? null;
+const timeOf = (x) => x?.at ?? x?.updated_at ?? x?.created_at ?? x?.submittedAt ?? x?.createdAt ?? x?.commit?.author?.date ?? null;
+
+/**
+ * The captain's last activity in this repo (pure): the newest time among
+ *   commits   the captain's commits on the default branch (ISO strings, already fetched by author, or objects);
+ *   comments  issue/PR comments ({ login, at } or the REST / gh shapes);
+ *   prs       pull requests (gh shape): opened by the captain, merged by the captain, the captain's comments and reviews;
+ *   events    repo events ({ login, at } or the REST shape): pushes to any branch, PRs, reviews, comments.
+ * -> ISO string, or null when nothing of the captain's is known (never a guess). The automatic fallback and the views
+ * use this one function, so they agree.
+ */
+export function captainLastActive(login, { commits = [], comments = [], prs = [], events = [] } = {}) {
+  const me = lc(String(login ?? '').replace(/^@/, ''));
+  if (!me) return null;
+  const times = [];
+  const add = (who, at) => { if (lc(who) === me && Number.isFinite(Date.parse(at ?? ''))) times.push(Date.parse(at)); };
+  for (const c of commits ?? []) typeof c === 'string' ? add(me, c) : add(loginOf(c) ?? me, timeOf(c));
+  for (const c of [...(comments ?? []), ...(events ?? [])]) add(loginOf(c), timeOf(c));
+  for (const p of prs ?? []) {
+    add(p.author?.login, p.createdAt);
+    add(p.mergedBy?.login, p.mergedAt);
+    for (const c of [...(p.comments ?? []), ...(p.reviews ?? []), ...(p.latestReviews ?? [])]) add(loginOf(c), timeOf(c));
+  }
+  return times.length ? new Date(Math.max(...times)).toISOString() : null;
+}
+
+/**
+ * How long the captain has been quiet, and whether captain-only steps wait for them (pure).
+ * activeAt: captainLastActive's answer (null: nothing found; undefined: not looked up -> null result).
+ * threshold: the rule's fallback_hours when set, else CAPTAIN_QUIET_HOURS. waiting: quiet past the threshold while
+ * nobody else acts as captain (handover off, or no handoff and the fallback has not fired). Unknown activity never warns.
+ * -> null | { captain, at, hours, threshold, waiting }
+ */
+export function captainSilence({ config = {}, activeAt, acting = null, now = Date.now() } = {}) {
+  if (!config.captain || activeAt === undefined) return null;
+  const t = Date.parse(activeAt ?? '');
+  const hours = Number.isFinite(t) ? Math.max(0, (now - t) / 3_600_000) : null;
+  const threshold = handoverPolicy(config).fallback_hours || CAPTAIN_QUIET_HOURS;
+  const someoneElse = !!acting?.login && acting.why !== 'captain' && lc(acting.login) !== lc(config.captain);
+  return { captain: config.captain, at: Number.isFinite(t) ? new Date(t).toISOString() : null, hours, threshold, waiting: hours !== null && hours > threshold && !someoneElse };
+}
+
+/** "last active N h ago" | "no activity found", for the views. */
+export function activityText(s) {
+  if (!s || s.hours === null) return 'no activity found';
+  return s.hours < 1 ? 'last active less than 1 h ago' : `last active ${Math.floor(s.hours)} h ago`;
+}
+
+/** The one-line warning when captain-only steps wait for a silent captain, with the way out; null otherwise. */
+export function silenceWarning(s) {
+  if (!s?.waiting) return null;
+  return `@${s.captain} has shown no activity for ${Math.floor(s.hours)} h (over ${s.threshold} h) and nobody else acts as captain: kickoff, plan approval, ideas and handover wait for them. Way out: crew captain shows the rule; the captain can allow a handover (crew captain policy); a repo admin can change captain in crew.config.json through a PR`;
+}
+
 /** Captain powers: the captain always, plus whoever acts as captain now. A team without a captain: anyone. */
 export function hasCaptainPowers(login, config = {}, acting = null) {
   if (!config.captain) return true;
