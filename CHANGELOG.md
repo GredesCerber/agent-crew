@@ -15,6 +15,14 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ### Changed
 - One definition of a source file (`src/core/source.js`) for crew check's uncovered-code report, the discovery drift advisory and crew-guard's test advisories. Before, crew-guard counted C/C++ files as code and the other two did not, so a changed `.c` file was seen by one rule and missed by another.
+- The README (English and Russian), `docs/ARCHITECTURE.md` and `docs/ROADMAP.md` now state the positioning and trust model of [ADR 0001](docs/adr/0001-agent-discipline-harness.md): a vendor-neutral harness that enforces engineering discipline for coding agents, with one agent or a team. The `package.json` description says the same.
+
+### Fixed
+- **A cancelled prerequisite no longer unblocks the work that waits for it (#34).** Closing a dependency as "not planned" (or as a duplicate) used to move its `status:waiting` tasks to `ready`, as if it had been done. GitHub's close reason (`stateReason`) now decides, on the gh path and in REST mode alike:
+  - `crew task promote` leaves such a task in `waiting`. The result is a warning that names the task and the cancelled dependency (`artifacts.cancelled`), with the captain's next step: re-plan the task, or drop the dependency and move it to ready by hand (`crew task status <id> ready`). No new status, and no comment on the task.
+  - `crew digest` lists it under "Needs a human", so the captain sees it without running promote.
+  - A repeat `crew kickoff` names the tasks it creates as waiting for a re-created task, creates a task behind a dependency closed as a duplicate as `waiting` instead of `ready`, and names existing waiting tasks whose `crew:after` marker still points at a cancelled issue. It does not rewrite them.
+  - An issue closed with no close reason (older data, or a host that does not return one) counts as completed, as before.
 
 ### Fixed
 - A failed GitHub lookup is no longer read as an empty list in discovery (#34). `crew discover plan --apply` refuses with `gh_failed` instead of creating a duplicate of every research task, and its dry-run says that what exists is unknown. `crew discover status`, `crew digest` and the `crew kickoff --apply` gate report the state as unknown when the research tasks or the questions for humans cannot be read, never as done or as nothing open.

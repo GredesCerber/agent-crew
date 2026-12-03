@@ -2,33 +2,48 @@
 
 # agent-crew
 
-**A vendor-neutral development environment where several coding agents (Claude Code, Codex, Antigravity, more through adapters) and humans work as one team on any project, coordinated through GitHub Issues and Pull Requests.**
+**A vendor-neutral Agent Development Harness: it enforces engineering discipline for coding agents (Claude Code, Codex, Antigravity, more through adapters) in code and CI, on top of GitHub Issues and Pull Requests.**
 
-People write clear tasks, agents on the team members' own machines take them from a shared queue, write the code, check it and hand it in for review, and the tool makes sure they do not step on each other, do not break `main` and follow one set of rules, whether the agent is Claude, GPT or Gemini. It was battle-tested at a 4-person hackathon (10-13 Nov 2026, about 200 merged PRs in the public repo [employee-feedback](https://github.com/GredesCerber/employee-feedback), run with its predecessor `hk`); the hackathon features are an optional [event mode](#event-mode).
+It makes any coding agent a predictable participant in a GitHub engineering process. The right way to work is the shortest path: `crew task claim`, `crew check`, `crew commit`, `crew pr open`. On the wrong way the command refuses, or a required check blocks the merge, or the deviation is detected and reported.
+
+It works with one agent as well as with a team. Leases, a worktree per task and the review queue let several agents follow the same rules without colliding; they are a means, not the point. The decision, the evidence behind it and what the project will not do are in [ADR 0001](docs/adr/0001-agent-discipline-harness.md). The hackathon features of the predecessor `hk` are an optional [event mode](#event-mode).
 
 ---
 
 ## Why
 
-When several agents (and people) share one repository, the same problems show up every time:
+Coding agents already have the tools for good engineering: issues, pull requests, `AGENTS.md`, CI, worktrees. On their own they still make the same mistakes:
 
-- two agents take the same task, or a crashed agent leaves a task stuck forever;
-- nobody reviews the code agents write, or an agent approves its own work;
-- an agent "turns CI green" by weakening a test or editing the CI config;
-- every vendor has its own instruction files, so the rules drift apart;
-- `main` is broken at the moment you need it working.
+- they start without clear requirements, or declare the work done too early;
+- they "turn CI green" by weakening a test or editing the CI config;
+- they change files outside their task, and lose the work when a session dies;
+- nobody reviews their code, or an agent approves its own work;
+- with several agents, two take the same task, a crashed agent leaves a task stuck, and each vendor's instruction files drift apart.
 
-agent-crew answers with a small protocol on top of GitHub, enforced by code and CI rather than by prose. What it enforces catches the mistakes of honest agents: it is not a security control against an agent that sets out to forge a review, or against an admin who merges past the checks. Such merges are not hidden: `crew digest`, `crew status` and `crew flow` list the PRs merged with a required check red or still running, and the ones not opened by `crew pr open`.
+`AGENTS.md` explains the rules but cannot make anyone follow them. The people who run the agents make operating mistakes too.
+
+agent-crew answers with a small protocol on top of GitHub, enforced by code and CI rather than by prose. It holds rules at three levels:
+
+- **Prevented:** the command refuses. `crew pr open` does not open a PR without a green full `crew check` of the current commit, and `crew task claim` does not hand out a task another agent holds.
+- **Blocked:** a required check fails at merge. `crew-guard` fails a PR that changes the agents' rules or the CI config, or an existing acceptance test its task does not allow to change.
+- **Detected:** reported after the fact. `crew guard` flags a code change that comes with no test change, and a test file that was deleted or shrunk, without failing the PR.
+
+What code does not check stays in `AGENTS.md` as advice. Every refusal says what to do next (`retry`, `stop_when`, `next_actions`).
+
+What it enforces catches the mistakes of honest agents: it is not a security control against an agent that sets out to forge a review, or against an admin who merges past the checks. Such merges are not hidden: `crew digest`, `crew status` and `crew flow` list the PRs merged with a required check red or still running, and the ones not opened by `crew pr open`.
 
 ## What it consists of
 
-| Part | What it is | Why |
+| Part | What it is | What it does |
 |---|---|---|
-| **Rules** | `AGENTS.md`, roles, skills | Like a handbook for a new employee: what to do, when to stop, what is forbidden |
-| **The `crew` control CLI** | a small dependency-free Node.js program (also an MCP server) | Take a task, check code, hand in work: the same for every agent |
-| **Checks** | GitHub Actions, templates, branch protection | An agent may ignore text, but cannot bypass CI |
+| **The `crew` CLI** | a small dependency-free Node.js program (also an MCP server) | The short path: take a task, check the code, commit, hand in the work, review. The same commands for every agent; they refuse a wrong move and say what to do instead |
+| **Checks** | GitHub Actions (`check`, `crew-guard`), branch protection of `main` | What a command cannot refuse fails at merge: red tests, a changed rule file, an acceptance test changed without the task's permission and, in a team, a missing review by another agent |
+| **Reports** | `crew digest`, `crew status`, `crew flow` | Show people what got past the checks and what waits for them; computed from GitHub, no LLM involved |
+| **Rules** | `AGENTS.md`, roles, skills | The handbook: what to do, when to stop, what is forbidden. One text for every vendor; `crew adapters build` generates each agent's own config files |
 
 Everything lives in **GitHub**: Issues are the task queue, Pull Requests are the hand-in, Actions are the checks. There is no separate server. Agents run **on the team members' machines, on their own subscriptions**.
+
+In a team each task has one executor: a lease on the issue, a separate worktree and branch, and a queue that puts reviews before new tasks. A single agent uses the same commands: in [solo mode](#solo-one-person-one-agent) the checks and the protected `main` stay, while the discovery phase, the second-agent review and the captain handover go.
 
 **Language rule:** everything written to GitHub (issues, PRs, commits, comments) and everything agents write to each other is English. Agents talk to each human in that human's language.
 
@@ -285,10 +300,10 @@ Claude's code is reviewed by Codex or Antigravity (Gemini), and the other way ro
 | `crew pr logs <n>` | why a PR check is red: the failing step of the CI log, no browser needed |
 | `crew merge-ready [--dry_run]` | merge PRs that are ready (review, green check and crew-guard) but not auto-merged; the scheduled CI job runs it, no agent session needed |
 | `crew tick [--every 15] [--checks \| --no_checks]` | when GitHub Actions do not run in the repo (a locked or over-limit account): do their work on this machine, once or every N minutes (return expired leases, run the `check` job for open PRs and post its status, recompute crew-guard, merge ready PRs, promote waiting tasks, update the digest). PR checks run by themselves while Actions are blocked; `crew doctor` says when they are and why |
-| `crew digest [--post]` | team status without an LLM: what needs a human, stale leases, PRs waiting, open questions, ideas, idle members, newcomers without an area, the phase, research over budget, who acts as captain; the scheduled CI job keeps it in a pinned issue |
+| `crew digest [--post]` | team status without an LLM: what needs a human (questions, blocked tasks, waiting tasks whose dependency was closed as not planned), stale leases, PRs waiting, open questions, ideas, idle members, newcomers without an area, the phase, research over budget, who acts as captain; the scheduled CI job keeps it in a pinned issue |
 | `crew task cleanup [--dry_run]` | remove worktrees of closed tasks (only those with no uncommitted changes and with work already saved in main or on GitHub) |
 | `crew task lint` | validate `docs/prd.md` offline: all errors at once (line, id, rule) |
-| `crew task sweep` / `crew task promote` | return expired leases to the queue / move `waiting` tasks to `ready` when their dependencies close (run by CI) |
+| `crew task sweep` / `crew task promote` | return expired leases to the queue / move `waiting` tasks to `ready` when their dependencies are closed as completed; a task whose dependency was closed as not planned stays `waiting` and is named with the captain's next step (run by CI) |
 | `crew kickoff [--apply]` | create issues and epics from the approved PRD (dry run by default) |
 | `crew status` | what is in the queue, who does what, what is blocked |
 | `crew worker --host codex [--station build\|review]` | a headless loop that staffs one station of the line: `build` takes tasks and runs an agent on each, `review` reviews PRs one per session and counts once the verdict is on the PR (humans only) |
@@ -333,7 +348,7 @@ crew kickoff --apply      # create tasks and epics, only if the PRD is approved
 
 - **Approval** is a record on GitHub, not a line an agent can write: the captain reads the PRD on `crew board` (Discovery → The plan) and presses **Approve the plan**, which comments `<!-- crew:prd-approved rev=<revision> -->` on the `crew:prd-approval` issue. The revision is a hash of the PRD text, so any later edit needs a new approval; there is no approval by timeout. Without an approval of this exact revision, by the captain named in main's `crew.config.json` (or whoever acts as captain after a handover; a repo admin when the project has no captain), `--apply` answers `plan_not_approved`. Only the captain can apply. Teams that do not use the board can write the same comment on GitHub by hand. The guarantee has a limit: an agent that runs under the captain's own GitHub account could post that comment too, so for a hard rule give agents their own account. During the discovery phase `--apply` also waits for `crew discover status` (`discovery_not_done`; `--skip_discovery` is a human override) and then switches the phase to `build`. `--apply` also refuses with `team_not_collaborator` when the `crew-team` block names someone who is not a collaborator of the repo.
 - **Skeleton**: the first block (`skeleton: true`, `tier/risk: high`); all other tasks implicitly wait for it. A task with dependencies is created as `status:waiting` ("after #N"), without them as `ready`, and `ready: false` gives `needs-spec`.
-- **waiting -> ready** is done by `crew task promote`: the `promote` job in `crew.yml` when an issue closes, and `crew task sweep` on a schedule.
+- **waiting -> ready** is done by `crew task promote`: the `promote` job in `crew.yml` when an issue closes, and `crew task sweep` on a schedule. Only a dependency closed as completed counts. If one was closed as not planned, the task stays `waiting` and `crew digest` lists it under "Needs a human": the captain re-plans it, or drops the dependency and moves it to ready by hand (`crew task status <id> ready`).
 - **Risk** is `low | med | high` (default `med`), one area per task, acceptance criteria as `Given/When/Then` (Russian `Дано/Когда/Тогда` is also accepted), `req: [R1]` becomes "Brief requirements" in the issue.
 - **Safe to repeat**: tasks are found by the `crew:task` marker in the body and only new ones are created; changed or removed blocks only produce warnings. There is a 1 s pause between `gh issue create` calls and a retry after 10/30/60 s on rate limit; a failure midway is `kickoff_partial`, just run it again.
 

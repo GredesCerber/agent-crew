@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { ok, fail } from '../core/output.js';
 import { gh, ghJson } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
-import { listIssues } from '../core/issues.js';
+import { listIssues, loadDependencies } from '../core/issues.js';
 import { DEFAULT_PRD, parsePrd } from '../core/prd.js';
 import { QUESTION_LABEL } from '../core/questions.js';
 import { digestModel, renderDigest, DIGEST_LABEL, DIGEST_TITLE } from '../core/digest.js';
@@ -46,6 +46,8 @@ export function githubData(root) {
     team: teamOf(root),
     // owner markers of claimed tasks, so "stale" means what the sweep means
     claimComments: claimCommentsOf(root),
+    // #34: waiting tasks and how their dependencies ended (with stateReason), so "cancelled" means what promote means
+    ...loadDependencies(ghJson, { cwd: root, allowFail: true }),
   };
 }
 
