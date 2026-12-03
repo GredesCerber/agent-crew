@@ -2,6 +2,7 @@
 // main protection (PRs only + green check and crew-guard), auto-merge, the CREW_HARNESS variable, labels.
 // There is no manual PR approval: an agent does the review (crew pr review) and crew-guard counts it.
 // Dry-run by default: only shows the plan of `gh api` calls. Re-running is safe (idempotent).
+// #59: an existing CREW_HARNESS is not moved while origin's default branch differs from the installed crew's files.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok, warn, fail } from '../core/output.js';
@@ -181,6 +182,30 @@ export function applyPlan(plan, cwd, sh = run) {
   });
 }
 
+/**
+ * #59: may the variable step move CREW_HARNESS? CI installs that crew and fails every PR with adapters_stale while the
+ * project's files on origin's default branch are older, so an existing pin stays until they match the installed package.
+ * No pin yet (a new project): nothing to compare. deps.differs: the comparison (tests); by default the one crew upgrade
+ * --auto makes. → { hold, pin, warning }: hold leaves the step out; warning is null when there is nothing to say.
+ */
+export async function pinGuard({ repo, root, sh = run, local = PKG.version, differs, tmp } = {}) {
+  const r = sh('gh', ['variable', 'get', 'CREW_HARNESS', '--repo', repo], { cwd: root, allowFail: true });
+  const said = `${r.stderr ?? ''}\n${r.stdout ?? ''}`.trim();
+  if (r.code !== 0 && !/not found|HTTP 404/i.test(said)) {
+    return { hold: false, pin: null, warning: `could not read CREW_HARNESS (${said.split('\n')[0] || 'gh failed'}), so the project's files were not compared with agent-crew ${local}: the variable is set as planned; if CI then fails with adapters_stale, run crew upgrade --apply and have a person merge its PR` };
+  }
+  const pin = r.code === 0 ? String(r.stdout ?? '').trim() : '';
+  if (!pin) return { hold: false, pin: null, warning: null };
+  const compare = differs ?? (async (o) => (await import('./upgrade.js')).differsFromPackage(o));
+  let d = null;
+  try { d = await compare({ root, gh: (args, o) => sh('gh', args, o), tmp }); } catch { d = null; }
+  if (d === null || d === undefined) {
+    return { hold: false, pin, warning: `the project's files on origin's default branch were not compared with agent-crew ${local} (no origin, or the fetch or a temporary worktree failed): CREW_HARNESS is set as planned; if CI then fails with adapters_stale, run crew upgrade --apply and have a person merge its PR` };
+  }
+  if (!d) return { hold: false, pin, warning: null };
+  return { hold: true, pin, warning: `CREW_HARNESS stays at ${pin}: the project's files on origin's default branch are not at agent-crew ${local} yet, and with the newer pin CI would fail every PR with adapters_stale. The order: crew upgrade --apply, a person merges that PR, then the pin follows (crew upgrade --auto moves it, or run crew github setup --apply again)` };
+}
+
 function detectRepo(cwd, sh = run) {
   const r = sh('gh', ['repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'], { cwd, allowFail: true });
   return r.code === 0 && REPO_RE.test(r.stdout) ? r.stdout : null;
@@ -192,15 +217,19 @@ export default {
   agent: false,
   args: [
     { name: 'repo', type: 'string', description: 'owner/name (default — the current folder repo per gh repo view)' },
-    { name: 'harness', type: 'string', description: `CREW_HARNESS value (default ${DEFAULT_HARNESS})` },
+    { name: 'harness', type: 'string', description: `CREW_HARNESS value (default ${DEFAULT_HARNESS}; without it an existing pin is not moved while origin's default branch still differs from the installed crew: crew upgrade --apply comes first). Given explicitly, it is applied as given` },
     { name: 'branch', type: 'string', description: 'branch to protect (default main)' },
     { name: 'apply', type: 'boolean', description: 'execute the plan (without the flag — only show it)' },
     { name: 'no_protection', type: 'boolean', description: 'do not touch the protection of the branch (a private repo on the free plan cannot have one)' },
     { name: 'local_checks', type: 'boolean', description: 'GitHub Actions do not run here: count check and crew-guard from crew tick on a team machine (any source). Run setup again without it once Actions work' },
   ],
   // cwd and deps.run — for calls from crew up (project folder and a gh stub in tests); not passed from the CLI.
-  run({ repo, harness = DEFAULT_HARNESS, branch = 'main', apply = false, cwd, no_protection = false, local_checks = false }, deps = {}) {
+  // deps.differs and deps.tmp: the files comparison of #59 and where its temporary worktree goes (tests).
+  async run({ repo, harness, branch = 'main', apply = false, cwd, no_protection = false, local_checks = false }, deps = {}) {
     const sh = deps.run ?? run;
+    // an explicit --harness is a person's choice: applied as given, nothing compared
+    const explicitHarness = harness !== undefined && harness !== null && harness !== '';
+    if (!explicitHarness) harness = DEFAULT_HARNESS;
     const { config, root } = loadConfig(cwd);
     if (repo !== undefined && !REPO_RE.test(String(repo))) {
       return fail('bad_input', `repo must be in the form owner/name, not "${repo}"`, { retry: 'crew github setup --repo <owner>/<name>' });
@@ -214,7 +243,10 @@ export default {
       });
     }
     const labels = allLabels(config);
-    const plan = planSetup({ repo: resolved ?? '<owner>/<name>', harness, labels, branch, localChecks: local_checks });
+    let plan = planSetup({ repo: resolved ?? '<owner>/<name>', harness, labels, branch, localChecks: local_checks });
+    // #59: the pin never runs ahead of the project's files; only the variable step can change here
+    const pinned = resolved && !explicitHarness ? await pinGuard({ repo: resolved, root, sh, differs: deps.differs, tmp: deps.tmp }) : { hold: false, pin: null, warning: null };
+    if (pinned.hold) plan = plan.filter((s) => s.id !== 'variable:CREW_HARNESS');
     // an existing repo keeps its own required checks and review rules: crew adds to them, never removes them
     let merged = { kept: [], warnings: [], blockers: [] };
     // read only when applying: the dry run makes no GitHub calls; --apply reads the rules first and keeps them
@@ -231,11 +263,13 @@ export default {
       // #11: say plainly what this mode gives up, so nobody mistakes it for a control
       if (local_checks) merged.warnings.push(`${branch} counts check and crew-guard from any source: any token can post them, agent sessions included (they run with a human's gh login), so this is an honest-agent mode, not a control. Keep crew tick running on a team machine, watch crew digest for merges past the gates, and run crew github setup --apply (without --local_checks) once GitHub Actions work again`);
     }
+    if (pinned.warning) merged.warnings.push(pinned.warning);
+    const pinInfo = { current: pinned.pin, held: pinned.hold };
 
     if (!apply) {
       const summary = `Setup plan for ${resolved ?? '<owner>/<name>'}: ${plan.length} gh api calls (dry-run, nothing changed; --apply first reads the current protection of ${branch} and keeps its rules)`;
       const opts = {
-        artifacts: { repo: resolved, apply: false, plan, kept: merged.kept, warnings: merged.warnings, blockers: merged.blockers },
+        artifacts: { repo: resolved, apply: false, plan, kept: merged.kept, warnings: merged.warnings, blockers: merged.blockers, pin: pinInfo },
         next_actions: [...merged.blockers, ...merged.warnings, resolved ? `crew github setup --repo ${resolved} --apply` : 'crew github setup --repo <owner>/<name> --apply'],
       };
       return resolved && !merged.warnings.length && !merged.blockers.length ? ok(summary, opts) : warn(summary + (resolved ? '' : ' — repo not determined, pass --repo'), opts);
@@ -258,8 +292,8 @@ export default {
         artifacts: { repo: resolved, results },
       });
     }
-    return (merged.warnings.length ? warn : ok)(`Repo ${resolved} configured: ${results.length} steps${merged.kept.length ? ` (kept ${merged.kept.length} existing rule(s))` : ''}`, {
-      artifacts: { repo: resolved, results, kept: merged.kept, warnings: merged.warnings },
+    return (merged.warnings.length ? warn : ok)(`Repo ${resolved} configured: ${results.length} steps${merged.kept.length ? ` (kept ${merged.kept.length} existing rule(s))` : ''}${pinned.hold ? `; CREW_HARNESS left at ${pinned.pin} until the project's files match agent-crew ${PKG.version} (crew upgrade --apply first)` : ''}`, {
+      artifacts: { repo: resolved, results, kept: merged.kept, warnings: merged.warnings, pin: pinInfo },
       next_actions: [...merged.warnings, 'crew status'],
     });
   },

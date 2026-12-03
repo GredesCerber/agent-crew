@@ -70,8 +70,8 @@ test('crew doctor: required checks that accept any source (local-checks mode) ar
   assert.deepEqual(anySourceChecks(null), [], 'no protection or no access: nothing to say');
 });
 
-test('crew github setup --local_checks says the statuses become writable by any token, agent sessions included', () => {
-  const r = setup.run({ repo: 'a/b', local_checks: true }, { run: () => ({ code: 0, stdout: '', stderr: '' }) });
+test('crew github setup --local_checks says the statuses become writable by any token, agent sessions included', async () => {
+  const r = await setup.run({ repo: 'a/b', local_checks: true }, { run: () => ({ code: 0, stdout: '', stderr: '' }) });
   const text = JSON.stringify(r);
   assert.match(text, /any token/);
   assert.match(text, /agent sessions/);

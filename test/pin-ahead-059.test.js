@@ -26,6 +26,8 @@ function fixture() {
   g(dir, 'init', '-q', '--bare', '-b', 'main', bare);
   const root = join(dir, 'proj');
   g(dir, 'clone', '-q', bare, root);
+  g(root, 'config', 'user.name', 't');
+  g(root, 'config', 'user.email', 't@example.com');
   g(root, 'checkout', '-q', '-b', 'main');
   writeFileSync(join(root, 'crew.config.json'), JSON.stringify({ hosts: [] }, null, 2) + '\n');
   writeFileSync(join(root, 'AGENTS.md'), 'old rules\n');
