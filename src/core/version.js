@@ -24,11 +24,23 @@ export function compareVersions(a, b) {
  * `npm view <package> version`, without a shell. On Windows npm is npm.cmd, which cannot be spawned without a shell:
  * then it goes through `cmd /c npm ...` (as crew doctor probes tools). → { code, stdout, stderr }, never throws.
  */
-export function npmView({ platform = process.platform, sh = run } = {}) {
-  const args = ['view', NPM_PACKAGE, 'version'];
+export function npmView({ platform = process.platform, sh = run, spec = NPM_PACKAGE } = {}) {
+  const args = ['view', spec, 'version'];
   const r = sh('npm', args, { allowFail: true });
   if (r.code === 0 || platform !== 'win32') return r;
   return sh('cmd', ['/c', 'npm', ...args], { allowFail: true });
+}
+
+/**
+ * Is exactly this version published on npm? true, false, or null when npm could not tell. A pushed tag is not a
+ * release: until the npm publication is approved, CI could not install that version. npm answers a version it does
+ * not have with nothing.
+ */
+export function isPublished(version, { fetch = () => npmView({ spec: `${NPM_PACKAGE}@${version}` }) } = {}) {
+  let r;
+  try { r = fetch(); } catch { return null; }
+  if (!r || r.code !== 0) return null;
+  return String(r.stdout ?? '').trim() === String(version);
 }
 
 /** Latest version published on npm (cached for an hour in tmp). No network/npm: null, does not interfere with work. */

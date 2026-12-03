@@ -12,7 +12,7 @@ import { dirname, join, relative } from 'node:path';
 import { ok, warn, fail } from '../core/output.js';
 import { git, gh as ghReal, run } from '../core/exec.js';
 import { HARNESS_ROOT, DEFAULT_CONFIG } from '../core/config.js';
-import { LOCAL_VERSION, NPM_PACKAGE, compareVersions } from '../core/version.js';
+import { LOCAL_VERSION, NPM_PACKAGE, compareVersions, isPublished } from '../core/version.js';
 import { pinnedVersion } from '../core/guard.js';
 import { buildFiles, needsWrite } from './adapters.js';
 import { planSetup, applyPlan, REPO_RE } from './github.js';
@@ -118,20 +118,24 @@ const UPGRADE_PREFIX = 'crew/upgrade-';
 const STATE_RANK = { OPEN: 0, MERGED: 1, CLOSED: 2 };
 
 /**
- * What one unattended pass does (pure). Facts: local (installed crew), pinned (CREW_HARNESS version or null), newer
+ * What one unattended pass does (pure). Facts: local (installed crew), pinned (CREW_HARNESS version or null), published
+ * (is local on npm: true, false, or anything else when npm could not tell; only true lets the pass act), newer
  * (an open or merged upgrade PR to a version newer than local, or null), pr (the PR with head crew/upgrade-<local> in
  * any state: null when there is none, undefined when GitHub could not tell), branchOnOrigin, differs (origin's default
  * branch differs from the installed package; undefined until checked), canSetVariable (false once the API refused).
  * → { action, notable, summary }; notable: the pass did something or a person is needed.
  * Actions: none | need_differs | open_pr | wait_merge | declined | branch_without_pr | merged_but_differs | set_pin | needs_admin.
  */
-export function decideAuto({ local, pinned, newer = null, pr, branchOnOrigin = false, differs, canSetVariable } = {}) {
+export function decideAuto({ local, pinned, published, newer = null, pr, branchOnOrigin = false, differs, canSetVariable } = {}) {
   const d = (action, notable, summary) => ({ action, notable, summary });
   const branch = `${UPGRADE_PREFIX}${local}`;
   const cmp = pinned ? compareVersions(pinned, local) : null;
   if (cmp === null) return d('none', false, 'the repo pins no crew version crew can read (CREW_HARNESS): nothing done unattended; crew upgrade --apply works by hand');
   if (cmp === 0) return d('none', false, `the repo already pins agent-crew ${local}, the installed version: nothing to do`);
   if (cmp > 0) return d('none', false, `the repo pins agent-crew ${pinned}, newer than the installed ${local}: nothing done; update this machine: npm i -g ${NPM_PACKAGE}@${pinned}`);
+  // a tag pushed before its npm release is approved, or a local build: CI could not install it, so nothing unattended
+  if (published === false) return d('none', false, `agent-crew ${local} is not published on npm (a tag whose release is not approved yet, or a local build): nothing done unattended, CI could not install it`);
+  if (published !== true) return d('none', false, `npm could not tell whether agent-crew ${local} is published: nothing done this time`);
   if (newer) return d('none', false, `upgrade PR #${newer.number} to agent-crew ${newer.version} is ${String(newer.state).toLowerCase()}, newer than the installed ${local}: nothing done`);
   if (pr === undefined) return d('none', false, 'GitHub could not list the upgrade PRs or branches: nothing done this time');
   if (pr?.state === 'OPEN') return d('wait_merge', true, `upgrade PR #${pr.number} to agent-crew ${local} waits for a person to review and merge it${pr.url ? `: ${pr.url}` : ''}`);
@@ -395,7 +399,11 @@ async function autoUpgradePass(ctx) {
     });
   };
   // the pin alone may settle it (not older than the installed crew, or unknown): then nothing touches git or GitHub
-  let d = decideAuto({ ...facts, pr: null });
+  let d = decideAuto({ ...facts, pr: null, published: true });
+  if (d.action === 'none') return report(d);
+  // then npm: a version that is not published must never reach the project's default branch or its pin
+  facts.published = ctx.published();
+  d = decideAuto({ ...facts, pr: null });
   if (d.action === 'none') return report(d);
   const fetched = fetchOrigin(ctx);
   if (fetched) return fetched;
@@ -444,7 +452,7 @@ export default {
     if (!existsSync(join(root, 'crew.config.json')) && !existsSync(join(root, 'hk.config.json'))) {
       return fail('not_a_crew_project', 'No crew.config.json (or legacy hk.config.json) here', { retry: 'crew init <dir> for a new project' });
     }
-    const ctx = { root, gh: deps.gh ?? ghReal, local: deps.local ?? LOCAL_VERSION, tmp: deps.tmp ?? tmpdir(), build: deps.buildFiles ?? buildFiles };
+    const ctx = { root, gh: deps.gh ?? ghReal, local: deps.local ?? LOCAL_VERSION, tmp: deps.tmp ?? tmpdir(), build: deps.buildFiles ?? buildFiles, published: deps.published ?? (() => isPublished(deps.local ?? LOCAL_VERSION)) };
     if (auto) return autoUpgradePass(ctx);
     if (apply) return applyUpgrade(ctx);
     const plan = planUpgrade(readerAt(root));
