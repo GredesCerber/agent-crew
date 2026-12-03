@@ -5,6 +5,13 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Added
+- **Hands-off project upgrade (#55).** `crew upgrade --auto` is one idempotent, unattended pass: when the repo pins an older crew (`CREW_HARNESS`) and origin's default branch differs from the installed package, it opens the upgrade PR; while the PR is open it says it waits for a person; after a person merged it, it sets `CREW_HARNESS` to the installed version (with the request `crew github setup --apply` makes), or says that a repo admin runs `crew github setup --apply` when the account may not. A closed, unmerged upgrade PR means a person declined that version: it is never reopened or recreated. A pin that is unknown, current or newer than the installed crew means nothing is done. `crew task next` and `crew tick` (a new `upgrade` step) run the pass at most every 6 hours (stamp `.crew/last-upgrade-check`); it never fails or changes their answer, and adds one line only when it did something or needs a person. crew never merges the PR, never changes branch protection and never installs anything on a machine; the PR still changes protected files, so `crew-guard` fails it by design and a person merges it.
+
+### Changed
+- `crew upgrade --apply` builds the PR in a temporary worktree made from origin's default branch: the caller's checkout, branch, index and uncommitted files are never touched, and the worktree and local branch are removed on success and on failure. The `dirty_tree` refusal is gone. It is idempotent: when `crew/upgrade-<version>` is on origin or a PR with that head exists in any state, nothing is created and that PR is reported. It refuses a downgrade (`downgrade`): when the repo pins, or an upgrade PR moves it to, a crew newer than the installed one, it names `npm i -g @gredescerber/agent-crew@<version>`. A failed `git fetch origin` now stops it (`fetch_failed`) instead of planning against a stale default branch.
+- The update advice of `crew doctor` and `crew task next` names `npm i -g @gredescerber/agent-crew@<version>` instead of a `git checkout` of a tag, and "latest" is the version published on npm (`npm view`, through `cmd /c` on Windows), not the newest GitHub tag, which can exist before the npm release.
+
 ## [0.17.0] — 2026-12-03
 
 ### Added
