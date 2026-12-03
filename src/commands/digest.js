@@ -4,7 +4,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok, fail } from '../core/output.js';
-import { gh, ghJson } from '../core/exec.js';
+import { gh, ghJson, repoIdentity } from '../core/exec.js';
+import { noteStaleRemote } from '../core/remote.js';
 import { loadConfig } from '../core/config.js';
 import { listIssues, loadDependencies } from '../core/issues.js';
 import { DEFAULT_PRD, parsePrd } from '../core/prd.js';
@@ -86,9 +87,11 @@ export default {
       }
     }
     const c = model.counts;
-    return ok(`${c.human} need a human, ${c.stale} stale, ${c.prs} PRs waiting, ${c.idle} idle${posted ? `; digest #${posted.issue}${posted.created ? ' created and pinned' : ' updated'}` : ''}`, {
+    // #43: a stale remote name is said, so possibly incomplete lists are not read as facts (tests pass data: no lookup)
+    const identity = deps.repo !== undefined ? deps.repo : deps.data ? null : repoIdentity(root);
+    return noteStaleRemote(ok(`${c.human} need a human, ${c.stale} stale, ${c.prs} PRs waiting, ${c.idle} idle${posted ? `; digest #${posted.issue}${posted.created ? ' created and pinned' : ' updated'}` : ''}`, {
       status: c.human || c.stale ? 'warning' : 'success',
       artifacts: { counts: c, sections: model.sections, markdown, issue: posted?.issue ?? null },
-    });
+    }), identity);
   },
 };

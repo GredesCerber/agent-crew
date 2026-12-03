@@ -110,7 +110,7 @@ gh repo clone GredesCerber/agent-crew && cd agent-crew && npm link
 crew doctor
 ```
 
-`crew doctor` shows what is missing.
+`crew doctor` shows what is missing. It also warns when the repo was transferred or renamed but `origin` still names the old one, and prints the `git remote set-url origin ...` fix.
 
 **Windows:** if PowerShell refuses to run `crew` ("running scripts is disabled on this system"), call `crew.cmd` instead (same for `npm.cmd`); no policy change needed. Run crew from the project folder: in PowerShell `cd D:\path\to\project` (cmd needs `cd /d`).
 

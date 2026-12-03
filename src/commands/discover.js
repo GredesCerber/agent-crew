@@ -5,7 +5,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok, warn, fail } from '../core/output.js';
-import { gh, run, git } from '../core/exec.js';
+import { gh, run, git, repoIdentity } from '../core/exec.js';
+import { noteStaleRemote, staleRemoteFail } from '../core/remote.js';
 import { loadConfig, requireProject } from '../core/config.js';
 import { HUMAN_LABEL, QUESTION_LABEL } from '../core/questions.js';
 import { hasCaptainPowers } from '../core/captain.js';
@@ -102,16 +103,19 @@ const plan = {
       retry: `fix ${DISCOVERY_DOC} and run crew discover plan again`,
       stop_when: 'the same error after two fixes: show the block to the human',
     });
+    // #43: on a moved or renamed repo the old name answers label lists with nothing: create nothing on top of that
+    const identity = deps.repo !== undefined ? deps.repo : deps.config ? null : repoIdentity(root);
+    if (apply && identity?.stale) return staleRemoteFail(identity, 'creating research tasks');
     const phase = phaseOf(config);
     const call = deps.gh ?? gh;
     const lookup = deps.existing !== undefined ? { issues: deps.existing, error: null } : researchIssues(root, call);
     const row = (i) => ({ id: i.id, title: researchTitle(i), area: i.area, owner: i.owner, budget_hours: i.budget_hours });
     // What exists is unknown: no plan is shown as if nothing existed, and --apply creates nothing (below).
     if (lookup.error && !apply) {
-      return warn(`Research plan: ${items.length} question(s) in ${DISCOVERY_DOC}; which of them already have a task is unknown, GitHub could not be read (dry-run)`, {
+      return noteStaleRemote(warn(`Research plan: ${items.length} question(s) in ${DISCOVERY_DOC}; which of them already have a task is unknown, GitHub could not be read (dry-run)`, {
         artifacts: { research: items.map((i) => ({ ...row(i), exists: null })), phase, lookup_error: lookup.error },
         next_actions: ['crew doctor (is gh signed in, is GitHub reachable?), then crew discover plan again'],
-      });
+      }), identity);
     }
     const rows = lookup.error ? [] : researchPlan(items, lookup.issues);
     const todo = rows.filter((r) => r.state === 'new').map((r) => r.item);
@@ -127,11 +131,11 @@ const plan = {
     ];
     const changedNote = changed.length ? `, ${changed.length} with a changed question` : '';
     if (!apply) {
-      return ok(`Research plan: ${todo.length} to create, ${items.length - todo.length} already exist${changedNote} (dry-run)`, {
+      return noteStaleRemote(ok(`Research plan: ${todo.length} to create, ${items.length - todo.length} already exist${changedNote} (dry-run)`, {
         status: changed.length ? 'warning' : 'success',
         artifacts: { research: view, phase, ...(changed.length ? { changed } : {}) },
         next_actions: [...(todo.length ? ['show it to the human; then crew discover plan --apply (captain)'] : notes.length ? [] : ['crew discover status']), ...notes],
-      });
+      }), identity);
     }
     const login = deps.login !== undefined ? deps.login : myLogin();
     const acting = deps.acting !== undefined ? deps.acting : deps.config ? null : loadActingCaptain(root, config);
@@ -176,6 +180,8 @@ const status = {
     const outside = requireProject(loaded);
     if (outside) return outside;
     const { config, root } = loaded;
+    // #43: a stale remote name is said in every view, so possibly empty lists are not read as facts
+    const note = (r) => noteStaleRemote(r, deps.repo !== undefined ? deps.repo : deps.config ? null : repoIdentity(root));
     const s = deps.status ?? loadDiscoveryStatus(root);
     const phase = phaseOf(config);
     // #14: the captain's next step, and an advisory when spikes/ grows source code during discovery
@@ -183,10 +189,10 @@ const status = {
     const advice = phase === 'discovery' ? [...(lc.drift ? [lc.drift] : []), lc.stay] : [];
     // GitHub could not be read: the state is unknown, in either phase. Never "done", never "nothing open".
     if (s.unknown) {
-      return warn(`Phase ${phase}: the state is unknown: ${s.missing[0]}`, {
+      return note(warn(`Phase ${phase}: the state is unknown: ${s.missing[0]}`, {
         artifacts: { phase, ...(phase === 'discovery' ? s : { unknown: true }), lifecycle: lc },
         next_actions: [LOOKUP_RETRY, ...(phase === 'discovery' ? [...s.missing.slice(1), ...advice] : [])],
-      });
+      }));
     }
     const research = s.research ?? { open: [], answered: [], deferred: [], not_created: [] };
     // deferred is shown as deferred, with the reason from docs/decisions.md: it is not an answer
@@ -199,23 +205,23 @@ const status = {
         ...(research.not_created.length ? [`crew discover plan --apply (captain): ${research.not_created.join(', ')} in ${DISCOVERY_DOC} ${research.not_created.length > 1 ? 'have' : 'has'} no research task yet`] : []),
         ...(research.open.length ? [`research in progress: ${research.open.map(researchRef).join(', ')} (crew task next hands it out). The build goes on: only a task that explicitly waits for one of them is held`] : []),
       ];
-      return ok(`Phase build: the initial discovery gate no longer applies. Research: ${research.open.length} open, ${research.answered.length} answered, ${research.deferred.length} deferred`, {
+      return note(ok(`Phase build: the initial discovery gate no longer applies. Research: ${research.open.length} open, ${research.answered.length} answered, ${research.deferred.length} deferred`, {
         artifacts: { phase, research, lifecycle: lc },
         next_actions: [...(next.length ? next : [`nothing to do: no research is open. A new question later: add a crew-research block to ${DISCOVERY_DOC}, then crew discover plan --apply; the project stays in build`]), ...deferred, ...noReason],
-      });
+      }));
     }
     const head = `Phase ${phase}: research ${s.done.research}/${s.done.of} answered${deferred.length ? `, ${deferred.length} deferred` : ''}, ${s.done.decisions} decision(s) recorded`;
     if (s.ready) {
-      return ok(`${head}. Discovery is done. Next: ${lc.next}`, {
+      return note(ok(`${head}. Discovery is done. Next: ${lc.next}`, {
         status: lc.drift ? 'warning' : 'success',
         artifacts: { phase, ...s, lifecycle: lc },
         next_actions: [lc.next, ...deferred, ...advice],
-      });
+      }));
     }
-    return warn(`${head}. Not done yet: ${s.missing.length} item(s). Next: ${lc.next}`, {
+    return note(warn(`${head}. Not done yet: ${s.missing.length} item(s). Next: ${lc.next}`, {
       artifacts: { phase, ...s, lifecycle: lc },
       next_actions: [...s.missing, ...deferred, ...advice],
-    });
+    }));
   },
 };
 
