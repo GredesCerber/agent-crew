@@ -5,7 +5,7 @@ import { worktreesRoot } from './task.js';
 import { spikeFiles } from './discover.js';
 import { phaseOf, lifecycle } from '../core/discovery.js';
 import { ok, fail } from '../core/output.js';
-import { run } from '../core/exec.js';
+import { run, repoIdentity } from '../core/exec.js';
 import { loadConfig, agentId, HARNESS_ROOT } from '../core/config.js';
 import { LOCAL_VERSION, updateHint } from '../core/version.js';
 import { loadAdapter } from './adapters.js';
@@ -63,6 +63,17 @@ export function agentRules(root, hosts = [], {
     if (!exists(claude) || !/^@AGENTS\.md\s*$/m.test(read(claude))) problems.push('claude: CLAUDE.md does not import @AGENTS.md (crew adapters build)');
   }
   return problems;
+}
+
+/**
+ * Does origin still name a repo GitHub now calls something else (transferred or renamed, #43)? → { note, fix } or null.
+ * GitHub redirects git and most gh calls, so everything else looks fine while label queries come back empty.
+ * deps.run: the runner for git and gh (tests pass a fake).
+ */
+export function remoteName(root, deps = {}) {
+  const id = repoIdentity(root, deps);
+  if (!id.stale) return null;
+  return { note: `the git remote names ${id.remote}, but GitHub now calls this repo ${id.canonical} (moved or renamed): label queries on the old name come back empty; fix: ${id.fix}`, fix: id.fix, remote: id.remote, canonical: id.canonical };
 }
 
 /** Windows long paths, from the registry: true, false, or null when it cannot be read. */
@@ -143,12 +154,15 @@ export default {
     const prot = path && items.gh_auth ? run('gh', ['api', 'repos/{owner}/{repo}/branches/main/protection'], { cwd: root, allowFail: true }) : null;
     const open = prot?.code === 0 ? anySourceChecks((() => { try { return JSON.parse(prot.stdout); } catch { return null; } })()) : [];
     if (open.length) items.local_checks = open;
+    // #43: a moved or renamed repo still answers on the old name, except label queries
+    const moved = path && items.gh_auth ? remoteName(root) : null;
+    if (moved) items.remote = { remote: moved.remote, canonical: moved.canonical };
     const localChecksNote = open.length ? [`main accepts ${open.join(' and ')} from any source (crew github setup --local_checks): any token can post them, agent sessions included; crew digest lists merges past the gates; run crew github setup --apply without --local_checks once GitHub Actions work`] : [];
-    const notes = [...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
+    const notes = [...(moved ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
     return ok(notes.length ? `Environment OK, but ${notes.join('; ')}` : 'Environment ready', {
       status: notes.length ? 'warning' : 'success',
       artifacts: items,
-      next_actions: [...(hint ? [hint] : []), ...(path ? ['crew status'] : ['crew init <dir> — create a project'])],
+      next_actions: [...(moved ? [moved.fix] : []), ...(hint ? [hint] : []), ...(path ? ['crew status'] : ['crew init <dir> — create a project'])],
     });
   },
 };

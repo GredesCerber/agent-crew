@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { CrewError } from './output.js';
 import { runSupervised } from './proc.js';
 import { ghViaRest } from './ghrest.js';
+import { identityOf, scopeToCanonical, wantsCanonical } from './remote.js';
 
 /** Use the REST layer for gh issue/pr/repo/label? In Claude Code cloud sessions (GraphQL is blocked there), or on request. */
 export const restMode = (env = process.env) => env.CREW_GH_REST === '1' || (env.CLAUDE_CODE_REMOTE === 'true' && env.CREW_GH_REST !== '0');
@@ -37,11 +38,48 @@ function restApi(cwd) {
   };
 }
 
-/** Run an external command without a shell (cross-platform, no injection). */
-export function run(cmd, args = [], { cwd, allowFail = false, input } = {}) {
+const identities = new Map();
+
+/**
+ * The repo as origin names it and as GitHub names it now (#43): { remote, canonical, url, stale, fix }. A transferred
+ * or renamed repo keeps answering on the old name through a redirect, except label queries, which come back empty.
+ * Asked once per process and folder. Fails soft: when git or GitHub cannot tell, canonical is null and stale is false
+ * (unknown is never "moved"). run: the runner (tests pass one over a fake spawn).
+ */
+export function repoIdentity(cwd, { run: r = run, env = process.env } = {}) {
+  const key = cwd ?? process.cwd();
+  if (identities.has(key)) return identities.get(key);
+  let id;
+  try {
+    const url = r('git', ['remote', 'get-url', 'origin'], { cwd, allowFail: true });
+    const remote = url.code === 0 ? repoFromRemote(url.stdout, env) : null;
+    let canonical = null;
+    if (remote) {
+      const v = r('gh', ['repo', 'view', remote, '--json', 'nameWithOwner'], { cwd, allowFail: true });
+      try { canonical = v.code === 0 ? JSON.parse(v.stdout)?.nameWithOwner ?? null : null; } catch { canonical = null; }
+      if (!/^[\w.-]+\/[\w.-]+$/.test(String(canonical ?? ''))) canonical = null;
+    }
+    const ghRepoEnv = !!(env.GH_REPO && remote === env.GH_REPO);
+    id = identityOf({ remote, url: url.code === 0 ? url.stdout.trim() : null, canonical, ghRepoEnv });
+  } catch {
+    id = identityOf();
+  }
+  identities.set(key, id);
+  return id;
+}
+
+/** Drop the cached identities (tests; a process that just changed the remote). */
+export const forgetRepoIdentity = () => identities.clear();
+
+/**
+ * Run an external command without a shell (cross-platform, no injection).
+ * spawn: the process runner (spawnSync; tests pass a fake). gh list queries go to the canonical repo name (#43).
+ */
+export function run(cmd, args = [], { cwd, allowFail = false, input, spawn = spawnSync } = {}) {
+  if (cmd === 'gh' && wantsCanonical(args)) args = scopeToCanonical(args, repoIdentity(cwd, { run: (c, a, o) => run(c, a, { ...o, spawn }) }));
   // gh issue / gh pr where GraphQL is blocked: the same command over REST, the same JSON back
   const viaRest = cmd === 'gh' && args[0] !== 'api' && restMode() ? ghViaRest(args, { api: restApi(cwd), input }) : null;
-  const res = viaRest ? { status: viaRest.code, stdout: viaRest.stdout, stderr: viaRest.stderr } : spawnSync(cmd, args, {
+  const res = viaRest ? { status: viaRest.code, stdout: viaRest.stdout, stderr: viaRest.stderr } : spawn(cmd, args, {
     cwd,
     input,
     encoding: 'utf8',

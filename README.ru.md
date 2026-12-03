@@ -110,7 +110,7 @@ gh repo clone GredesCerber/agent-crew && cd agent-crew && npm link
 crew doctor
 ```
 
-`crew doctor` покажет, чего не хватает.
+`crew doctor` покажет, чего не хватает. Ещё он предупреждает, если репозиторий перенесли или переименовали, а `origin` всё ещё указывает на старое имя, и печатает исправление `git remote set-url origin ...`.
 
 **Windows:** если PowerShell не запускает `crew` («выполнение сценариев отключено в этой системе»), вызывайте `crew.cmd` (и `npm.cmd`); менять политику не нужно. Запускайте crew из папки проекта: в PowerShell `cd D:\путь\к\проекту` (в cmd нужен `cd /d`).
 

@@ -3,7 +3,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { ok, warn, fail } from '../core/output.js';
-import { run } from '../core/exec.js';
+import { run, repoIdentity } from '../core/exec.js';
+import { noteStaleRemote, staleRemoteFail } from '../core/remote.js';
 import { loadConfig, agentId, requireProject } from '../core/config.js';
 import { hasCaptainPowers } from '../core/captain.js';
 import { loadActingCaptain, resolveCaptainRule, captainRuleProblem, withCaptainRule } from './captain.js';
@@ -215,6 +216,9 @@ export async function runKickoff({ file = DEFAULT_PRD, apply = false, skip_disco
   if (apply && file !== DEFAULT_PRD) {
     return fail('bad_input', `crew kickoff --apply works on ${DEFAULT_PRD} only`, { cause_hint: 'discovery reviews and kickoff publishes that file; another one would create tasks from a plan nobody checked', retry: `move the plan into ${DEFAULT_PRD}, then crew kickoff --apply` });
   }
+  // #43: on a moved or renamed repo the old name answers the approval and issue lists with nothing: create nothing then
+  const identity = deps.repo !== undefined ? deps.repo : cfg ? repoIdentity(root) : null;
+  if (apply && identity?.stale) return staleRemoteFail(identity, 'creating the plan tasks');
   const r = loadPrd({ file, root, areas: deps.areas ?? cfg?.config.areas });
   if (r.result) return r.result;
   const { parsed, lint, text } = r;
@@ -297,7 +301,7 @@ export async function runKickoff({ file = DEFAULT_PRD, apply = false, skip_disco
     const next_actions = approval.approved
       ? [`crew kickoff --apply (revision ${shortRev(rev)} approved by @${approval.by})`]
       : ['show the PRD and this plan to the captain', HOW_TO_APPROVE(rev), 'crew kickoff --apply'];
-    return warnings.length ? warn(summary, { artifacts, next_actions }) : ok(summary, { artifacts, next_actions });
+    return noteStaleRemote(warnings.length ? warn(summary, { artifacts, next_actions }) : ok(summary, { artifacts, next_actions }), identity);
   }
 
   // Kickoff runs from main: otherwise the issues get created but the plan does not reach main (or another branch does).

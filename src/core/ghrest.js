@@ -56,7 +56,12 @@ const fail = (stderr) => ({ code: 1, stdout: '', stderr });
  */
 export function ghViaRest(args, { api, input } = {}) {
   const p = parseGhArgs(args);
-  const ctx = new Ctx(api);
+  // -R owner/name (crew adds it for a moved or renamed repo, #43): every path addresses that repo, not the remote's
+  const repo = p.flags['-R'] ?? p.flags['--repo'];
+  const scoped = typeof repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repo)
+    ? (method, path, body) => api(method, path.replace('{owner}/{repo}', repo), body)
+    : api;
+  const ctx = new Ctx(scoped);
   const handler = HANDLERS[`${p.group} ${p.verb}`];
   if (!handler) return null;
   try {
