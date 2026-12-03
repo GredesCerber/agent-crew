@@ -3,13 +3,90 @@
 // rule the repo owner chose for it (crew.config.json → captain_handover; see src/core/captain.js).
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { ok, fail } from '../core/output.js';
-import { gh, ghJson, run } from '../core/exec.js';
+import { ok, warn, fail } from '../core/output.js';
+import { gh, ghJson, run, git as realGit } from '../core/exec.js';
 import { loadConfig, requireProject } from '../core/config.js';
 import {
   CAPTAIN_LABEL, CAPTAIN_TITLE, HANDOVER_MODES, handoverPolicy, explainPolicy, handoffProblem, handoffMarker,
   handbackMarker, actingCaptain,
 } from '../core/captain.js';
+
+/** Fields of the captain rule where a and b differ (the handover rule compared with its defaults filled in). */
+function ruleDiff(a, b) {
+  const out = [];
+  if (lc(a.captain) !== lc(b.captain)) out.push('captain');
+  if (JSON.stringify(handoverPolicy(a)) !== JSON.stringify(handoverPolicy(b))) out.push('captain_handover');
+  return out;
+}
+
+/**
+ * Who is captain and who may act as captain (crew.config.json: captain, captain_handover) as main has them (#44).
+ * They decide who plans, approves and decides, so they never come from this checkout: it may be stale, and anyone can
+ * edit it (crew.config.json is protected at merge, and these checks never see a merge).
+ * Reads origin/main:crew.config.json after a quiet git fetch origin main (allowed to fail: the origin/main this clone
+ * already has is still main's rule).
+ * The local file is the rule in two cases only, because there is no main to read or nobody to take powers from:
+ * a project with no git remote at all (crew init before the repo is published), and solo mode (config.solo: one person
+ * with one agent) when origin/main cannot be read. In every other case an unreadable origin/main gives the local value
+ * with verified: false: commands that grant or use captain powers refuse (captainRuleProblem), and read-only views
+ * show it marked as unverified.
+ * git: the git runner (tests stub it). -> { captain, captain_handover, source: 'main'|'local', verified, why?,
+ * problem?, differs: the fields where this checkout differs from main }
+ */
+export function resolveCaptainRule(root, localConfig = {}, { git = realGit } = {}) {
+  const local = { captain: localConfig.captain ?? null, captain_handover: localConfig.captain_handover };
+  const remotes = git(['remote'], { cwd: root, allowFail: true });
+  if (remotes.code !== 0 || !String(remotes.stdout ?? '').trim()) return { ...local, source: 'local', verified: true, why: 'no_remote', differs: [] };
+  git(['fetch', '--quiet', 'origin', 'main'], { cwd: root, allowFail: true });
+  const shown = git(['show', 'origin/main:crew.config.json'], { cwd: root, allowFail: true });
+  let main = null;
+  let problem = shown.code === 0 ? null : (shown.stderr || shown.stdout || 'git show failed').split('\n')[0].trim();
+  if (shown.code === 0) {
+    try { main = JSON.parse(shown.stdout); } catch { problem = 'crew.config.json on origin/main is not valid JSON'; }
+    if (!problem && (main === null || typeof main !== 'object' || Array.isArray(main))) { main = null; problem = 'crew.config.json on origin/main is not a JSON object'; }
+  }
+  if (main) {
+    const rule = { captain: main.captain ?? null, captain_handover: main.captain_handover };
+    return { ...rule, source: 'main', verified: true, differs: ruleDiff(local, rule) };
+  }
+  if (localConfig.solo) return { ...local, source: 'local', verified: true, why: 'solo', problem, differs: [] };
+  return { ...local, source: 'local', verified: false, why: 'unreadable', problem, differs: [] };
+}
+
+/**
+ * The captain rule a command uses. deps.rule: given as is. deps.config without deps.git: the injected config is the
+ * rule (unit tests, and crew board, which passes a config already resolved from main). Otherwise resolved from main.
+ */
+export function captainRuleFor(root, config = {}, deps = {}) {
+  if (deps.rule) return deps.rule;
+  if (deps.config && !deps.git) {
+    return { captain: config.captain ?? null, captain_handover: config.captain_handover, source: 'deps', verified: !config.captain_unverified, why: config.captain_unverified ? 'unreadable' : undefined, differs: [] };
+  }
+  return resolveCaptainRule(root, config, deps.git ? { git: deps.git } : {});
+}
+
+/** The config with the captain fields replaced by the rule's; captain_unverified: true when it is not main's. */
+export function withCaptainRule(config = {}, rule) {
+  const { captain_unverified: _drop, ...rest } = config;
+  return { ...rest, captain: rule.captain ?? null, captain_handover: rule.captain_handover, ...(rule.verified ? {} : { captain_unverified: true }) };
+}
+
+/** null, or the refusal for a command that grants or uses captain powers when main's rule could not be read. */
+export function captainRuleProblem(rule) {
+  if (rule.verified) return null;
+  return fail('captain_rule_unverified', 'Who is captain could not be read from main, so captain powers cannot be checked', {
+    cause_hint: `the captain and the handover rule are taken from crew.config.json on origin/main, never from this checkout (it may be stale or edited), and origin/main could not be read${rule.problem ? ` (${rule.problem})` : ''}`,
+    retry: 'git fetch origin, then the same command again',
+    stop_when: 'git fetch origin fails again: tell the human (no network, or the remote is gone); do not edit crew.config.json to get past this',
+  });
+}
+
+/** Words for where the rule came from, for read-only views ('' when it is main's). */
+export function ruleSourceNote(rule) {
+  if (rule.source !== 'local') return '';
+  if (rule.verified) return rule.why === 'solo' ? 'from the local crew.config.json: a solo project whose main cannot be read' : 'from the local crew.config.json: the project has no remote yet';
+  return `unverified: from the local crew.config.json, origin/main could not be read${rule.problem ? ` (${rule.problem})` : ''}`;
+}
 
 const myLogin = () => {
   const r = run('gh', ['api', 'user', '--jq', '.login'], { allowFail: true });
@@ -63,14 +140,25 @@ const status = {
     const loaded = deps.config ? { config: deps.config, root: '.', path: 'deps' } : loadConfig();
     const outside = requireProject(loaded);
     if (outside) return outside;
-    const { config, root } = loaded;
-    const acting = deps.acting ?? loadActingCaptain(root, config);
+    const { root } = loaded;
+    // read-only: main's rule, or the local one marked as unverified when main cannot be read
+    const rule = captainRuleFor(root, loaded.config, deps);
+    const config = withCaptainRule(loaded.config, rule);
+    const acting = deps.acting ?? (deps.loadActing ?? ((c) => loadActingCaptain(root, c)))(config);
     const p = handoverPolicy(config);
     const now = acting.why === 'captain' ? `@${acting.login ?? 'nobody'} (the captain)`
       : acting.why === 'handoff' ? `@${acting.login} (handed over until ${acting.until})` : `@${acting.login} (the captain has been quiet for over ${p.fallback_hours} h)`;
-    return ok(`Acting captain: ${config.captain ? now : 'no captain in crew.config.json: anyone may decide'}`, {
-      artifacts: { captain: config.captain ?? null, acting, policy: p, rule: explainPolicy(config) },
-      next_actions: explainPolicy(config),
+    const note = ruleSourceNote(rule);
+    const differs = rule.differs ?? [];
+    const notes = [
+      ...(note ? [`the captain rule is ${note}${rule.verified ? '' : ': captain-only commands refuse until git fetch origin works'}`] : []),
+      ...(differs.length ? [`this checkout's crew.config.json differs from main in ${differs.join(', ')}: main's rule applies (shown here). git pull to update this checkout; to change the rule, merge it to main (crew captain policy, then a PR)`] : []),
+    ];
+    // a project with no remote (or a solo one) uses its local rule by design: said, not warned about
+    const result = !rule.verified || differs.length ? warn : ok;
+    return result(`Acting captain: ${config.captain ? now : 'no captain in crew.config.json: anyone may decide'}${rule.verified ? '' : ' (unverified)'}`, {
+      artifacts: { captain: config.captain ?? null, acting, policy: p, rule: explainPolicy(config), source: rule.source, verified: rule.verified, differs },
+      next_actions: [...notes, ...explainPolicy(config)],
     });
   },
 };
@@ -86,7 +174,11 @@ const handoff = {
     const loaded = deps.config ? { config: deps.config, root: '.', path: 'deps' } : loadConfig();
     const outside = requireProject(loaded);
     if (outside) return outside;
-    const { config, root } = loaded;
+    const { root } = loaded;
+    const rule = captainRuleFor(root, loaded.config, deps);
+    const refused = captainRuleProblem(rule);
+    if (refused) return refused;
+    const config = withCaptainRule(loaded.config, rule);
     const login = deps.login !== undefined ? deps.login : myLogin();
     if (!config.captain) return fail('no_captain', 'This project has no captain in crew.config.json', { retry: 'crew up sets it' });
     if (lc(login) !== lc(config.captain)) return notTheCaptain(config.captain, login, 'hand over the captain role');
@@ -119,7 +211,11 @@ const back = {
     const loaded = deps.config ? { config: deps.config, root: '.', path: 'deps' } : loadConfig();
     const outside = requireProject(loaded);
     if (outside) return outside;
-    const { config, root } = loaded;
+    const { root } = loaded;
+    const rule = captainRuleFor(root, loaded.config, deps);
+    const refused = captainRuleProblem(rule);
+    if (refused) return refused;
+    const config = withCaptainRule(loaded.config, rule);
     const login = deps.login !== undefined ? deps.login : myLogin();
     if (lc(login) !== lc(config.captain)) return notTheCaptain(config.captain, login, 'end a handover');
     const number = (deps.issue !== undefined ? deps.issue : captainIssue(root))?.number;
@@ -153,8 +249,13 @@ const policy = {
     { name: 'fallback_hours', type: 'number', description: 'hours of captain silence before the first deputy acts (0 = never)' },
   ],
   run(opts = {}, deps = {}) {
-    const { config, root, path } = deps.config ? { config: deps.config, root: '.', path: null } : loadConfig();
+    const { config: local, root, path } = deps.config ? { config: deps.config, root: '.', path: null } : loadConfig();
     if (!deps.config) { const outside = requireProject({ path, root }); if (outside) return outside; }
+    // who may change it, and the rule the flags change, are main's: a stale or edited checkout is not the starting point
+    const rule = captainRuleFor(root, local, deps);
+    const refused = captainRuleProblem(rule);
+    if (refused) return refused;
+    const config = withCaptainRule(local, rule);
     const login = deps.login !== undefined ? deps.login : myLogin();
     if (config.captain && lc(login) !== lc(config.captain)) return notTheCaptain(config.captain, login, 'change the handover rule');
     const p = policyFrom(opts, config.captain_handover);

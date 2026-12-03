@@ -7,20 +7,8 @@ import { run, repoIdentity } from '../core/exec.js';
 import { noteStaleRemote, staleRemoteFail } from '../core/remote.js';
 import { loadConfig, agentId, requireProject } from '../core/config.js';
 import { hasCaptainPowers } from '../core/captain.js';
-import { loadActingCaptain } from './captain.js';
+import { loadActingCaptain, resolveCaptainRule, captainRuleProblem, withCaptainRule } from './captain.js';
 import { loadDiscoveryStatus, mainDoc } from './discover.js';
-
-/**
- * The captain as main's crew.config.json says (the local file is the fallback only when there is no main yet).
- * Who may approve the plan must not come from a checkout anyone can edit.
- */
-export function mainCaptain(root, localConfig = {}) {
-  try {
-    const text = mainDoc(root, 'crew.config.json');
-    if (text) return JSON.parse(text).captain ?? null;
-  } catch { /* unreadable main config: fall back to the local one */ }
-  return localConfig.captain ?? null;
-}
 
 /** Is login an admin of the repo? Approves the plan in a project with no captain. */
 export function isRepoAdmin(gh, login) {
@@ -237,13 +225,24 @@ export async function runKickoff({ file = DEFAULT_PRD, apply = false, skip_disco
   const header = prdApproval(text);
   const rev = prdRevision(text);
   const gh = deps.gh ?? defaultGh(root);
-  // Who may approve: the captain as main says (or the acting captain during a handover); with no captain, a repo admin.
-  const captain = deps.captain !== undefined ? deps.captain : cfg ? mainCaptain(root, cfg.config) : null;
+  // Who may approve: the captain as main says (or the acting captain by main's handover rule); with no captain, a repo
+  // admin. Both the captain and captain_handover come from main, never from this checkout (#44).
+  const rule = deps.captain !== undefined
+    ? { captain: deps.captain, captain_handover: undefined, source: 'deps', verified: true, differs: [] }
+    : resolveCaptainRule(root, cfg ? cfg.config : loadConfig(root).config, deps.git ? { git: deps.git } : {});
+  const captainConfig = withCaptainRule({}, rule);
+  const captain = captainConfig.captain;
   let actingCache;
-  const acting = () => (actingCache !== undefined ? actingCache : (actingCache = deps.acting !== undefined ? deps.acting : cfg && captain ? loadActingCaptain(cfg.root, { ...cfg.config, captain }) : null));
+  const acting = () => (actingCache !== undefined ? actingCache : (actingCache = deps.acting !== undefined ? deps.acting
+    : !captain ? null : deps.loadActing ? deps.loadActing(captainConfig) : cfg ? loadActingCaptain(cfg.root, captainConfig) : null));
   const admins = new Map();
   const isAdmin = (login) => (admins.has(login) ? admins.get(login) : admins.set(login, deps.isAdmin ? deps.isAdmin(login) : isRepoAdmin(gh, login)).get(login));
-  const mayApprove = (login) => (captain ? hasCaptainPowers(login, { captain }, acting()) : isAdmin(login));
+  const mayApprove = (login) => (captain ? hasCaptainPowers(login, captainConfig, acting()) : isAdmin(login));
+  // main's rule could not be read: nobody can be checked, so --apply refuses (a dry-run shows it as a warning below)
+  if (apply) {
+    const refused = captainRuleProblem(rule);
+    if (refused) return refused;
+  }
   // Who runs it comes first: a member who is not the captain gets not_captain, not an invitation to approve.
   if (apply && captain) {
     const who = gh(['api', 'user', '--jq', '.login']);
@@ -279,6 +278,7 @@ export async function runKickoff({ file = DEFAULT_PRD, apply = false, skip_disco
     });
   }
   const warnings = lint.warnings.map(formatLintItem);
+  if (!rule.verified) warnings.push('who may approve is unverified: crew.config.json on origin/main could not be read, so the local captain rule was used; git fetch origin before crew kickoff --apply');
   let existing = [];
   const lr = gh(LIST_ARGS);
   if (lr.code === 0) existing = JSON.parse(lr.stdout || '[]') ?? [];

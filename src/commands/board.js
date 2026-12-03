@@ -20,10 +20,9 @@ import { taskView, teamView, inboxView, discoveryView, prsView, activityView, pa
 import { readEvents, metricsRoot } from '../core/metrics.js';
 import { RESEARCH_LABEL, DISCOVERY_DOC, DECISIONS_DOC } from '../core/discovery.js';
 import { DEFAULT_PRD, PRD_APPROVAL_LABEL, PRD_APPROVAL_TITLE, prdRevision, approvalFor, approvalComment, parsePrd, shortRev, MAX_PRD_CHARS } from '../core/prd.js';
-import { mainCaptain } from './kickoff.js';
 import { hasCaptainPowers } from '../core/captain.js';
 import { teamOf, claimCommentsOf } from './digest.js';
-import captainCmds, { loadActingCaptain } from './captain.js';
+import captainCmds, { loadActingCaptain, resolveCaptainRule, withCaptainRule } from './captain.js';
 import { loadDiscoveryStatus, mainDoc } from './discover.js';
 import { lastBranchCommitAt } from './task.js';
 
@@ -72,6 +71,8 @@ const json = (res, code, body) => {
   res.end(JSON.stringify(body));
 };
 const firstLine = (r) => (r.stderr || r.stdout || 'gh failed').split('\n')[0];
+// The board started without a readable origin/main: captain actions are refused (handoff and back refuse in crew captain).
+const UNVERIFIED = 'who is captain could not be read from main (crew.config.json on origin/main), so captain actions are off: run git fetch origin and restart crew board';
 
 // Reads that several views make in one refresh (the board plus the open tab) share one gh call for a few seconds.
 const READS = ['issues', 'prs', 'questions', 'team', 'claimComments', 'ideas', 'issue', 'lastCommitAt', 'closed', 'merged', 'events', 'research', 'discoveryStatus', 'doc', 'acting', 'approvals', 'prdLocal'];
@@ -212,6 +213,7 @@ export function boardHandler({ source: rawSource, token, repo, config = {}, allo
     'approve-plan': (body) => {
       const who = freshLogin();
       if (!who) return { error: 'gh did not say who is logged in: run gh auth status' };
+      if (config.captain_unverified) return { http: 409, error: UNVERIFIED };
       if (!mayApprove(who)) return { http: 403, error: `only the captain${config.captain ? ` @${config.captain}` : ''} (or the acting captain) approves the plan, and gh is logged in as @${who}` };
       const text = source.prdLocal?.(DEFAULT_PRD) ?? null;
       if (text === null) return { error: `${DEFAULT_PRD} is not in this folder` };
@@ -251,6 +253,7 @@ export function boardHandler({ source: rawSource, token, repo, config = {}, allo
       if (holder && body.expect !== holder) return json(res, 409, { error: `#${n} is held by ${owner.agent} under a newer lease now: reload and decide again` });
       labelsOnly = !holder && body.expect !== '';
     }
+    if (body.op === 'idea' && config.captain_unverified) return json(res, 409, { error: UNVERIFIED });
     const needsLogin = ['idea', 'release', 'answer'].includes(body.op);
     const a = actionArgs(body, current, { members: body.op === 'assign' ? freshMembers() : getMembers(), login: needsLogin ? freshLogin() : null, acting: body.op === 'idea' ? source.acting?.(config) ?? null : null, config });
     if (a.error) return json(res, 400, { error: a.error });
@@ -346,8 +349,9 @@ export default {
   async run({ port = 4747 } = {}) {
     const loaded = loadConfig();
     const { root } = loaded;
-    // who approves the plan comes from main, not from this checkout (anyone can edit a local file)
-    const config = { ...loaded.config, captain: mainCaptain(root, loaded.config) };
+    // who approves the plan, and who may act as captain, come from main, not from this checkout (anyone can edit a
+    // local file). Unreadable main: the local rule, shown as unverified, and the captain actions refuse (#44).
+    const config = withCaptainRule(loaded.config, resolveCaptainRule(root, loaded.config));
     const repo = ghJson(['repo', 'view', '--json', 'nameWithOwner'], { cwd: root, allowFail: true })?.nameWithOwner;
     if (!repo) return fail('no_repo', 'Not inside a GitHub repo that gh can see', { retry: 'run crew board in the project folder; gh auth status' });
     const token = randomBytes(16).toString('hex');

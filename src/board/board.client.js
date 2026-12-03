@@ -146,7 +146,7 @@ function renderChrome() {
   const m = model; const d = m.digest; const c = d.counts;
   $('phase').replaceChildren(d.phase ? e('span', { class: 'pill ' + d.phase, title: d.phase === 'discovery' ? 'Research only: no product code until the plan is approved' : 'Building the approved plan' }, 'phase: ' + d.phase) : '');
   const cap = d.captain;
-  $('captain').replaceChildren(cap ? e('span', { class: 'pill' + (cap.acting ? ' acting' : ''), title: cap.acting ? 'Handed over until ' + (cap.acting.until || '?') : 'Plans, decides on ideas, gets questions for a human' }, icon('crown'), cap.acting ? 'acting @' + cap.acting.login : 'captain @' + cap.captain) : '');
+  $('captain').replaceChildren(cap ? e('span', { class: 'pill' + (cap.acting ? ' acting' : ''), title: cap.unverified ? 'Unverified: crew.config.json on origin/main could not be read, so this is the local value. Captain actions are off until git fetch origin works.' : cap.acting ? 'Handed over until ' + (cap.acting.until || '?') : 'Plans, decides on ideas, gets questions for a human' }, icon('crown'), (cap.acting ? 'acting @' + cap.acting.login : 'captain @' + cap.captain) + (cap.unverified ? ' (unverified)' : '')) : '');
   const counts = { inbox: (c.ideas || 0) + (m.human_questions || 0), prs: c.prs || 0 };
   const nav = $('tabs'); const hadFocus = nav.contains(document.activeElement); nav.replaceChildren();
   for (const [id, label, ic] of TABS) {
