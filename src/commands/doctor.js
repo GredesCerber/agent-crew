@@ -5,10 +5,12 @@ import { worktreesRoot } from './task.js';
 import { spikeFiles } from './discover.js';
 import { phaseOf, lifecycle } from '../core/discovery.js';
 import { ok, fail } from '../core/output.js';
-import { run, checkRemote } from '../core/exec.js';
+import { run, checkRemote, gh as ghReal } from '../core/exec.js';
 import { remoteRepairedLine } from '../core/remote.js';
 import { loadConfig, agentId, HARNESS_ROOT } from '../core/config.js';
-import { LOCAL_VERSION, updateHint } from '../core/version.js';
+import { LOCAL_VERSION, updateHint, compareVersions } from '../core/version.js';
+import { pinnedVersion } from '../core/guard.js';
+import { differsFromPackage } from './upgrade.js';
 import { loadAdapter } from './adapters.js';
 import { allLiveSlots, repoSlotsDir } from '../core/session.js';
 import { actionsHealth } from './tick.js';
@@ -77,6 +79,24 @@ export function remoteName(root, deps = {}) {
   if (repaired) return { note: remoteRepairedLine(repaired), fix: null, repaired, remote: repaired.from, canonical: repaired.to };
   if (!id.stale) return null;
   return { note: `the git remote names ${id.remote}, but GitHub now calls this repo ${id.canonical} (moved or renamed): label queries on the old name come back empty; fix: ${id.fix}`, fix: id.fix, remote: id.remote, canonical: id.canonical };
+}
+
+/**
+ * #59: is CREW_HARNESS ahead of the project's files? CI installs the pinned crew, and its first step fails every PR with
+ * adapters_stale while origin's default branch is still at an older crew. The files are compared only when the pin
+ * equals the installed crew (a different pin is the "crew is outdated" advice, and a comparison costs a fetch and a
+ * temporary worktree). → the note, or null: nothing to say, or it could not be compared. Never throws.
+ */
+export async function pinAhead(root, { gh = ghReal, local = LOCAL_VERSION, differs = differsFromPackage } = {}) {
+  try {
+    const r = gh(['variable', 'get', 'CREW_HARNESS'], { cwd: root, allowFail: true });
+    const pin = r?.code === 0 ? pinnedVersion(String(r.stdout ?? '').trim()) : null;
+    if (!pin || compareVersions(pin, local) !== 0) return null;
+    const d = await differs({ root, gh });
+    return d === true ? `CREW_HARNESS pins agent-crew ${pin}, but the project's files on origin's default branch are not at ${pin} yet: CI fails every PR with adapters_stale; fix: crew upgrade --apply, and a person merges its PR` : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Windows long paths, from the registry: true, false, or null when it cannot be read. */
@@ -161,8 +181,11 @@ export default {
     const moved = path && items.gh_auth ? remoteName(root) : null;
     if (moved?.repaired) items.remote_repaired = { from: moved.repaired.from, to: moved.repaired.to, url: moved.repaired.url };
     else if (moved) items.remote = { remote: moved.remote, canonical: moved.canonical };
+    // #59: a pin ahead of the project's files makes every PR fail adapters_stale
+    const ahead = path && items.gh_auth ? await pinAhead(root) : null;
+    if (ahead) items.pin_ahead = true;
     const localChecksNote = open.length ? [`main accepts ${open.join(' and ')} from any source (crew github setup --local_checks): any token can post them, agent sessions included; crew digest lists merges past the gates; run crew github setup --apply without --local_checks once GitHub Actions work`] : [];
-    const notes = [...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
+    const notes = [...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(ahead ? [ahead] : []), ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
     return ok(notes.length ? `Environment OK, but ${notes.join('; ')}` : 'Environment ready', {
       status: notes.length ? 'warning' : 'success',
       artifacts: items,
