@@ -1,13 +1,13 @@
 // crew drift — did this shell command go around the crew workflow? (#29)
 // The operator-warning hook of an agent host calls it after the agent's shell ran a command: one JSON object on stdin
-// ({ command, cwd, session }), a crew/v1 answer back with the text to show the person. It only reports: it cannot
+// ({ command, cwd, session, shell? }), a crew/v1 answer back with the text to show the person. It only reports: it cannot
 // block, approve, acknowledge or waive anything, and the gates (crew commit, crew pr open, crew-guard) do not read it.
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { ok, warn, fail } from '../core/output.js';
 import { git, currentBranch } from '../core/exec.js';
 import { metricsRoot } from '../core/metrics.js';
-import { findings, effectiveDir, formatDrift, onBranch, driftKey, alreadyShown } from '../core/drift.js';
+import { findings, fromPowerShell, effectiveDir, formatDrift, onBranch, driftKey, alreadyShown } from '../core/drift.js';
 
 /** Which findings a session has already been shown, per branch. Local state (.crew/ is gitignored), shared by a project's worktrees. */
 export const STATE_FILE = join('.crew', 'drift.json');
@@ -71,7 +71,9 @@ export default {
         get headHasTrailer() { return /^Agent:\s*\S/m.test(sh(['log', '-1', '--format=%B']).stdout); },
       };
     };
-    const [hit] = findings(question.command, at);
+    // A hook names the shell when it is not a POSIX one: PowerShell reads here-strings and backticks differently.
+    const line = question.shell === 'powershell' ? fromPowerShell(question.command) : question.command;
+    const [hit] = findings(line, at);
     if (!hit) return ok('No workflow drift in this command', { artifacts: { drift: null, repeat: false, message: null } });
 
     const { finding, context } = hit;

@@ -49,7 +49,7 @@ console.log(version
 `;
 
 /**
- * Committed with the project; run by the PostToolUse hook after each Bash call (#29). When the command the agent ran
+ * Committed with the project; run by the PostToolUse hook after each Bash or PowerShell call (#29). When the command the agent ran
  * went around the crew workflow, `crew drift` says so and this script hands the text to Claude Code as systemMessage,
  * the hook output that is shown to the user (and as additionalContext, so the agent reads the same text).
  * It runs after the command, so it has nothing to allow or deny; it prints nothing else and always ends with code 0.
@@ -69,14 +69,16 @@ process.stdin.on('end', () => {
   clearTimeout(giveUp);
   try {
     const hook = JSON.parse(text);
-    const command = hook?.tool_name === 'Bash' ? hook.tool_input?.command : null;
+    // Claude Code's two shell tools; on Windows without Git Bash only PowerShell exists
+    const shell = hook?.tool_name === 'Bash' ? 'posix' : hook?.tool_name === 'PowerShell' ? 'powershell' : null;
+    const command = shell ? hook.tool_input?.command : null;
     // only a command that mentions git or gh can be a finding: for everything else crew is not even started
     if (typeof command !== 'string' || !/\\b(git|gh)\\b/.test(command)) return;
     // The arguments are constants and the command itself goes over stdin: nothing the agent typed reaches a command
     // line. On Windows crew is an npm .cmd shim, which only cmd can start.
     const win = process.platform === 'win32';
     const asked = spawnSync(win ? 'cmd' : 'crew', [...(win ? ['/d', '/c', 'crew'] : []), 'drift', '--json'], {
-      input: JSON.stringify({ command, cwd: hook.cwd, session: hook.session_id }),
+      input: JSON.stringify({ command, cwd: hook.cwd, session: hook.session_id, ...(shell === 'powershell' ? { shell } : {}) }),
       encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
     });
     const message = JSON.parse(asked.stdout).artifacts?.message;
@@ -139,10 +141,10 @@ export default {
     // works through crew instead of around it. On a local machine the script returns at once.
     settings.hooks = {
       SessionStart: [{ hooks: [{ type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/crew-cloud-setup.mjs"' }] }],
-      // #29: after a Bash call, tell the person at the keyboard when the command went around crew (a raw git commit, a
+      // #29: after a Bash or PowerShell call, tell the person at the keyboard when the command went around crew (a raw git commit, a
       // push to main, gh pr create, gh pr merge --admin). PostToolUse cannot deny anything; timeout is in seconds.
       // ${CLAUDE_PROJECT_DIR} in braces and quotes is the one spelling Claude Code documents for sh, Git Bash and PowerShell.
-      PostToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.claude/crew-drift-hook.mjs"', timeout: 10 }] }],
+      PostToolUse: [{ matcher: 'Bash|PowerShell', hooks: [{ type: 'command', command: 'node "${CLAUDE_PROJECT_DIR}/.claude/crew-drift-hook.mjs"', timeout: 10 }] }],
     };
     files.push({ path: '.claude/settings.json', commit: true, content: JSON.stringify(settings, null, 2) + '\n' });
     files.push({ path: '.claude/crew-cloud-setup.mjs', commit: true, content: CLOUD_SETUP });
