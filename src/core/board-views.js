@@ -8,7 +8,7 @@ import { QUESTION_LABEL, HUMAN_LABEL, questionMeta } from './questions.js';
 import { IDEA_LABEL, ideaMeta } from './ideas.js';
 import { handoverPolicy, explainPolicy } from './captain.js';
 import { sameAgent } from './session.js';
-import { RESEARCH_LABEL, budgetOf, researchIdOf, phaseOf } from './discovery.js';
+import { RESEARCH_LABEL, budgetOf, researchIdOf, researchState, phaseOf } from './discovery.js';
 
 const ms = (x) => { const t = Date.parse(x ?? ''); return Number.isFinite(t) ? t : null; };
 const minutesSince = (x, now) => { const t = ms(x); return t === null ? null : Math.max(0, Math.round((now - t) / 60000)); };
@@ -210,7 +210,8 @@ export function discoveryView({ config = {}, research = [], status = null, disco
       id: researchIdOf(i),
       title: i.title.replace(/^Research\s*(\[[^\]]*\])?:\s*/i, ''),
       owner: (i.assignees ?? [])[0]?.login ?? null,
-      state: i.state === 'CLOSED' ? 'done' : labelValue(i, 'status') ?? 'ready',
+      // closed as not planned is deferred, not done (#34)
+      state: i.state === 'CLOSED' ? (researchState(i) === 'deferred' ? 'deferred' : 'done') : labelValue(i, 'status') ?? 'ready',
       budget_hours: budget,
       used_hours: used === null ? null : Math.round(used * 10) / 10,
       over: budget !== null && used !== null && used > budget,

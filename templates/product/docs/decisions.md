@@ -11,3 +11,5 @@ Every disagreement the team resolved, so nobody reopens it later (people and age
 ```
 
 The PRD links the decisions it relies on. Changing a decision is a new entry that says which one it replaces.
+
+Postponing a research question is a decision too. Close its task as "not planned" and add the line `Deferred research <id>: <reason>` to an entry here (`<id>` is the id of its `crew-research` block). `crew discover status` then shows the question as deferred with that reason, not as answered; reopening the task resumes it.

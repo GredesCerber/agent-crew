@@ -7,6 +7,11 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ### Added
 - crew-guard reports files outside the task's area (#15). For an `area:<name>` task, changed files outside `crew.config.json` → `areas.<name>` are listed in an `outside_area` advisory: ask that area's owner, or have the trusted task list them under an "Other areas" section. Acceptance tests and `CHANGELOG.md` are always fine. The rule is inactive without an area label or configured areas, and is **advisory in this release**.
+- **Research stays possible after the plan, and its record stays honest (#34, first slice).** The project still has exactly two phases; nothing is approved or rolled back automatically.
+  - **Phase-aware.** A research task created in build says it is follow-up research: the team keeps building, only tasks that explicitly wait for it are held, and throwaway code is not committed. In build, `crew discover status` lists open, answered and deferred research with the next action, and no longer repeats the initial exit criteria as if discovery were unfinished.
+  - **Deferred questions.** A research task closed as "not planned" is *deferred*, never counted as answered. In discovery it passes the exit criteria only with its reason on main: a line `Deferred research <id>: <reason>` in `docs/decisions.md`. `crew discover status` shows the reason; reopening the task resumes it; `crew discover plan --apply` does not create it again. The plan approval is unchanged.
+  - **Stable research ids.** When the question of a block that already has a task is reworded, `crew discover plan` reports it with the existing task and creates or edits nothing: update that task by hand, or add a block with a new id that mentions it. Case, spacing and punctuation do not count as a change.
+  - **Upgrading:** a project in discovery that closed a research task as "not planned" now sees it as a blocker until the reason line is on main. A closed task with no close reason at all counts as answered, as before.
 
 ### Changed
 - One definition of a source file (`src/core/source.js`) for crew check's uncovered-code report, the discovery drift advisory and crew-guard's test advisories. Before, crew-guard counted C/C++ files as code and the other two did not, so a changed `.c` file was seen by one rule and missed by another.
@@ -18,6 +23,10 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
   - `crew digest` lists it under "Needs a human", so the captain sees it without running promote.
   - A repeat `crew kickoff` names the tasks it creates as waiting for a re-created task, creates a task behind a dependency closed as a duplicate as `waiting` instead of `ready`, and names existing waiting tasks whose `crew:after` marker still points at a cancelled issue. It does not rewrite them.
   - An issue closed with no close reason (older data, or a host that does not return one) counts as completed, as before.
+
+### Fixed
+- A failed GitHub lookup is no longer read as an empty list in discovery (#34). `crew discover plan --apply` refuses with `gh_failed` instead of creating a duplicate of every research task, and its dry-run says that what exists is unknown. `crew discover status`, `crew digest` and the `crew kickoff --apply` gate report the state as unknown when the research tasks or the questions for humans cannot be read, never as done or as nothing open.
+- `crew board` shows a research task closed as "not planned" as deferred, not as done (#34).
 
 ## [0.16.0] — 2026-12-02
 
