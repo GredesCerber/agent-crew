@@ -130,6 +130,9 @@ If Codex nevertheless ends its turn, tell it "continue the loop".
 
 A member **never plans**: no PRD, no `crew kickoff`. If the repo has no tasks yet, they wait for the captain.
 
+## A new crew release
+When `crew task next` or `crew doctor` says a newer crew is available, tell the human the command it names (`npm i -g @gredescerber/agent-crew@<version>`); the agent never installs it. After that, nothing is done by hand: every few hours `crew task next` and `crew tick` run `crew upgrade --auto`, which opens the upgrade PR from a temporary worktree (your checkout is not touched), reports it while it waits for a person to merge it, and after the merge sets `CREW_HARNESS` to the new version. Relay its line to the human: the PR changes protected files, so a person reviews and merges it; when the line says a repo admin runs `crew github setup --apply`, that is for the admin. Do not merge the upgrade PR, and do not reopen one a person closed. `crew upgrade --apply` does the same on request; the agent does not run it unasked.
+
 ## Ready-to-paste messages for the human
 
 Copy into a Claude Code or Codex chat and fill in your values. You can write to the agent in your own language: it answers you in that language, but everything it writes to GitHub stays English.

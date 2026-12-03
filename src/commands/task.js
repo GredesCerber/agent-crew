@@ -12,6 +12,7 @@ import {
 } from '../core/issues.js';
 import { prQueue, taskOrder } from '../core/queue.js';
 import { updateHint } from '../core/version.js';
+import upgradeCmd from './upgrade.js';
 import { loadQuestions } from './ask.js';
 import { pinId, pinnedId } from '../core/session.js';
 import { inboxFor } from '../core/questions.js';
@@ -121,10 +122,19 @@ const next = {
         return withKit(r, { config, root, present: deps.skills });
       } catch { return r; }
     };
+    // The unattended upgrade pass (crew upgrade --auto, at most every few hours): one line when it did something or
+    // needs a person. Its errors never change the answer; when it is not due it costs one small file read.
+    const withUpgrade = (r) => {
+      if (r.status === 'error' || !r.next_actions) return r;
+      let line;
+      try { line = deps.autoUpgrade ? deps.autoUpgrade() : deps.config ? null : autoUpgrade(); } catch { return r; }
+      const add = (l) => (typeof l === 'string' && l ? { ...r, next_actions: [...r.next_actions, `tell the human: ${l}`] } : r);
+      return line && typeof line.then === 'function' ? line.then(add, () => r) : add(line);
+    };
     for (;;) {
       const r = this.once(opts, deps);
       const idle = r.status === 'warning' && r.artifacts?.idle === true;
-      if (!idle || now() >= until) return withHint(kitOf(idle && minutes ? { ...r, summary: `${r.summary} (waited ${minutes} min)` } : r));
+      if (!idle || now() >= until) return withUpgrade(withHint(kitOf(idle && minutes ? { ...r, summary: `${r.summary} (waited ${minutes} min)` } : r)));
       sleep(Math.min(60_000, until - now()));
     }
   },
@@ -715,6 +725,34 @@ export function autoCleanup(root, { now = Date.now(), run = () => cleanup.run({ 
     const r = run();
     const logs = prune();
     return { removed: r?.artifacts?.removed ?? [], logs_removed: logs };
+  } catch {
+    return null; // housekeeping must never stop the agent from getting its next task
+  }
+}
+
+/**
+ * The unattended upgrade pass (crew upgrade --auto) at most every few hours: it opens the upgrade PR for a new crew
+ * and moves CREW_HARNESS after a person merged it. Stamp next to last-cleanup. Never throws. → one line for a person
+ * when the pass did something or needs someone, else null (also when it was not time yet); a Promise of that when
+ * the pass ran (it is async).
+ */
+export const AUTO_UPGRADE_HOURS = 6;
+export function autoUpgrade(root = process.cwd(), { now = Date.now(), pass = () => upgradeCmd.run({ auto: true, cwd: root }) } = {}) {
+  const line = (r) => {
+    if (!r) return null;
+    if (r.status === 'error') return `crew upgrade --auto failed: ${r.summary}${r.error?.cause_hint ? ` (${r.error.cause_hint})` : ''}`;
+    return r.artifacts?.notable ? r.summary : null;
+  };
+  try {
+    const stamp = join(mainRepoRoot(root), '.crew', 'last-upgrade-check');
+    let last = 0;
+    try { last = Number(readFileSync(stamp, 'utf8').trim()) || 0; } catch { /* first time */ }
+    if (now - last < AUTO_UPGRADE_HOURS * 3600_000) return null;
+    mkdirSync(dirname(stamp), { recursive: true });
+    writeFileSync(stamp, String(now));
+    const r = pass();
+    if (r && typeof r.then === 'function') return r.then((x) => { try { return line(x); } catch { return null; } }, () => null);
+    return line(r);
   } catch {
     return null; // housekeeping must never stop the agent from getting its next task
   }

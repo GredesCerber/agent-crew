@@ -30,7 +30,7 @@ test('latest tag: the maximum is taken, cached for an hour; no access gives null
 });
 
 test('update hint only if the local crew is older', () => {
-  assert.match(updateHint({ local: '0.2.9', latest: '0.2.11' }), /checkout v0\.2\.11/);
+  assert.match(updateHint({ local: '0.2.9', latest: '0.2.11' }), /npm i -g @gredescerber\/agent-crew@0\.2\.11/);
   assert.equal(updateHint({ local: '0.2.11', latest: '0.2.11' }), null);
   assert.equal(updateHint({ local: '0.3.0', latest: '0.2.11' }), null);
   assert.equal(updateHint({ local: '0.2.9', latest: null }), null, 'no network - stay silent');

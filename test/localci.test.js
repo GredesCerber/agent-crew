@@ -64,7 +64,7 @@ test('all open PRs: only the ones that need it; tick adds the step only when ask
   } });
   assert.equal(ran.length, 2);
   assert.match(out.summary, /checked 2 PR\(s\): #7 success, #9 success/);
-  assert.deepEqual(defaultSteps().map(([n]) => n), ['sweep', 'guard', 'merge-ready', 'promote', 'digest']);
+  assert.deepEqual(defaultSteps().map(([n]) => n), ['sweep', 'guard', 'merge-ready', 'promote', 'digest', 'upgrade']);
   assert.deepEqual(defaultSteps({ checks: true }).map(([n]) => n).slice(0, 3), ['sweep', 'checks', 'guard'], 'checks before crew-guard and merges');
 });
 

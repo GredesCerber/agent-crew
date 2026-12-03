@@ -1,16 +1,21 @@
-// crew upgrade [--apply] — bring an existing project's crew files up to this version of agent-crew:
+// crew upgrade [--apply | --auto] — bring an existing project's crew files up to this version of agent-crew:
 // AGENTS.md, roles, skills, GitHub workflows and templates, playbooks, generated agent configs, new config keys.
 // Also migrates projects made by hackathon-harness (hk): hk.config.json, hk*.yml, hk-* skills, docs/tz*.md.
-// Without --apply it only shows the plan. With --apply: branch crew/upgrade-<version>, one commit, a PR.
+// Without a flag it only shows the plan. With --apply: branch crew/upgrade-<version>, one commit, a PR, all built in a
+// temporary worktree made from origin's default branch, so the caller's checkout is never touched. --auto: one
+// idempotent pass (open the PR; after a person merged it, move CREW_HARNESS), run by task next and tick.
 // The PR changes protected files (AGENTS.md, .github/, agents/), so crew-guard rejects it by design:
-// a human (admin) reviews and merges it.
-import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync, rmSync } from 'node:fs';
+// a human (admin) reviews and merges it. crew never merges it, never changes protection, never installs anything.
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, writeFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { ok, fail } from '../core/output.js';
-import { git, gh } from '../core/exec.js';
+import { ok, warn, fail } from '../core/output.js';
+import { git, gh as ghReal, run } from '../core/exec.js';
 import { HARNESS_ROOT, DEFAULT_CONFIG } from '../core/config.js';
-import { LOCAL_VERSION } from '../core/version.js';
+import { LOCAL_VERSION, NPM_PACKAGE, compareVersions, isPublished } from '../core/version.js';
+import { pinnedVersion } from '../core/guard.js';
 import { buildFiles, needsWrite } from './adapters.js';
+import { planSetup, applyPlan, REPO_RE } from './github.js';
 
 /** Files agent-crew owns in a product repo: [source in the package, destination in the repo]. */
 export const OWNED = [
@@ -109,102 +114,353 @@ export async function staleGenerated(root, { build = buildFiles, stale = needsWr
   return files.filter((f) => f.commit && stale(root, f)).map((f) => f.path);
 }
 
+const UPGRADE_PREFIX = 'crew/upgrade-';
+const STATE_RANK = { OPEN: 0, MERGED: 1, CLOSED: 2 };
+
+/**
+ * What one unattended pass does (pure). Facts: local (installed crew), pinned (CREW_HARNESS version or null), published
+ * (is local on npm: true, false, or anything else when npm could not tell; only true lets the pass act), newer
+ * (an open or merged upgrade PR to a version newer than local, or null), pr (the PR with head crew/upgrade-<local> in
+ * any state: null when there is none, undefined when GitHub could not tell), branchOnOrigin, differs (origin's default
+ * branch differs from the installed package; undefined until checked), canSetVariable (false once the API refused).
+ * → { action, notable, summary }; notable: the pass did something or a person is needed.
+ * Actions: none | need_differs | open_pr | wait_merge | declined | branch_without_pr | merged_but_differs | set_pin | needs_admin.
+ */
+export function decideAuto({ local, pinned, published, newer = null, pr, branchOnOrigin = false, differs, canSetVariable } = {}) {
+  const d = (action, notable, summary) => ({ action, notable, summary });
+  const branch = `${UPGRADE_PREFIX}${local}`;
+  const cmp = pinned ? compareVersions(pinned, local) : null;
+  if (cmp === null) return d('none', false, 'the repo pins no crew version crew can read (CREW_HARNESS): nothing done unattended; crew upgrade --apply works by hand');
+  if (cmp === 0) return d('none', false, `the repo already pins agent-crew ${local}, the installed version: nothing to do`);
+  if (cmp > 0) return d('none', false, `the repo pins agent-crew ${pinned}, newer than the installed ${local}: nothing done; update this machine: npm i -g ${NPM_PACKAGE}@${pinned}`);
+  // a tag pushed before its npm release is approved, or a local build: CI could not install it, so nothing unattended
+  if (published === false) return d('none', false, `agent-crew ${local} is not published on npm (a tag whose release is not approved yet, or a local build): nothing done unattended, CI could not install it`);
+  if (published !== true) return d('none', false, `npm could not tell whether agent-crew ${local} is published: nothing done this time`);
+  if (newer) return d('none', false, `upgrade PR #${newer.number} to agent-crew ${newer.version} is ${String(newer.state).toLowerCase()}, newer than the installed ${local}: nothing done`);
+  if (pr === undefined) return d('none', false, 'GitHub could not list the upgrade PRs or branches: nothing done this time');
+  if (pr?.state === 'OPEN') return d('wait_merge', true, `upgrade PR #${pr.number} to agent-crew ${local} waits for a person to review and merge it${pr.url ? `: ${pr.url}` : ''}`);
+  if (pr?.state === 'CLOSED') return d('declined', false, `upgrade PR #${pr.number} to agent-crew ${local} was closed without merging: a person declined this version, crew does not open it again`);
+  if (!pr && branchOnOrigin) return d('branch_without_pr', true, `branch ${branch} is on origin without a PR: a person opens it (gh pr create --head ${branch}) or deletes the branch`);
+  if (differs === undefined || differs === null) return d('need_differs', false, `compare origin's default branch with agent-crew ${local}`);
+  if (differs) {
+    return pr ? d('merged_but_differs', true, `upgrade PR #${pr.number} to agent-crew ${local} was merged, but the default branch still differs from the package: a person runs crew upgrade to see what`)
+      : d('open_pr', true, `open the upgrade PR to agent-crew ${local}`);
+  }
+  if (canSetVariable === false) return d('needs_admin', true, `the default branch matches agent-crew ${local}, but CREW_HARNESS still pins ${pinned} and this account may not change it: a repo admin runs crew github setup --apply`);
+  return d('set_pin', true, `set CREW_HARNESS to ${NPM_PACKAGE}@${local} (was ${pinned}): the default branch already matches it`);
+}
+
+/** A result that stops the upgrade (thrown inside the temporary worktree, so its cleanup still runs). */
+class Stop extends Error {
+  constructor(result) { super(result.summary); this.result = result; }
+}
+
+const readerAt = (root) => ({
+  exists: (p) => existsSync(join(root, p)),
+  read: (p) => readFileSync(join(root, p), 'utf8'),
+  list: (p) => walk(join(root, p)).map((f) => `${p}/${f}`),
+});
+
+/** The version the repo pins (CREW_HARNESS), or null when it cannot be read. */
+function readPin({ root, gh }) {
+  const r = gh(['variable', 'get', 'CREW_HARNESS'], { cwd: root, allowFail: true });
+  return r.code === 0 ? pinnedVersion(String(r.stdout ?? '').trim()) : null;
+}
+
+function defaultBranch({ root, gh }) {
+  const r = gh(['repo', 'view', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'], { cwd: root, allowFail: true });
+  const name = r.code === 0 ? String(r.stdout ?? '').trim() : '';
+  if (name) return name;
+  const head = String(git(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { cwd: root, allowFail: true }).stdout ?? '').trim();
+  return head ? head.replace(/^origin\//, '') : 'main';
+}
+
+function prList({ root, gh }, args) {
+  const r = gh(['pr', 'list', ...args], { cwd: root, allowFail: true });
+  if (r.code !== 0) return null;
+  try { const v = JSON.parse(r.stdout || '[]'); return Array.isArray(v) ? v : null; } catch { return null; }
+}
+
+/** What GitHub and origin say about the upgrade to ctx.local: { pr, branchOnOrigin, newer }; pr undefined = unknown. */
+function upgradeFacts(ctx) {
+  const branch = `${UPGRADE_PREFIX}${ctx.local}`;
+  const ls = git(['ls-remote', '--heads', 'origin', branch], { cwd: ctx.root, allowFail: true });
+  const exact = prList(ctx, ['--head', branch, '--state', 'all', '--json', 'number,state,url,headRefName']);
+  if (ls.code !== 0 || exact === null) return { pr: undefined, branchOnOrigin: false, newer: null };
+  const pr = exact.filter((p) => !p.headRefName || p.headRefName === branch)
+    .sort((a, b) => (STATE_RANK[a.state] ?? 3) - (STATE_RANK[b.state] ?? 3) || b.number - a.number)[0] ?? null;
+  const all = prList(ctx, ['--state', 'all', '--limit', '100', '--json', 'number,state,url,headRefName']) ?? [];
+  const newer = all
+    .filter((p) => String(p.headRefName ?? '').startsWith(UPGRADE_PREFIX) && ['OPEN', 'MERGED'].includes(p.state))
+    .map((p) => ({ ...p, version: p.headRefName.slice(UPGRADE_PREFIX.length) }))
+    .filter((p) => compareVersions(p.version, ctx.local) === 1)
+    .sort((a, b) => compareVersions(b.version, a.version))[0] ?? null;
+  return { pr, branchOnOrigin: String(ls.stdout ?? '').trim() !== '', newer };
+}
+
+/**
+ * Run fn(worktree, markBranch) in a temporary worktree checked out (detached) at origin/<base>. Whatever happens, the
+ * worktree, its folder and a branch fn marked as made here are removed; the caller's checkout is never touched.
+ */
+async function inTempWorktree(ctx, base, fn) {
+  const parent = realpathSync.native(mkdtempSync(join(ctx.tmp, 'crew-upgrade-')));
+  const wt = join(parent, 'wt');
+  let made = null;
+  try {
+    const add = git(['worktree', 'add', '-q', '--detach', wt, `origin/${base}`], { cwd: ctx.root, allowFail: true });
+    if (add.code !== 0) {
+      throw new Stop(fail('worktree_failed', `Could not make a temporary worktree from origin/${base}`, {
+        cause_hint: (add.stderr || add.stdout).split('\n')[0],
+        retry: 'git fetch origin && git worktree prune, then crew upgrade --apply',
+        stop_when: 'it fails the same way twice: report it with the output',
+      }));
+    }
+    return await fn(wt, (b) => { made = b; });
+  } finally {
+    git(['worktree', 'remove', '--force', wt], { cwd: ctx.root, allowFail: true });
+    try { rmSync(parent, { recursive: true, force: true }); } catch { /* a locked file: the OS cleans tmp */ }
+    git(['worktree', 'prune'], { cwd: ctx.root, allowFail: true });
+    if (made) git(['branch', '-D', made], { cwd: ctx.root, allowFail: true });
+  }
+}
+
+/** The upgrade planned against a worktree: { plan, lines }; no lines = the worktree already matches the package. */
+async function planIn(wt, build) {
+  const plan = planUpgrade(readerAt(wt));
+  const regen = plan.ops.length ? [] : (await staleGenerated(wt, { build }).catch(() => [])).map((p) => `regenerate ${p}`);
+  return { plan, lines: [...summarize(plan.ops), ...regen] };
+}
+
+const prBody = (local, plan, lines) => [
+  `Upgrade to agent-crew ${local}${plan.legacy ? ' (migration from hackathon-harness / hk)' : ''}.`,
+  '',
+  'Changes:',
+  ...lines.map((l) => `- ${l}`),
+  '- regenerated agent configs (crew adapters build)',
+  '',
+  'This PR changes protected files (AGENTS.md, .github/, agents/), so crew-guard fails it on purpose: a human reviews and merges it.',
+  'Check the diff of updated and deleted files: local customizations of AGENTS.md, workflows or roles are replaced by the package versions — re-apply the ones you need.',
+  `After merging: the next \`crew upgrade --auto\` pass (crew task next and crew tick run it every few hours) moves \`CREW_HARNESS\` to \`${NPM_PACKAGE}@${local}\` when the account may; otherwise a repo admin runs \`crew github setup --apply\`.` +
+    (plan.legacy ? ' Delete the old variable: `gh variable delete HK_HARNESS`.' : ''),
+].join('\n');
+
+/** In the worktree: branch, apply the plan, commit, push, open the PR. Throws Stop on a failure before the PR. */
+async function commitAndOpen(ctx, base, wt, markBranch, { plan, lines }) {
+  const branch = `${UPGRADE_PREFIX}${ctx.local}`;
+  const sw = git(['switch', '-q', '-c', branch], { cwd: wt, allowFail: true });
+  if (sw.code !== 0) {
+    throw new Stop(fail('branch_exists', `A local branch ${branch} already exists`, {
+      cause_hint: (sw.stderr || sw.stdout).split('\n')[0],
+      retry: `git branch -D ${branch} (a leftover of an older crew upgrade), then crew upgrade --apply`,
+      stop_when: 'the branch holds work someone wants: ask the human',
+    }));
+  }
+  markBranch(branch);
+  try {
+    for (const o of plan.ops) {
+      if (o.op === 'rename') git(['mv', o.from, o.path], { cwd: wt });
+      else if (o.op === 'delete') rmSync(join(wt, o.path), { force: true });
+    }
+    for (const o of plan.ops.filter((x) => x.op === 'write')) {
+      mkdirSync(dirname(join(wt, o.path)), { recursive: true });
+      writeFileSync(join(wt, o.path), o.content);
+    }
+    // Generated agent configs from the new rules (same as crew adapters build), committed ones only.
+    const config = JSON.parse(readFileSync(join(wt, 'crew.config.json'), 'utf8'));
+    const { files } = await ctx.build(wt, config);
+    for (const f of files.filter((x) => x.commit)) {
+      mkdirSync(dirname(join(wt, f.path)), { recursive: true });
+      writeFileSync(join(wt, f.path), f.content);
+    }
+    git(['add', '-A'], { cwd: wt });
+    git(['commit', '-q', '-m', `chore: upgrade to agent-crew ${ctx.local}`, '-m', 'Agent: crew-upgrade'], { cwd: wt });
+  } catch (e) {
+    throw new Stop(fail('upgrade_failed', 'Upgrade stopped, nothing was committed or pushed; your checkout was not touched', {
+      cause_hint: String(e?.message ?? e).split('\n')[0], retry: 'fix the cause, then crew upgrade --apply', stop_when: 'it fails the same way twice: report it with the output',
+    }));
+  }
+  const push = git(['push', '-q', 'origin', branch], { cwd: wt, allowFail: true });
+  if (push.code !== 0) {
+    throw new Stop(fail('push_failed', `Could not push ${branch}; nothing was left behind, your checkout was not touched`, {
+      cause_hint: (push.stderr || push.stdout).split('\n')[0], retry: 'check push access to origin, then crew upgrade --apply', stop_when: 'you have no push access: ask a repo admin',
+    }));
+  }
+  const title = `chore: upgrade to agent-crew ${ctx.local}`;
+  const pr = ctx.gh(['pr', 'create', '--base', base, '--head', branch, '--title', title, '--body', prBody(ctx.local, plan, lines)], { cwd: wt, allowFail: true });
+  const url = pr.code === 0 ? String(pr.stdout ?? '').trim().split('\n').pop() : null;
+  const number = Number(/\/pull\/(\d+)/.exec(url ?? '')?.[1]) || null;
+  const artifacts = { branch, version: ctx.local, legacy: plan.legacy, changes: lines, created: !!url, pr: url ? { number, state: 'OPEN', url } : null };
+  if (!url) {
+    return warn(`Pushed ${branch}, but gh pr create failed: open the PR by hand`, {
+      artifacts,
+      next_actions: [`gh pr create --base ${base} --head ${branch} --title "${title}" (cause: ${(pr.stderr || pr.stdout || '').split('\n')[0]})`, 'human: review and merge it'],
+    });
+  }
+  return ok(`Upgrade PR: ${url}`, {
+    artifacts,
+    next_actions: [
+      'human: review and merge the PR (crew-guard rejects protected-file changes by design)',
+      `after merge: crew upgrade --auto (crew task next and crew tick run it) moves CREW_HARNESS; without admin rights a repo admin runs crew github setup --apply${plan.legacy ? '; gh variable delete HK_HARNESS' : ''}`,
+      `everyone: update the local crew (npm i -g ${NPM_PACKAGE}@${ctx.local}) and restart agent sessions`,
+    ],
+  });
+}
+
+/** CREW_HARNESS = <package>@<local>, with the request crew github setup --apply makes. → true when GitHub accepted it. */
+function setPin(ctx) {
+  const repo = String(ctx.gh(['repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'], { cwd: ctx.root, allowFail: true }).stdout ?? '').trim();
+  if (!REPO_RE.test(repo)) return false;
+  const step = planSetup({ repo, harness: `${NPM_PACKAGE}@${ctx.local}` }).find((s) => s.id === 'variable:CREW_HARNESS');
+  const sh = (cmd, args, o) => (cmd === 'gh' ? ctx.gh(args, o) : run(cmd, args, o));
+  return applyPlan([step], ctx.root, sh)[0]?.ok === true;
+}
+
+function fetchOrigin(ctx) {
+  const f = git(['fetch', '--quiet', 'origin'], { cwd: ctx.root, allowFail: true });
+  if (f.code === 0) return null;
+  return fail('fetch_failed', 'Could not fetch origin: the upgrade is planned against origin\'s default branch', {
+    cause_hint: (f.stderr || f.stdout).split('\n')[0], retry: 'git fetch origin, then crew upgrade --apply', stop_when: 'no network or no access to origin: try later',
+  });
+}
+
+const prState = (pr) => String(pr.state ?? '').toLowerCase();
+
+/** crew upgrade --apply: refuse a downgrade, report an existing PR or branch, otherwise open the PR. */
+async function applyUpgrade(ctx) {
+  const pinned = readPin(ctx);
+  if (pinned && compareVersions(pinned, ctx.local) === 1) {
+    return fail('downgrade', `The repo pins agent-crew ${pinned}, newer than the installed ${ctx.local}: upgrading to ${ctx.local} would be a downgrade`, {
+      cause_hint: 'the crew on this machine is older than the one the repo uses (CREW_HARNESS)',
+      retry: `npm i -g ${NPM_PACKAGE}@${pinned}, then crew upgrade`,
+      stop_when: 'always: crew never moves a project to an older crew',
+    });
+  }
+  const fetched = fetchOrigin(ctx);
+  if (fetched) return fetched;
+  const base = defaultBranch(ctx);
+  const branch = `${UPGRADE_PREFIX}${ctx.local}`;
+  const facts = upgradeFacts(ctx);
+  if (facts.pr === undefined) {
+    return fail('github_unavailable', 'Could not check whether the upgrade PR or branch already exists', {
+      cause_hint: 'gh pr list or git ls-remote failed', retry: 'gh auth status, then crew upgrade --apply', stop_when: 'GitHub is unreachable: try later',
+    });
+  }
+  if (facts.newer) {
+    return fail('downgrade', `Upgrade PR #${facts.newer.number} to agent-crew ${facts.newer.version} is ${prState(facts.newer)}: newer than the installed ${ctx.local}`, {
+      cause_hint: 'the project is already moving to a newer crew than the one on this machine',
+      retry: `npm i -g ${NPM_PACKAGE}@${facts.newer.version}, then crew upgrade`,
+      stop_when: 'always: crew never moves a project to an older crew',
+    });
+  }
+  const artifacts = { branch, version: ctx.local, created: false, pr: facts.pr };
+  if (facts.pr?.state === 'CLOSED') {
+    return warn(`Upgrade PR #${facts.pr.number} to agent-crew ${ctx.local} was closed without merging: a person declined this version, crew does not open it again`, {
+      artifacts, next_actions: [`to reconsider: reopen ${facts.pr.url ?? `#${facts.pr.number}`} on GitHub`],
+    });
+  }
+  if (facts.pr) {
+    return ok(`Upgrade PR #${facts.pr.number} to agent-crew ${ctx.local} already exists (${prState(facts.pr)}): nothing created`, {
+      artifacts,
+      next_actions: facts.pr.state === 'OPEN' ? [`human: review and merge ${facts.pr.url ?? `#${facts.pr.number}`}`]
+        : ['crew upgrade --auto moves CREW_HARNESS (or a repo admin runs crew github setup --apply)'],
+    });
+  }
+  if (facts.branchOnOrigin) {
+    return warn(`Branch ${branch} is already on origin without a PR: nothing created`, {
+      artifacts, next_actions: [`gh pr create --base ${base} --head ${branch}`, `or delete it (git push origin --delete ${branch}) and run crew upgrade --apply again`],
+    });
+  }
+  try {
+    return await inTempWorktree(ctx, base, async (wt, markBranch) => {
+      const planned = await planIn(wt, ctx.build);
+      if (!planned.lines.length) {
+        return ok(`Already up to date with agent-crew ${ctx.local}`, {
+          artifacts: { version: ctx.local, created: false, pinned },
+          next_actions: pinned && compareVersions(pinned, ctx.local) === -1 ? [`CREW_HARNESS still pins ${pinned}: crew upgrade --auto moves it (or a repo admin runs crew github setup --apply)`] : ['nothing to do'],
+        });
+      }
+      return commitAndOpen(ctx, base, wt, markBranch, planned);
+    });
+  } catch (e) {
+    if (e instanceof Stop) return e.result;
+    throw e;
+  }
+}
+
+/** crew upgrade --auto: gather the facts step by step (cheap ones first), let decideAuto choose, act. Never merges. */
+async function autoUpgradePass(ctx) {
+  const facts = { local: ctx.local, pinned: readPin(ctx) };
+  const report = (d, extra = {}) => {
+    const needsPerson = ['needs_admin', 'branch_without_pr', 'merged_but_differs'].includes(d.action);
+    return ok(`crew upgrade --auto: ${d.summary}`, {
+      status: needsPerson ? 'warning' : 'success',
+      artifacts: { action: d.action, notable: d.notable, version: ctx.local, pinned: facts.pinned, pr: facts.pr ?? null, ...extra },
+      next_actions: needsPerson || d.action === 'wait_merge' ? [`tell the human: ${d.summary}`] : [],
+    });
+  };
+  // the pin alone may settle it (not older than the installed crew, or unknown): then nothing touches git or GitHub
+  let d = decideAuto({ ...facts, pr: null, published: true });
+  if (d.action === 'none') return report(d);
+  // then npm: a version that is not published must never reach the project's default branch or its pin
+  facts.published = ctx.published();
+  d = decideAuto({ ...facts, pr: null });
+  if (d.action === 'none') return report(d);
+  const fetched = fetchOrigin(ctx);
+  if (fetched) return fetched;
+  const base = defaultBranch(ctx);
+  Object.assign(facts, upgradeFacts(ctx));
+  d = decideAuto(facts);
+  if (d.action !== 'need_differs') return report(d);
+  let opened = null;
+  try {
+    opened = await inTempWorktree(ctx, base, async (wt, markBranch) => {
+      const planned = await planIn(wt, ctx.build);
+      facts.differs = planned.lines.length > 0;
+      d = decideAuto(facts);
+      return d.action === 'open_pr' ? commitAndOpen(ctx, base, wt, markBranch, planned) : null;
+    });
+  } catch (e) {
+    if (e instanceof Stop) return e.result;
+    throw e;
+  }
+  if (opened) {
+    if (opened.status === 'error') return opened;
+    facts.pr = opened.artifacts.pr;
+    const summary = opened.artifacts.pr ? `opened upgrade PR #${opened.artifacts.pr.number} to agent-crew ${ctx.local}: a person reviews and merges it (${opened.artifacts.pr.url})` : opened.summary;
+    return report({ ...d, summary }, { changes: opened.artifacts.changes });
+  }
+  if (d.action === 'set_pin') {
+    if (setPin(ctx)) return report({ ...d, summary: `CREW_HARNESS set to ${NPM_PACKAGE}@${ctx.local} (was ${facts.pinned}): CI now installs the version the default branch matches` });
+    d = decideAuto({ ...facts, canSetVariable: false });
+  }
+  return report(d);
+}
+
 export default {
   name: 'upgrade',
-  summary: 'Update this project to the installed agent-crew: rules, skills, workflows, configs (and migrate from hk); --apply opens a PR',
+  summary: 'Update this project to the installed agent-crew: rules, skills, workflows, configs (and migrate from hk); --apply opens a PR from a temporary worktree; --auto is the unattended pass (open the PR, after the merge move CREW_HARNESS)',
   agent: false,
-  args: [{ name: 'apply', type: 'boolean', description: 'create the branch, commit and open the PR (without it: only show the plan)' }],
-  async run({ apply = false } = {}) {
-    const top = git(['rev-parse', '--show-toplevel'], { allowFail: true });
+  args: [
+    { name: 'apply', type: 'boolean', description: 'open the upgrade PR (built in a temporary worktree from origin\'s default branch; your checkout is not touched). Without a flag: only show the plan' },
+    { name: 'auto', type: 'boolean', description: 'one idempotent unattended pass: open the PR when needed, report it while it waits, move CREW_HARNESS after a person merged it. Never merges; crew task next and crew tick run it every few hours' },
+  ],
+  // cwd and deps: for tests and for the automatic pass of task next / tick; not passed from the CLI.
+  async run({ apply = false, auto = false, cwd } = {}, deps = {}) {
+    const top = git(['rev-parse', '--show-toplevel'], { cwd, allowFail: true });
     if (top.code !== 0) return fail('not_a_repo', 'Run crew upgrade inside the project repo', { retry: 'cd <project> && crew upgrade' });
     const root = top.stdout.trim();
     if (!existsSync(join(root, 'crew.config.json')) && !existsSync(join(root, 'hk.config.json'))) {
       return fail('not_a_crew_project', 'No crew.config.json (or legacy hk.config.json) here', { retry: 'crew init <dir> for a new project' });
     }
-    const repo = {
-      exists: (p) => existsSync(join(root, p)),
-      read: (p) => readFileSync(join(root, p), 'utf8'),
-      list: (p) => walk(join(root, p)).map((f) => `${p}/${f}`),
-    };
-    let plan = planUpgrade(repo);
-    const branch = `crew/upgrade-${LOCAL_VERSION}`;
-    const regenLines = async () => (await staleGenerated(root).catch(() => [])).map((p) => `regenerate ${p}`);
-    let lines = [...summarize(plan.ops), ...(plan.ops.length ? [] : await regenLines())];
-    if (!apply) {
-      return ok(lines.length ? `crew upgrade to ${LOCAL_VERSION}: ${lines.length} changes (dry run)${plan.legacy ? ', migrating from hk' : ''}` : `Already up to date with agent-crew ${LOCAL_VERSION}`, {
-        artifacts: { version: LOCAL_VERSION, legacy: plan.legacy, changes: lines, config_added: plan.config_added },
-        next_actions: lines.length ? ['crew upgrade --apply (creates a branch and a PR; agent configs are regenerated too)'] : ['nothing to do'],
-      });
-    }
-    if (git(['status', '--porcelain', '--untracked-files=all'], { cwd: root }).stdout.trim()) {
-      return fail('dirty_tree', 'Uncommitted changes in the project', { retry: 'commit or stash them, then crew upgrade --apply' });
-    }
-    git(['fetch', '--quiet', 'origin'], { cwd: root, allowFail: true });
-    const base = (gh(['repo', 'view', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'], { cwd: root, allowFail: true }).stdout || '').trim() || 'main';
-    // where to return on failure: the branch, or the commit itself when HEAD is detached
-    const branchName = (git(['rev-parse', '--abbrev-ref', 'HEAD'], { cwd: root, allowFail: true }).stdout || '').trim();
-    const from = branchName && branchName !== 'HEAD' ? branchName : (git(['rev-parse', 'HEAD'], { cwd: root, allowFail: true }).stdout || '').trim();
-    const detached = branchName === 'HEAD';
-    const sw = git(['switch', '-c', branch, `origin/${base}`], { cwd: root, allowFail: true });
-    if (sw.code !== 0) return fail('branch_exists', `Could not create ${branch}`, { cause_hint: (sw.stderr || sw.stdout).split('\n')[0], retry: `git branch -D ${branch} (if it is a leftover), then crew upgrade --apply` });
-    // The upgrade lands on the default branch, so plan against it, not against whatever was checked out.
-    // On failure: drop the half-applied upgrade branch (the tree was clean before) and return to where we were.
-    const back = () => {
-      git(['restore', '--staged', '--worktree', '.'], { cwd: root, allowFail: true });
-      git(['clean', '-fdq'], { cwd: root, allowFail: true });
-      if (from) git(detached ? ['switch', '--detach', from] : ['switch', from], { cwd: root, allowFail: true });
-      git(['branch', '-D', branch], { cwd: root, allowFail: true });
-    };
-    plan = planUpgrade(repo);
-    // the PR describes what is applied on the base, not what the old checkout looked like
-    lines = [...summarize(plan.ops), ...(plan.ops.length ? [] : await regenLines())];
-    if (!lines.length) { back(); return ok(`Already up to date with agent-crew ${LOCAL_VERSION}`); }
-    try {
-    for (const o of plan.ops) {
-      if (o.op === 'rename') git(['mv', o.from, o.path], { cwd: root });
-      else if (o.op === 'delete') rmSync(join(root, o.path), { force: true });
-    }
-    for (const o of plan.ops.filter((x) => x.op === 'write')) {
-      mkdirSync(dirname(join(root, o.path)), { recursive: true });
-      writeFileSync(join(root, o.path), o.content);
-    }
-    // Generated agent configs from the new rules (same as crew adapters build), committed ones only.
-    const config = JSON.parse(readFileSync(join(root, 'crew.config.json'), 'utf8'));
-    const { files } = await buildFiles(root, config);
-    for (const f of files.filter((x) => x.commit)) {
-      mkdirSync(dirname(join(root, f.path)), { recursive: true });
-      writeFileSync(join(root, f.path), f.content);
-    }
-    git(['add', '-A'], { cwd: root });
-    git(['commit', '-q', '-m', `chore: upgrade to agent-crew ${LOCAL_VERSION}`, '-m', 'Agent: crew-upgrade'], { cwd: root });
-    } catch (e) {
-      back();
-      return fail('upgrade_failed', `Upgrade stopped, nothing was committed; you are back on ${from || 'your branch'}`, {
-        cause_hint: e.message, retry: 'fix the cause, then crew upgrade --apply', stop_when: 'it fails the same way twice: report it with the output',
-      });
-    }
-    const push = git(['push', '-u', 'origin', branch], { cwd: root, allowFail: true });
-    if (push.code !== 0) return fail('push_failed', `Committed on ${branch}, push failed`, { cause_hint: (push.stderr || push.stdout).split('\n')[0], retry: `git push -u origin ${branch}` });
-    const body = [
-      `Upgrade to agent-crew ${LOCAL_VERSION}${plan.legacy ? ' (migration from hackathon-harness / hk)' : ''}.`,
-      '',
-      'Changes:',
-      ...lines.map((l) => `- ${l}`),
-      '- regenerated agent configs (crew adapters build)',
-      '',
-      'This PR changes protected files (AGENTS.md, .github/, agents/), so crew-guard fails it on purpose: a human reviews and merges it.',
-      'Check the diff of updated and deleted files: local customizations of AGENTS.md, workflows or roles are replaced by the package versions — re-apply the ones you need.',
-      'After merging: `crew github setup --apply` (labels, CREW_HARNESS variable)' + (plan.legacy ? '; delete the old variable: `gh variable delete HK_HARNESS`.' : '.'),
-    ].join('\n');
-    const pr = gh(['pr', 'create', '--base', base, '--head', branch, '--title', `chore: upgrade to agent-crew ${LOCAL_VERSION}`, '--body', body], { cwd: root, allowFail: true });
-    return ok(`Upgrade PR: ${(pr.stdout || '').split('\n').pop() || '(gh pr create failed — open it by hand)'}`, {
-      status: pr.code === 0 ? 'success' : 'warning',
-      artifacts: { branch, version: LOCAL_VERSION, legacy: plan.legacy, changes: lines },
-      next_actions: [
-        'human: review and merge the PR (crew-guard rejects protected-file changes by design)',
-        'after merge: crew github setup --apply' + (plan.legacy ? ' and gh variable delete HK_HARNESS' : ''),
-        'everyone: update the local crew (npm i -g @gredescerber/agent-crew) and restart agent sessions',
-      ],
+    const ctx = { root, gh: deps.gh ?? ghReal, local: deps.local ?? LOCAL_VERSION, tmp: deps.tmp ?? tmpdir(), build: deps.buildFiles ?? buildFiles, published: deps.published ?? (() => isPublished(deps.local ?? LOCAL_VERSION)) };
+    if (auto) return autoUpgradePass(ctx);
+    if (apply) return applyUpgrade(ctx);
+    const plan = planUpgrade(readerAt(root));
+    const regen = plan.ops.length ? [] : (await staleGenerated(root).catch(() => [])).map((p) => `regenerate ${p}`);
+    const lines = [...summarize(plan.ops), ...regen];
+    return ok(lines.length ? `crew upgrade to ${ctx.local}: ${lines.length} changes (dry run)${plan.legacy ? ', migrating from hk' : ''}` : `Already up to date with agent-crew ${ctx.local}`, {
+      artifacts: { version: ctx.local, legacy: plan.legacy, changes: lines, config_added: plan.config_added },
+      next_actions: lines.length ? ['crew upgrade --apply (opens a PR built from origin\'s default branch; your checkout is not touched)'] : ['nothing to do'],
     });
   },
 };

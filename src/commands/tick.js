@@ -1,12 +1,12 @@
 // crew tick [--every 15] — run on this machine what the repo's scheduled CI job does, for when GitHub Actions do not
 // run (a locked or over-limit account, an outage): return expired leases, recompute crew-guard, merge ready PRs,
-// promote waiting tasks, update the digest. Every step goes through gh like CI does, with the caller's account.
+// promote waiting tasks, update the digest, and (every few hours) the crew upgrade --auto pass. Every step goes through gh like CI does, with the caller's account.
 // With Actions down it also runs the `check` job here (src/core/localci.js) and posts the status; main protection counts
 // it after `crew github setup --local_checks --apply`.
 import { ok, warn } from '../core/output.js';
 import { ghJson } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
-import taskCmds from './task.js';
+import taskCmds, { autoUpgrade } from './task.js';
 import guard from './guard.js';
 import mergeReady from './merge-ready.js';
 import digest from './digest.js';
@@ -61,7 +61,18 @@ export function defaultSteps({ checks = false } = {}) {
     ['merge-ready', () => mergeReady.run({})],
     ['promote', () => byName('task promote').run({})],
     ['digest', () => digest.run({ post: true })],
+    ['upgrade', () => upgradeStep()],
   ];
+}
+
+/**
+ * The unattended upgrade pass (crew upgrade --auto, at most every AUTO_UPGRADE_HOURS) as a tick step. It never fails
+ * the step: the summary carries one line when the pass did something or needs a person.
+ */
+export async function upgradeStep({ auto = () => autoUpgrade() } = {}) {
+  let line = null;
+  try { line = await auto(); } catch { line = null; }
+  return { status: 'success', summary: typeof line === 'string' && line ? line : 'nothing to report (the upgrade pass runs every few hours)' };
 }
 
 export default {
