@@ -244,8 +244,9 @@ export default {
     }
     const labels = allLabels(config);
     let plan = planSetup({ repo: resolved ?? '<owner>/<name>', harness, labels, branch, localChecks: local_checks });
-    // #59: the pin never runs ahead of the project's files; only the variable step can change here
-    const pinned = resolved && !explicitHarness ? await pinGuard({ repo: resolved, root, sh, differs: deps.differs, tmp: deps.tmp }) : { hold: false, pin: null, warning: null };
+    // #59: the pin never runs ahead of the project's files; only the variable step can change here.
+    // Read and compared only when applying: the dry run makes no GitHub calls and fetches nothing
+    const pinned = resolved && apply && !explicitHarness ? await pinGuard({ repo: resolved, root, sh, differs: deps.differs, tmp: deps.tmp }) : { hold: false, pin: null, warning: null };
     if (pinned.hold) plan = plan.filter((s) => s.id !== 'variable:CREW_HARNESS');
     // an existing repo keeps its own required checks and review rules: crew adds to them, never removes them
     let merged = { kept: [], warnings: [], blockers: [] };
@@ -267,9 +268,10 @@ export default {
     const pinInfo = { current: pinned.pin, held: pinned.hold };
 
     if (!apply) {
-      const summary = `Setup plan for ${resolved ?? '<owner>/<name>'}: ${plan.length} gh api calls (dry-run, nothing changed; --apply first reads the current protection of ${branch} and keeps its rules)`;
+      const pinNote = explicitHarness ? '' : `; it also leaves an existing CREW_HARNESS where it is while the project's files on origin's default branch are older than agent-crew ${PKG.version}: crew upgrade --apply comes first`;
+      const summary = `Setup plan for ${resolved ?? '<owner>/<name>'}: ${plan.length} gh api calls (dry-run, nothing changed; --apply first reads the current protection of ${branch} and keeps its rules${pinNote})`;
       const opts = {
-        artifacts: { repo: resolved, apply: false, plan, kept: merged.kept, warnings: merged.warnings, blockers: merged.blockers, pin: pinInfo },
+        artifacts: { repo: resolved, apply: false, plan, kept: merged.kept, warnings: merged.warnings, blockers: merged.blockers },
         next_actions: [...merged.blockers, ...merged.warnings, resolved ? `crew github setup --repo ${resolved} --apply` : 'crew github setup --repo <owner>/<name> --apply'],
       };
       return resolved && !merged.warnings.length && !merged.blockers.length ? ok(summary, opts) : warn(summary + (resolved ? '' : ' — repo not determined, pass --repo'), opts);
