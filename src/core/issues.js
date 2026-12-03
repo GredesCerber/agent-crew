@@ -8,10 +8,15 @@ export const TIERS = ['low', 'mid', 'high'];
 export const labelValue = (issue, prefix) =>
   issue.labels.map((l) => l.name).find((n) => n.startsWith(prefix + ':'))?.slice(prefix.length + 1) ?? null;
 
-export function listIssues({ label, limit = 200, cwd } = {}) {
+/** The gh arguments of listIssues: a view that reads several things at once names this call with them (#64). */
+export function issueListArgs({ label, limit = 200 } = {}) {
   const args = ['issue', 'list', '--state', 'open', '--limit', String(limit), '--json', 'number,title,labels,assignees,updatedAt'];
   if (label) args.push('--label', label);
-  return ghJson(args, cwd ? { cwd } : undefined) ?? [];
+  return args;
+}
+
+export function listIssues({ label, limit = 200, cwd } = {}) {
+  return ghJson(issueListArgs({ label, limit }), cwd ? { cwd } : undefined) ?? [];
 }
 
 /** Emergency stop label: while such an issue is open, agents do not take tasks. */
