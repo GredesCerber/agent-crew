@@ -188,6 +188,34 @@ export function prdApproval(text = '') {
 /** Issue that holds the PRD approvals (one comment per approved revision). */
 export const PRD_APPROVAL_LABEL = 'crew:prd-approval';
 export const PRD_APPROVAL_TITLE = 'crew: PRD approvals';
+/** The fields of the approval issues that crew reads (gh issue list --label crew:prd-approval --state all). */
+export const APPROVAL_LIST_ARGS = ['issue', 'list', '--label', PRD_APPROVAL_LABEL, '--state', 'all', '--limit', '20', '--json', 'number,state,comments'];
+
+/**
+ * The crew:prd-approval issues as one record (#47), pure. list: the issues (open and closed, with comments).
+ * Approvals on any of them count: comments holds all their comments, for approvalFor. The record (where a new approval
+ * goes) is the oldest open issue, else the oldest closed one: a closed issue is still read and commented on, never
+ * reopened, and while any issue with the label exists none is created. The other open ones are duplicates to close.
+ * -> { issue: record number | null, issues: all numbers, duplicates: open numbers to close, comments }
+ */
+export function approvalIssues(list = []) {
+  const all = (Array.isArray(list) ? list : []).filter((i) => Number.isInteger(i?.number)).sort((a, b) => a.number - b.number);
+  const isOpen = (i) => String(i.state ?? 'OPEN').toUpperCase() !== 'CLOSED';
+  const issue = (all.find(isOpen) ?? all[0])?.number ?? null;
+  return {
+    issue,
+    issues: all.map((i) => i.number),
+    duplicates: all.filter((i) => isOpen(i) && i.number !== issue).map((i) => i.number),
+    comments: all.flatMap((i) => i.comments ?? []),
+  };
+}
+
+/** The line that names several approval issues, or null when there is one or none. */
+export function duplicateApprovalNote({ issue, issues = [], duplicates = [] } = {}) {
+  if (issues.length < 2) return null;
+  const close = duplicates.length ? `close ${duplicates.map((n) => `#${n}`).join(', ')} as a duplicate of it` : 'the others are closed already';
+  return `${issues.length} "${PRD_APPROVAL_LABEL}" issues: ${issues.map((n) => `#${n}`).join(', ')}; an approval on any of them counts. #${issue} is the record: ${close} (a closed one is still read; crew creates no other)`;
+}
 
 /**
  * Revision of a PRD: the full sha256 (hex) of its text, line endings normalized and the crew:prd header left out
@@ -331,6 +359,9 @@ export function pathInArea(path, globs = []) {
   });
 }
 
+/** The two fixes for an unknown area (#47): the PRD, or the protected config through a maintainer PR. */
+const AREA_FIX = `change it in ${DEFAULT_PRD}, or add it to crew.config.json -> areas (protected: a maintainer PR)`;
+
 /**
  * PRD check. Collects ALL errors at once. -> { errors, warnings, order } (item: { line, id, rule, message }).
  * areas is crew.config.json -> areas ({ web: ['web/**'], ... }).
@@ -403,7 +434,7 @@ export function lintPrd(parsed, { areas = {} } = {}) {
       }
     }
     if (typeof f.area === 'string' && f.area) {
-      if (!(f.area in areas)) errors.push(err(L('area'), t.id, 'unknown_area', `area "${f.area}" is not in crew.config.json -> areas (${Object.keys(areas).join(', ')})`));
+      if (!(f.area in areas)) errors.push(err(L('area'), t.id, 'unknown_area', `area "${f.area}" is not in crew.config.json -> areas (${Object.keys(areas).join(', ')}): ${AREA_FIX}`));
     }
     if (f.tier !== undefined && !TIERS.includes(f.tier)) errors.push(err(L('tier'), t.id, 'enum', `tier: one of ${TIERS.join(', ')}`));
     if (f.risk !== undefined && !RISKS.includes(f.risk)) errors.push(err(L('risk'), t.id, 'enum', `risk: one of ${RISKS.join(', ')}`));
@@ -474,7 +505,7 @@ function lintTeam({ tasks, team }, { areas, errors, warnings }) {
     logins.add(key);
     if (!m.areas.length && !m.review) errors.push(err(m.line, null, 'team_no_areas', `${m.login} has no areas: at least one (or review)`));
     for (const a of m.areas) {
-      if (!(a in areas)) errors.push(err(m.line, null, 'unknown_area', `area "${a}" is not in crew.config.json -> areas (${Object.keys(areas).join(', ')}) or review`));
+      if (!(a in areas)) errors.push(err(m.line, null, 'unknown_area', `area "${a}" is not in crew.config.json -> areas (${Object.keys(areas).join(', ')}) or review: ${AREA_FIX}`));
       else if (owner.has(a)) errors.push(err(m.line, null, 'area_two_owners', `area ${a} already has owner ${owner.get(a)}: an area has one owner`));
       else owner.set(a, m.login);
     }

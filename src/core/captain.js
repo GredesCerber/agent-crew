@@ -160,6 +160,24 @@ export function actingText(acting, config = {}) {
 }
 
 /**
+ * With which powers login approves now (#47), pure: read at this moment, so it can change (a handoff ends, the
+ * captain is back after a fallback). acting: actingCaptain's answer or null.
+ * -> { powers: 'captain'|'handoff'|'fallback'|'admin'|null, text }
+ */
+export function approverPowers(login, config = {}, acting = null) {
+  const who = String(login ?? '').replace(/^@/, '');
+  if (!who) return { powers: null, text: '' };
+  if (!config.captain) return { powers: 'admin', text: `@${who}, a repo admin (the project has no captain)` };
+  if (lc(who) === lc(config.captain)) return { powers: 'captain', text: `@${who}, the captain` };
+  if (acting?.login && lc(acting.login) === lc(who)) {
+    if (acting.why === 'handoff') return { powers: 'handoff', text: `@${who}, acting captain by handoff until ${acting.until ?? '?'}` };
+    const h = handoverPolicy(config).fallback_hours;
+    if (acting.why === 'fallback') return { powers: 'fallback', text: `@${who}, acting captain by automatic fallback (the captain @${config.captain} has been quiet ${h ? `for over ${h} h` : 'past the fallback limit'})` };
+  }
+  return { powers: null, text: `@${who}, without captain powers now` };
+}
+
+/**
  * The one not_captain error (#45): what was refused and, so the person can act, the configured captain, who acts now
  * and why, the captain's last activity, and the next commands (crew captain; the admin route, crew captain set).
  * allowed: who may do it, in words. activeAt: ISO, null (nothing found) or undefined (not looked up). admin: the

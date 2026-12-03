@@ -6,7 +6,7 @@ import { ok, warn, fail } from '../core/output.js';
 import { run, repoIdentity } from '../core/exec.js';
 import { noteStaleRemote, staleRemoteFail } from '../core/remote.js';
 import { loadConfig, agentId, requireProject } from '../core/config.js';
-import { hasCaptainPowers, isRepoAdmin, notCaptainFail } from '../core/captain.js';
+import { hasCaptainPowers, isRepoAdmin, notCaptainFail, approverPowers } from '../core/captain.js';
 import { loadActingCaptain, loadCaptainActivity, resolveCaptainRule, captainRuleProblem, withCaptainRule } from './captain.js';
 import { loadDiscoveryStatus, mainDoc } from './discover.js';
 
@@ -24,7 +24,7 @@ export function mainPhase(root, localConfig = {}) {
 import { phaseOf } from '../core/discovery.js';
 import {
   DEFAULT_PRD, parsePrd, lintPrd, planKickoff, prdApproval, renderTaskBody, renderEpicBody, formatLintItem,
-  prdRevision, approvalFor, PRD_APPROVAL_LABEL, shortRev,
+  prdRevision, approvalFor, PRD_APPROVAL_LABEL, shortRev, APPROVAL_LIST_ARGS, approvalIssues, duplicateApprovalNote,
 } from '../core/prd.js';
 
 const FILE_ARG = { name: 'file', type: 'string', description: `path to the PRD from the project root (default ${DEFAULT_PRD})` };
@@ -32,16 +32,37 @@ const FILE_ARG = { name: 'file', type: 'string', description: `path to the PRD f
 const HOW_TO_APPROVE = (rev) => `the captain opens crew board → Discovery → Approve the plan (revision ${shortRev(rev)}); or comments a line starting with <!-- crew:prd-approved rev=${rev} --> on the "${PRD_APPROVAL_LABEL}" issue on GitHub`;
 
 /**
- * Approvals recorded on GitHub (comments on the crew:prd-approval issue) for this PRD revision.
- * mayApprove(login): captain powers. → { approved, by, at, revs, issue } or { error }.
+ * The crew:prd-approval issues on GitHub, read as one record (#47: several are read together, see approvalIssues).
+ * → { issue, issues, duplicates, comments } or { error }.
  */
-export function loadApproval(gh, rev, mayApprove) {
-  const r = gh(['issue', 'list', '--label', PRD_APPROVAL_LABEL, '--state', 'all', '--limit', '20', '--json', 'number,comments']);
+export function loadApprovalRecord(gh) {
+  const r = gh(APPROVAL_LIST_ARGS);
   if (r.code !== 0) return { error: (r.stderr || r.stdout || 'gh failed').split('\n')[0] };
   let list = [];
   try { list = JSON.parse(r.stdout || '[]') ?? []; } catch { list = []; }
-  return { ...approvalFor(list.flatMap((i) => i.comments ?? []), rev, mayApprove), issue: list[0]?.number ?? null };
+  return approvalIssues(list);
 }
+
+/**
+ * Approvals recorded on GitHub (comments on the crew:prd-approval issues) for this PRD revision.
+ * mayApprove(login): captain powers. → { approved, by, at, revs, issue, issues, duplicates } or { error }.
+ */
+export function loadApproval(gh, rev, mayApprove) {
+  const rec = loadApprovalRecord(gh);
+  if (rec.error) return { error: rec.error };
+  return { ...approvalFor(rec.comments, rev, mayApprove), issue: rec.issue, issues: rec.issues, duplicates: rec.duplicates };
+}
+
+/** What --skip_discovery skips (#47): every discovery exit criterion, the PRD review on main included. */
+export const SKIPPED_DISCOVERY_CHECKS = [
+  'research done (or deferred with a recorded reason)',
+  'questions for humans answered',
+  'exit criteria checked in docs/discovery.md',
+  'a decision recorded in docs/decisions.md',
+  `the PRD reached main through a reviewed PR (and this folder's ${DEFAULT_PRD} is that PRD)`,
+];
+const SKIP_NOTE = `--skip_discovery: these discovery checks are skipped, not passed: ${SKIPPED_DISCOVERY_CHECKS.join('; ')}. Say so in the plan`;
+const SKIP_NO_EFFECT = '--skip_discovery skips nothing: the project is not in the discovery phase';
 
 /** Pause between gh issue create calls and retry pauses on rate limit (ms). */
 export const CREATE_DELAY_MS = 1000;
@@ -70,7 +91,7 @@ export function loadPrd({ file = DEFAULT_PRD, root, areas }) {
     return {
       result: fail('prd_invalid', `PRD ${file}: errors ${lint.errors.length}${lint.warnings.length ? `, warnings ${lint.warnings.length}` : ''}`, {
         cause_hint: lint.errors.slice(0, 3).map(formatLintItem).join(' | '),
-        retry: `fix ${file} and run crew task lint again`,
+        retry: `fix ${file}${lint.errors.some((e) => e.rule === 'unknown_area') ? ' (for unknown_area: or add the area to crew.config.json -> areas, a maintainer PR)' : ''} and run crew task lint again`,
         stop_when: 'the same errors after two fixes in a row — show the human',
         artifacts: { errors: lint.errors, warnings: lint.warnings },
       }),
@@ -261,15 +282,40 @@ export async function runKickoff({ file = DEFAULT_PRD, apply = false, skip_disco
   }
   // The approval gate comes before any write: a person approved exactly this revision, recorded on GitHub.
   // The header in the file is only a note; an edit after the approval changes the revision and needs a new one.
-  const approval = loadApproval(gh, rev, mayApprove);
+  // All crew:prd-approval issues are read as one record (#47): an approval on any of them counts.
+  const record = loadApprovalRecord(gh);
+  const approval = record.error ? { error: record.error }
+    : { ...approvalFor(record.comments, rev, mayApprove), issue: record.issue, issues: record.issues, duplicates: record.duplicates };
+  // With which powers the approver acts now (#47). An approval that rests on the automatic fallback stops counting at the
+  // captain's next activity: when the captain (or a handoff) approved this revision too, that approval is the one shown.
+  if (approval.approved) {
+    const act = captain ? acting() : null;
+    if (act?.why === 'fallback' && String(approval.by).toLowerCase() === String(act.login).toLowerCase()) {
+      const durable = approvalFor(record.comments, rev, (l) => mayApprove(l) && String(l).toLowerCase() !== String(act.login).toLowerCase());
+      if (durable.approved) Object.assign(approval, { by: durable.by, at: durable.at });
+    }
+    const p = approverPowers(approval.by, captainConfig, act);
+    Object.assign(approval, { powers: p.powers, powers_text: p.text });
+  }
+  // An approval of a revision that is not the PRD on origin/main (#47): named with both revisions. It still counts only
+  // for its own revision. Approvals of older revisions are history once main's PRD is approved, so they are not named.
+  const mainText = deps.mainPrd !== undefined ? deps.mainPrd : deps.gh ? null : mainDoc(root, file);
+  const mainRev = mainText ? prdRevision(mainText) : null;
+  approval.not_on_main = mainRev && !approval.error && !(approval.revs ?? []).includes(mainRev) ? [...(approval.revs ?? [])] : [];
+  const notOnMain = approval.not_on_main.length
+    ? `approved PRD revision ${approval.not_on_main.map(shortRev).join(', ')} is not the PRD on origin/main (revision ${shortRev(mainRev)})${rev === mainRev
+      ? `: no approval counts for main's PRD; the captain approves revision ${shortRev(mainRev)}`
+      : approval.approved ? `: this folder's ${file} is approved but is not the PRD on main` : `, and neither is this folder's ${file} (revision ${shortRev(rev)})`}`
+    : null;
+  const duplicates = record.error ? null : duplicateApprovalNote(record);
   if (apply && !approval.approved) {
     const why = approval.error
       ? `could not read the approvals on GitHub (${approval.error}), so the approval cannot be confirmed`
-      : approval.revs?.length
+      : notOnMain ?? (approval.revs?.length
       ? `${file} changed after it was approved (approved: ${approval.revs.map(shortRev).join(', ')}; now: ${shortRev(rev)})`
       : header.by === 'auto-timeout'
         ? 'the header says approved by auto-timeout: a plan nobody looked at is not approved any more'
-        : header.approved ? `the header says approved, but no approval of revision ${shortRev(rev)} is recorded on GitHub` : `no approval of ${file} revision ${shortRev(rev)} is recorded yet`;
+        : header.approved ? `the header says approved, but no approval of revision ${shortRev(rev)} is recorded on GitHub` : `no approval of ${file} revision ${shortRev(rev)} is recorded yet`);
     return fail('plan_not_approved', `PRD ${file} (revision ${shortRev(rev)}) is not approved — not creating issues`, {
       cause_hint: why,
       retry: `show the PRD and crew kickoff (dry-run) to the captain; ${HOW_TO_APPROVE(rev)}; then crew kickoff --apply`,
@@ -279,6 +325,8 @@ export async function runKickoff({ file = DEFAULT_PRD, apply = false, skip_disco
     });
   }
   const warnings = lint.warnings.map(formatLintItem);
+  if (duplicates) warnings.push(duplicates);
+  if (notOnMain) warnings.push(notOnMain);
   if (!rule.verified) warnings.push('who may approve is unverified: crew.config.json on origin/main could not be read, so the local captain rule was used; git fetch origin before crew kickoff --apply');
   let existing = [];
   const lr = gh(LIST_ARGS);
@@ -296,11 +344,21 @@ export async function runKickoff({ file = DEFAULT_PRD, apply = false, skip_disco
   const count = (op) => plan.ops.filter((o) => o.op === op).length;
   const planView = plan.ops.map(({ op, kind, id, title, labels, after, tasks, number, assignee }) => ({ op, kind, id, title, ...(number ? { number } : {}), ...(assignee ? { assignee } : {}), ...(labels ? { labels } : {}), ...(after?.length ? { after } : {}), ...(tasks ? { tasks } : {}) }));
 
+  // The phase as main has it: a local "build" left by a kickoff whose push failed must not skip the gate or the config publish.
+  let phaseCache;
+  const phaseNow = () => (phaseCache !== undefined ? phaseCache : (phaseCache = deps.phase !== undefined ? deps.phase : mainPhase(root, cfg?.config ?? {})));
+  // --skip_discovery says what it skips (#47), in the dry run and in --apply
+  const skipped = skip_discovery && phaseNow() === 'discovery' ? SKIPPED_DISCOVERY_CHECKS : [];
+  if (skip_discovery) warnings.push(skipped.length ? SKIP_NOTE : SKIP_NO_EFFECT);
+
   if (!apply) {
-    const artifacts = { apply: false, rev, approved: !!approval.approved, approval, plan: planView, map: plan.map, warnings };
+    if (approval.powers === 'fallback') {
+      warnings.push(`the approval of revision ${shortRev(rev)} rests on the automatic fallback: the next activity of the captain @${captain} ends @${approval.by}'s captain powers, and this approval then stops counting. Durable fix: make the change of captain explicit (a repo admin: crew captain set @${approval.by} --apply, a PR a human merges), or @${captain} approves revision ${shortRev(rev)}`);
+    }
+    const artifacts = { apply: false, rev, approved: !!approval.approved, approval, plan: planView, map: plan.map, warnings, ...(skip_discovery ? { skipped_checks: skipped } : {}) };
     const summary = `Kickoff plan: create ${count('create')}, skip ${count('skip') + count('changed')}${count('orphan') ? `, orphans ${count('orphan')}` : ''} (dry-run)`;
     const next_actions = approval.approved
-      ? [`crew kickoff --apply (revision ${shortRev(rev)} approved by @${approval.by})`]
+      ? [`crew kickoff --apply (revision ${shortRev(rev)} approved by ${approval.powers_text})`]
       : ['show the PRD and this plan to the captain', HOW_TO_APPROVE(rev), 'crew kickoff --apply'];
     return noteStaleRemote(warnings.length ? warn(summary, { artifacts, next_actions }) : ok(summary, { artifacts, next_actions }), identity);
   }
@@ -315,8 +373,7 @@ export async function runKickoff({ file = DEFAULT_PRD, apply = false, skip_disco
     });
   }
   // Discovery first: research done, human questions answered, decisions recorded, the PRD reviewed on main.
-  // The phase as main has it: a local "build" left by a kickoff whose push failed must not skip the gate or the config publish.
-  const phase = deps.phase !== undefined ? deps.phase : mainPhase(root, cfg?.config ?? {});
+  const phase = phaseNow();
   if (phase === 'discovery' && !skip_discovery) {
     const status = deps.discovery ?? loadDiscoveryStatus(root);
     if (!status.ready) {
@@ -356,7 +413,7 @@ export async function runKickoff({ file = DEFAULT_PRD, apply = false, skip_disco
     ? { state: 'failed', note: `${file} changed while the tasks were created (now ${shortRev(prdRevision(now))}, approved ${shortRev(rev)}): not publishing it; the captain checks the change and approves it again` }
     : deps.publish ? deps.publish() : deps.gh ? { state: 'skipped' } : publishPlan({ root, me: agentId(), files: planFiles });
   if (pub.state === 'failed') warnings.push(pub.note);
-  const artifacts = { apply: true, created: res.created, map: res.map, skipped: plan.ops.filter((o) => o.op === 'skip' || o.op === 'changed').map((o) => o.id), warnings, plan_published: pub.state };
+  const artifacts = { apply: true, created: res.created, map: res.map, skipped: plan.ops.filter((o) => o.op === 'skip' || o.op === 'changed').map((o) => o.id), warnings, plan_published: pub.state, ...(skip_discovery ? { skipped_checks: skipped } : {}) };
   const summary = `Kickoff: created ${res.created.length}, skipped ${artifacts.skipped.length}`;
   const next_actions = ['crew status', 'briefly tell the humans (in their language): how many tasks, who owns what, what is on the demo path, what was cut; members start the cycle: /loop 10m Work through the crew-workflow cycle'];
   return warnings.length ? warn(summary, { artifacts, next_actions: [...warnings, ...next_actions] }) : ok(summary, { artifacts, next_actions });
@@ -368,7 +425,7 @@ const kickoff = {
   args: [
     FILE_ARG,
     { name: 'apply', type: 'boolean', description: 'create issues (only when the captain approved this PRD revision, recorded on GitHub)' },
-    { name: 'skip_discovery', type: 'boolean', description: 'kick off although the discovery exit criteria are not met; only when a human said so (not enforced: say it in the plan)' },
+    { name: 'skip_discovery', type: 'boolean', description: 'kick off although the discovery exit criteria are not met, the reviewed-PRD-on-main check included; only when a human said so (not enforced: say it in the plan)' },
   ],
   run(opts) {
     return runKickoff(opts);
