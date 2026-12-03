@@ -21,7 +21,33 @@ export function mainPhase(root, localConfig = {}) {
   } catch { /* unreadable main config: fall back to the local one */ }
   return phaseOf(localConfig);
 }
-import { phaseOf } from '../core/discovery.js';
+import { phaseOf, SPIKES_DIR } from '../core/discovery.js';
+
+/**
+ * The config of a project that leaves discovery (pure): phase build, and build_since, when it left (#58). Called only
+ * by the kickoff that moves main from discovery to build, so a later kickoff never adds or changes build_since.
+ */
+export function leaveDiscovery(config = {}, now = Date.now()) {
+  return { ...config, phase: 'build', build_since: new Date(now).toISOString() };
+}
+
+/**
+ * Open PRs that change spikes/ (#58): their numbers, or [] when there are none or gh could not list them (kickoff says
+ * nothing then). A PR whose file list cannot be read is not named.
+ */
+export function openSpikePrs(gh) {
+  const r = gh(['pr', 'list', '--state', 'open', '--limit', '200', '--json', 'number,files']);
+  if (r?.code !== 0) return [];
+  let list;
+  try { list = JSON.parse(r.stdout || '[]'); } catch { return []; }
+  if (!Array.isArray(list)) return [];
+  const inSpikes = (p) => String(p ?? '').replace(/\\/g, '/').replace(/^\.\//, '').startsWith(SPIKES_DIR);
+  return list.filter((p) => Number.isInteger(p?.number) && Array.isArray(p.files) && p.files.some((f) => inSpikes(f?.path)))
+    .map((p) => p.number).sort((a, b) => a - b);
+}
+
+/** The kickoff line about them: they stay mergeable after the plan, nothing new goes into spikes/ after it. */
+export const spikePrsNote = (numbers) => `open PRs that change ${SPIKES_DIR}: ${numbers.map((n) => `#${n}`).join(', ')}. They were opened in discovery and stay mergeable after the plan (crew-guard reports them as spike_before_build); after the plan nothing new goes into ${SPIKES_DIR}, and nothing moves out of it`;
 import {
   DEFAULT_PRD, parsePrd, lintPrd, planKickoff, prdApproval, renderTaskBody, renderEpicBody, formatLintItem,
   prdRevision, approvalFor, PRD_APPROVAL_LABEL, shortRev, APPROVAL_LIST_ARGS, approvalIssues, duplicateApprovalNote,
@@ -359,6 +385,11 @@ async function kickoffSteps({ file = DEFAULT_PRD, apply = false, skip_discovery 
   // --skip_discovery says what it skips (#47), in the dry run and in --apply
   const skipped = skip_discovery && phaseNow() === 'discovery' ? SKIPPED_DISCOVERY_CHECKS : [];
   if (skip_discovery) warnings.push(skipped.length ? SKIP_NOTE : SKIP_NO_EFFECT);
+  // #58: the PRs in flight that change spikes/ are named before the project leaves discovery
+  if (phaseNow() === 'discovery') {
+    const spikePrs = openSpikePrs(gh);
+    if (spikePrs.length) warnings.push(spikePrsNote(spikePrs));
+  }
 
   if (!apply) {
     if (approval.powers === 'fallback') {
@@ -411,9 +442,11 @@ async function kickoffSteps({ file = DEFAULT_PRD, apply = false, skip_discovery 
   // In tests (gh is stubbed) we do not touch git unless publishing is stubbed explicitly.
   // The plan is in: the project leaves discovery. The phase change is published to main together with the plan.
   let planFiles = PLAN_DOCS;
-  if (phase === 'discovery' && !deps.gh) {
+  // #58: build_since (when the project left discovery) is written in the same change: a PR opened before it finishes its
+  // spikes/ changes. With a stubbed gh the config is written only when publishing is stubbed too.
+  if (phase === 'discovery' && (!deps.gh || deps.publish)) {
     const cfgPath = join(root, 'crew.config.json');
-    writeFileSync(cfgPath, JSON.stringify({ ...JSON.parse(readFileSync(cfgPath, 'utf8')), phase: 'build' }, null, 2) + '\n');
+    writeFileSync(cfgPath, JSON.stringify(leaveDiscovery(JSON.parse(readFileSync(cfgPath, 'utf8')), deps.now ?? Date.now()), null, 2) + '\n');
     planFiles = [...PLAN_DOCS, 'crew.config.json'];
   }
   // Publish only the text that was approved: an edit made while the tasks were being created is not part of the plan.

@@ -15,7 +15,7 @@
 import { compareSemver } from './semver.js';
 import { isTrustedComment } from './issues.js';
 import { sameAgent, baseId } from './session.js';
-import { phaseProblems } from './discovery.js';
+import { phaseProblems, spikesBeforeBuild } from './discovery.js';
 import { scanPrFiles } from './secrets.js';
 import { pathInArea } from './prd.js';
 import { isSource } from './source.js';
@@ -324,12 +324,25 @@ export function outsideAreaAdvisory(files = [], { config = {}, issueArea = null,
   } : null;
 }
 
+/**
+ * #58: a PR opened while the project was in discovery finishes its spikes/ changes under the rules it was opened
+ * under. Reported, never blocking; moving a file out of spikes/ stays spike_in_build (core/discovery.js).
+ */
+export function spikeBeforeBuildAdvisory(files = [], { config = {}, createdAt } = {}) {
+  const before = spikesBeforeBuild(files, config, { createdAt });
+  return before.length ? {
+    rule: 'spike_before_build',
+    files: before,
+    message: `the PR was opened while the project was in discovery (before build_since ${config.build_since}), so its spikes/ changes (${before.slice(0, 3).join(', ')}${before.length > 3 ? ', ...' : ''}) are finished under those rules; after the plan nothing new goes into spikes/, and nothing moves out of it`,
+  } : null;
+}
+
 export function evaluateGuard({ files = [], body = '', issueBody = '', issueTrusted = true, issueRisk = null, issueArea = null, prLogin = null, requiredVersion = null, comments = [], commits = [], headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [] }) {
   const problems = [];
   const issue = linkedIssue(body);
   const testChange = testChangeAdvisory(files, { issueBody, issueTrusted, issueRisk, issue });
   const reductions = testReductionAdvisory(files, { config, issueBody, issueTrusted, issue });
-  const advisories = [testChange.advisory, reductions.advisory, outsideAreaAdvisory(files, { config, issueArea, issueBody, issueTrusted, issue })].filter(Boolean);
+  const advisories = [testChange.advisory, reductions.advisory, outsideAreaAdvisory(files, { config, issueArea, issueBody, issueTrusted, issue }), spikeBeforeBuildAdvisory(files, { config, createdAt })].filter(Boolean);
   if (!issue) problems.push({ rule: 'closes', message: 'the PR description has no "Closes #N": a PR must close a task' });
   // The client-side version gate is missing from the very versions it targets, so CI checks the stamp too.
   // A crew PR (it has the **Agent:** line) with no stamp was opened by a crew older than the stamp itself.
@@ -389,8 +402,9 @@ export function evaluateGuard({ files = [], body = '', issueBody = '', issueTrus
       files: [...new Set(secrets.map((s) => s.file))],
     });
   }
-  // The phase (crew.config.json from main): no product code during discovery, no spikes after it.
-  problems.push(...phaseProblems(files, config));
+  // The phase (crew.config.json from main): no product code during discovery, no spikes after it (a PR opened before
+  // build_since finishes its spikes/ changes, #58).
+  problems.push(...phaseProblems(files, config, { createdAt }));
   if (acceptanceHits.length) {
     problems.push({
       rule: 'acceptance_changed',

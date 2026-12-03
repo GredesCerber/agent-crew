@@ -59,14 +59,65 @@ export function lifecycle({ config = {}, status = null, spikes = [] } = {}) {
   return { phase, blocker, next, drift, stay: 'staying in discovery is allowed: nothing changes until the captain runs crew kickoff --apply' };
 }
 
+/** An ISO 8601 timestamp (2026-12-01T12:00:00Z) -> ms, or null. Anything else is not a time (never a guess). */
+export function isoTime(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(value)) return null;
+  const t = Date.parse(value);
+  return Number.isFinite(t) ? t : null;
+}
+
+/**
+ * #58: was the PR opened while the project was still in discovery? (pure) crew.config.json → build_since is written by
+ * the kickoff that left discovery (protected, read from main); createdAt is the PR's. Both must be timestamps, and the PR
+ * strictly older; anything missing or unreadable answers false, so the PR is judged as every other one.
+ */
+export function openedBeforeBuild(config = {}, createdAt) {
+  const since = isoTime(config.build_since);
+  const opened = isoTime(createdAt);
+  return since !== null && opened !== null && opened < since;
+}
+
+const normPath = (p) => String(p ?? '').replace(/\\/g, '/').replace(/^\.\//, '');
+
+/**
+ * The build-phase split of a PR's spikes/ changes (pure) -> { blocked, before }: paths. A file added or changed with
+ * both ends inside spikes/ in a PR opened before build_since is finished under the discovery rules (before); every
+ * other spikes/ change is blocked: a rename out of spikes/ is how spike code would become product code, and a rename
+ * into it was not a spike when the PR was opened. Removing a file is fine.
+ */
+function spikeChanges(files, config, createdAt) {
+  const old = openedBeforeBuild(config, createdAt);
+  const blocked = [];
+  const before = [];
+  for (const f of files) {
+    if (f.status === 'removed') continue;
+    const to = normPath(f.filename);
+    const from = f.previous_filename ? normPath(f.previous_filename) : null;
+    const inside = to.startsWith(SPIKES_DIR);
+    if (!inside && !from?.startsWith(SPIKES_DIR)) continue;
+    (old && inside && (from === null || from.startsWith(SPIKES_DIR)) ? before : blocked).push(to);
+  }
+  return { blocked, before };
+}
+
+/**
+ * #58: the spikes/ files a build-phase PR may still change because it was opened in discovery (pure); crew-guard
+ * reports them as the advisory spike_before_build. Empty in discovery and for every PR opened after build_since.
+ */
+export function spikesBeforeBuild(files = [], config = {}, { createdAt } = {}) {
+  return phaseOf(config) === 'build' ? spikeChanges(files, config, createdAt).before : [];
+}
+
 /**
  * crew-guard problems that come from the phase (pure). files: [{ filename, status, previous_filename }].
  * discovery: only docs/ (and spikes/) — product code waits for the approved plan.
  * build: spikes/ is not added to or changed any more (removing it is fine) — experiments do not become product code.
+ * A PR opened before build_since (#58) may still finish its changes inside spikes/ (see spikesBeforeBuild); moving a
+ * file out of spikes/ is refused for every PR.
  */
-export function phaseProblems(files = [], config = {}) {
+export function phaseProblems(files = [], config = {}, { createdAt } = {}) {
   const phase = phaseOf(config);
-  const norm = (p) => String(p ?? '').replace(/\\/g, '/').replace(/^\.\//, '');
+  const norm = normPath;
   if (phase === 'discovery') {
     // a rename counts on both ends: moving src/app.js to docs/ removes product code just as much
     const allowed = (p) => DISCOVERY_ALLOWED.some((a) => (a.endsWith('/') ? p.startsWith(a) : p === a));
@@ -78,7 +129,7 @@ export function phaseProblems(files = [], config = {}) {
     }] : [];
   }
   // moving a spike out (git mv spikes/x.js src/x.js) is how spike code would become product code
-  const spikes = files.filter((f) => f.status !== 'removed' && (norm(f.filename).startsWith(SPIKES_DIR) || norm(f.previous_filename).startsWith(SPIKES_DIR))).map((f) => norm(f.filename));
+  const spikes = spikeChanges(files, config, createdAt).blocked;
   return spikes.length ? [{
     rule: 'spike_in_build',
     message: `spikes/ holds throwaway discovery experiments and is not changed after the plan (${spikes.slice(0, 3).join(', ')}): put real code where the product lives`,
