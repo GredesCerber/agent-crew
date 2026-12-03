@@ -294,8 +294,7 @@ test('upgrade --auto never moves a project to a crew that is not published on np
 
 test('isPublished: the exact version is on npm, is not, or npm could not tell', () => {
   const asked = [];
-  const sh = (cmd, args) => (asked.push([cmd, ...args].join(' ')), { code: 0, stdout: '0.17.0
-', stderr: '' });
+  const sh = (cmd, args) => (asked.push([cmd, ...args].join(' ')), { code: 0, stdout: '0.17.0\n', stderr: '' });
   assert.equal(isPublished('0.17.0', { fetch: () => npmView({ platform: 'linux', sh, spec: '@gredescerber/agent-crew@0.17.0' }) }), true);
   assert.deepEqual(asked, ['npm view @gredescerber/agent-crew@0.17.0 version']);
   assert.equal(isPublished('9.9.9', { fetch: () => ({ code: 0, stdout: '', stderr: '' }) }), false, 'npm answers a missing version with nothing');
