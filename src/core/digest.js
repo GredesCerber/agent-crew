@@ -1,6 +1,6 @@
 // Team digest without an LLM: what waits for a human, stale leases, PRs, idle members. `crew digest` prints it;
 // the sweep job posts it to one pinned issue every 15 minutes, so no agent session has to poll the repo.
-import { labelValue, ownerState } from './issues.js';
+import { labelValue, ownerState, decidePromotions, cancelledText } from './issues.js';
 import { prQueue } from './queue.js';
 import { questionMeta, HUMAN_LABEL, QUESTION_LABEL } from './questions.js';
 import { IDEA_LABEL, ideaMeta } from './ideas.js';
@@ -14,8 +14,11 @@ export const DIGEST_MARKER = '<!-- crew:digest -->';
 const minsSince = (now, iso) => Math.max(0, Math.round((now - Date.parse(iso ?? '')) / 60000)) || 0;
 const names = (xs) => (xs ?? []).map((x) => x.name);
 
-/** -> { sections: [{ key, title, lines }], counts } (pure, no network). */
-export function digestModel({ issues = [], prs = [], questions = [], ideas = [], team = null, claimComments = {}, lastCommits = {}, acting = null, collaborators = [], config = {}, lifecycle = null, pastGates = null, now = Date.now() } = {}) {
+/**
+ * -> { sections: [{ key, title, lines }], counts } (pure, no network).
+ * waiting, states: the status:waiting tasks and how every issue ended (loadDependencies in core/issues.js).
+ */
+export function digestModel({ issues = [], prs = [], questions = [], ideas = [], team = null, claimComments = {}, lastCommits = {}, acting = null, collaborators = [], config = {}, lifecycle = null, pastGates = null, waiting = [], states = [], now = Date.now() } = {}) {
   const lease = config.lease_minutes ?? 45;
   const reviewWait = config.review?.fallback_minutes ?? 30;
   const st = (i) => labelValue(i, 'status');
@@ -27,6 +30,11 @@ export function digestModel({ issues = [], prs = [], questions = [], ideas = [],
   const human = questions.filter((q) => names(q.labels).includes(HUMAN_LABEL))
     .map((q) => `#${q.number} ${q.title} (asked by ${questionMeta(q)?.from ?? 'an agent'})`);
   const blocked = tasks.filter((i) => ['blocked', 'needs-spec'].includes(st(i))).map((i) => `#${i.number} ${i.title} (${st(i)}, ${who(i)})`);
+  // #34: the same decision as crew task promote. A waiting task whose dependency was closed as "not planned" is never
+  // promoted, and only a human can re-plan it, so it is listed here instead of waiting silently.
+  const waitingOf = new Map(waiting.map((i) => [i.number, i]));
+  const cancelledDeps = decidePromotions(waiting, new Map(states.map((i) => [i.number, i]))).cancelled.map((c) =>
+    `#${c.number} ${waitingOf.get(c.number).title} (waiting, ${who(waitingOf.get(c.number))}): depends on ${cancelledText(c)}, so it is not promoted; re-plan it, or drop the dependency and move it to ready by hand (crew task status ${c.number} ready)`);
   // Same rule as the sweep: the owner's last crew marker, not the issue's updatedAt (any bystander comment bumps that).
   // A commit on the task branch counts too (lastCommits: issue number -> ISO), so the board never calls a lease stale
   // that the sweep and the task drawer still see as alive.
@@ -80,7 +88,7 @@ export function digestModel({ issues = [], prs = [], questions = [], ideas = [],
   ] : [];
   const sections = [
     ...(gateLines.length ? [{ key: 'gates', title: 'Merged past the gates', lines: gateLines }] : []),
-    { key: 'human', title: 'Needs a human', lines: [...human, ...blocked] },
+    { key: 'human', title: 'Needs a human', lines: [...human, ...blocked, ...cancelledDeps] },
     { key: 'stale', title: 'Stale leases', lines: stale },
     { key: 'prs', title: 'Pull requests', lines: prLines },
     { key: 'ideas', title: 'Ideas waiting for the captain', lines: ideaLines },
@@ -96,7 +104,7 @@ export function digestModel({ issues = [], prs = [], questions = [], ideas = [],
     phase: phaseOf(config),
     lifecycle: lifecycle ?? null,
     sections,
-    counts: { ready: ready.length, claimed: claimed.length, human: human.length + blocked.length, stale: stale.length, prs: prLines.length, questions: unanswered.length, ideas: ideaLines.length, idle: idle.length, newcomers: newcomers.length },
+    counts: { ready: ready.length, claimed: claimed.length, human: human.length + blocked.length + cancelledDeps.length, stale: stale.length, prs: prLines.length, questions: unanswered.length, ideas: ideaLines.length, idle: idle.length, newcomers: newcomers.length },
   };
 }
 
