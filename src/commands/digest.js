@@ -8,12 +8,13 @@ import { gh, ghJson, remoteCheck, warm, dropWarm } from '../core/exec.js';
 import { loadMerged, mergedLightArgs } from '../core/merged.js';
 import { reportRemote } from '../core/remote.js';
 import { loadConfig } from '../core/config.js';
-import { listIssues, issueListArgs, loadDependencies } from '../core/issues.js';
+import { listIssues, issueListArgs, loadDependencies, WAITING_ARGS } from '../core/issues.js';
 import { DEFAULT_PRD, parsePrd } from '../core/prd.js';
 import { QUESTION_LABEL } from '../core/questions.js';
 import { digestModel, renderDigest, DIGEST_LABEL, DIGEST_TITLE } from '../core/digest.js';
-import { loadIdeas } from './idea.js';
-import { loadActingCaptain, loadCaptainActivity, captainRuleFor, withCaptainRule, captainActivityReads } from './captain.js';
+import { loadIdeas, IDEAS_ARGS } from './idea.js';
+import { loadActingCaptain, loadCaptainActivity, captainRuleFor, withCaptainRule, captainActivityReads, CAPTAIN_ISSUE_ARGS } from './captain.js';
+import { handoverPolicy } from '../core/captain.js';
 import { captainLifecycle } from './discover.js';
 import { phaseOf } from '../core/discovery.js';
 import { pastGates } from '../core/flow.js';
@@ -46,7 +47,7 @@ export const claimCommentsOf = (root) => Object.fromEntries((ghJson(CLAIMED_ARGS
  */
 export const digestReads = (root, captain) => [
   { cmd: 'gh', args: issueListArgs({ limit: 500 }) },
-  ...[OPEN_PRS_ARGS, mergedLightArgs(), QUESTIONS_ARGS, COLLABORATORS_ARGS, CLAIMED_ARGS].map((args) => ({ cmd: 'gh', args, cwd: root })),
+  ...[OPEN_PRS_ARGS, mergedLightArgs(), QUESTIONS_ARGS, IDEAS_ARGS, COLLABORATORS_ARGS, CLAIMED_ARGS, WAITING_ARGS].map((args) => ({ cmd: 'gh', args, cwd: root })),
   ...(captain ? captainActivityReads(root, captain) : []),
 ];
 
@@ -75,7 +76,8 @@ export function githubData(root) {
  */
 function liveData(root, config) {
   // #64: the independent reads are fetched at the same time; answers nobody took are dropped at the end
-  warm(digestReads(root, config.captain));
+  const handover = config.captain && handoverPolicy(config).mode !== 'off' ? [{ cmd: 'gh', args: CAPTAIN_ISSUE_ARGS, cwd: root }] : [];
+  warm([...digestReads(root, config.captain), ...handover]);
   try {
     const data = githubData(root);
     const captainActiveAt = config.captain ? loadCaptainActivity(root, config.captain, { prs: [...data.prs, ...data.merged] }) : undefined;
