@@ -19,6 +19,23 @@ What agent-crew is for, and the order in which it changes, are recorded in [ADR 
 
 The rule: **one protocol for everybody, vendor-specific parts only in thin adapters**. Critical rules live in layer 1 (CI), because an agent can ignore text but cannot ignore CI.
 
+## Rule levels and the trust model
+
+A rule is held at one of four levels ([ADR 0001](adr/0001-agent-discipline-harness.md)):
+
+| Level | Meaning | Example |
+|---|---|---|
+| Prevented | the crew command refuses the action | `crew pr open` answers `check_required` when the current commit has no green full `crew check` |
+| Blocked | a required check (`check`, `crew-guard`) fails at merge | `crew-guard` fails with `protected_paths` when a PR changes `crew.config.json`, `.github/` or `AGENTS.md` |
+| Detected | `crew digest`, `crew status` or `crew guard` report it after the fact | `crew digest` lists merged PRs whose required check was red or still running at merge ("Merged past the gates") |
+| Advice | `AGENTS.md` text only | `templates/product/AGENTS.md` forbids publishing anything outward without an explicit human decision; no command or check sees that |
+
+The ADR adds two rules:
+- A blocked rule also needs a detected fallback, because a required check stops binding when CI is down or an admin merges.
+- A new guard rule ships as advisory for one release, then as blocking. An advisory is reported in the `crew-guard` status description and in `crew guard`, and does not fail the status. `tests_weakened` and `no_tests_changed` are advisories in 0.16.0.
+
+**The trust model.** The rules catch the mistakes of honest agents; they are not a security control. Agents work under their humans' GitHub accounts and name themselves (`CREW_AGENT`), so an agent that sets out to forge a `crew:review` marker is not stopped, and neither is an admin who merges past the required checks. Such merges are reported, from timestamps and without calling any of them an override: `crew digest`, `crew status` and `crew flow` list PRs merged with a required check red or still running, and PRs not opened by `crew pr open`. After `crew github setup --local_checks` any token can post the required statuses, so that mode relies on honest agents entirely; `crew doctor` says when it is on.
+
 ## Standards
 - **AGENTS.md** for instructions. Codex reads it natively, Claude Code through `CLAUDE.md` containing `@AGENTS.md`.
 - **Agent Skills** (`SKILL.md` with `name`/`description` frontmatter) for skills. Claude: `.claude/skills/`, Codex: `.agents/skills/`.
@@ -80,8 +97,10 @@ Everything else is deterministic code: `crew task lint` (`lintPrd`, all errors a
 sequential `gh issue create` with a 1 s pause and retries on rate limit after 10/30/60 s; a failure midway is `kickoff_partial`).
 Idempotency comes from the marker `<!-- crew:task id=T2 hash=… prd=… -->` in the issue body; existing issues are not modified.
 Dependencies: every task implicitly waits for the skeleton; a task with dependencies gets `status:waiting` + `<!-- crew:after issues=N,M -->`.
-`crew task promote` (the `promote` job in `crew.yml`, run when an issue closes, and `crew task sweep`) moves it to `ready` once all of them are closed;
-the decision is the pure `decidePromotions()` in `src/commands/task.js`.
+`crew task promote` (the `promote` job in `crew.yml`, run when an issue closes, and `crew task sweep`) moves it to `ready` once all of them are closed as completed;
+the decision is the pure `decidePromotions()` in `src/core/issues.js`, which `crew digest` uses too.
+A dependency closed as "not planned" (GitHub's `stateReason`) is cancelled, not done: the task stays `waiting`, promote and the digest name it,
+and the captain resolves it by hand. An issue closed with no close reason counts as completed.
 
 ## Design decisions
 | Decision | Why |
