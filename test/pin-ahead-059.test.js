@@ -105,34 +105,45 @@ test('differsFromPackage: origin\'s default branch against the installed package
 
 test('github setup: a pin exists and the default branch differs from the package: the pin is not moved, the result says what comes first', async () => {
   const fx = fixture();
-  const plan = await dry(fx, fakeGh());
-  assert.equal(plan.status, 'warning', text(plan));
-  assert.ok(!ids(plan).includes(VAR), 'the variable step is left out of the plan');
-  assert.match(text(plan), new RegExp(OLD_PIN.replace(/[.]/g, '\\.')), 'names the current pin');
-  assert.match(text(plan), /crew upgrade --apply/);
-  assert.match(text(plan), /adapters_stale/);
-  assert.match(text(plan), /crew upgrade --auto|crew github setup --apply/);
-
   const gh = fakeGh();
   const done = await apply(fx, gh);
   assert.equal(done.status, 'warning', text(done));
   assert.ok(!gh.writes().some((w) => /actions\/variables/.test(w)), 'CREW_HARNESS is not written');
   assert.ok(gh.writes().some((w) => /\/protection$/.test(w)), 'protection is still set');
   assert.ok(gh.writes().some((w) => /labels\//.test(w)), 'labels are still set');
+  assert.match(text(done), new RegExp(OLD_PIN.replace(/[.]/g, '[.]')), 'names the current pin');
   assert.match(text(done), /crew upgrade --apply/);
+  assert.match(text(done), /adapters_stale/);
+  assert.match(text(done), /crew upgrade --auto|crew github setup --apply/);
+  assert.deepEqual(done.artifacts.pin, { current: OLD_PIN, held: true });
   assertNothingLeft(fx);
+});
+
+test('github setup: the dry run makes no GitHub calls and fetches nothing, whatever the pin; it says what --apply does with an existing pin', async () => {
+  const differs = fixture();
+  const noOrigin = fixture();
+  g(noOrigin.root, 'remote', 'remove', 'origin');
+  const matches = fixture();
+  await matchPackage(matches);
+  for (const [fx, pin] of [[differs, OLD_PIN], [differs, null], [matches, OLD_PIN], [noOrigin, OLD_PIN]]) {
+    const gh = fakeGh({ pin });
+    const plan = await dry(fx, gh);
+    assert.deepEqual(gh.calls, [], 'no gh call in the dry run');
+    assert.equal(plan.status, 'success', text(plan));
+    assert.ok(ids(plan).includes(VAR), 'the variable step is in the plan');
+    assert.match(plan.summary, /CREW_HARNESS/, 'the summary says what --apply does with an existing pin');
+    assert.match(plan.summary, /crew upgrade --apply/);
+    assert.equal(plan.artifacts.pin, undefined, 'the dry run does not claim to know the pin');
+    assertNothingLeft(fx);
+  }
 });
 
 test('github setup: no pin yet (a new project): the variable step is planned and applied, nothing is compared', async () => {
   const fx = fixture();
-  const gh = fakeGh({ pin: null });
-  const plan = await dry(fx, gh);
-  assert.ok(ids(plan).includes(VAR));
-  assert.equal(plan.status, 'success', text(plan));
-  assert.equal(gh.compared(), false, 'no comparison without a pin');
   const ga = fakeGh({ pin: null });
   const done = await apply(fx, ga);
   assert.equal(done.status, 'success', text(done));
+  assert.equal(ga.compared(), false, 'no comparison without a pin');
   const v = ga.calls.find((c) => c.args.includes('-X') && /actions\/variables/.test(c.args.join(' ')));
   assert.equal(JSON.parse(v.input).value, DEFAULT_HARNESS);
   assertNothingLeft(fx);
@@ -141,9 +152,6 @@ test('github setup: no pin yet (a new project): the variable step is planned and
 test('github setup: the default branch matches the package: the pin moves as before', async () => {
   const fx = fixture();
   await matchPackage(fx);
-  const plan = await dry(fx, fakeGh());
-  assert.ok(ids(plan).includes(VAR));
-  assert.equal(plan.status, 'success', text(plan));
   const gh = fakeGh();
   const done = await apply(fx, gh);
   assert.equal(done.status, 'success', text(done));
@@ -154,14 +162,11 @@ test('github setup: the default branch matches the package: the pin moves as bef
 test('github setup: the files cannot be compared: the pin moves as before, and one warning says the files were not compared', async () => {
   const fx = fixture();
   g(fx.root, 'remote', 'remove', 'origin');
-  const plan = await dry(fx, fakeGh());
-  assert.ok(ids(plan).includes(VAR));
-  assert.equal(plan.status, 'warning', text(plan));
-  assert.equal(plan.artifacts.warnings.filter((w) => /not compared/.test(w)).length, 1, text(plan));
   const gh = fakeGh();
   const done = await apply(fx, gh);
   assert.ok(gh.writes().some((w) => /actions\/variables\/CREW_HARNESS$/.test(w)));
-  assert.match(text(done), /not compared/);
+  assert.equal(done.status, 'warning', text(done));
+  assert.equal(done.artifacts.warnings.filter((w) => /not compared/.test(w)).length, 1, text(done));
   assertNothingLeft(fx);
 });
 
