@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import upgrade, { decideAuto } from '../src/commands/upgrade.js';
 import task, { autoUpgrade, AUTO_UPGRADE_HOURS } from '../src/commands/task.js';
 import { defaultSteps, upgradeStep } from '../src/commands/tick.js';
-import { LOCAL_VERSION, latestVersion, updateHint, npmView } from '../src/core/version.js';
+import { LOCAL_VERSION, latestVersion, updateHint, npmView, isPublished } from '../src/core/version.js';
 
 const BRANCH = `crew/upgrade-${LOCAL_VERSION}`;
 const g = (cwd, ...args) => spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
@@ -196,6 +196,9 @@ test('upgrade --auto decision: a pure table over the facts', () => {
     [{ pinned: '0.17.0' }, 'none', false],
     [{ pinned: '0.18.0' }, 'none', false],
     [{ pinned: '0.16.0', newer: { version: '0.18.0', state: 'MERGED', number: 7 } }, 'none', false],
+    [{ pinned: '0.16.0', pr: null, differs: true, published: false }, 'none', false],
+    [{ pinned: '0.16.0', pr: null, differs: false, published: false }, 'none', false],
+    [{ pinned: '0.16.0', pr: { number: 5, state: 'MERGED' }, differs: false, published: null }, 'none', false],
     [{ pinned: '0.16.0', pr: null, branchOnOrigin: false }, 'need_differs', false],
     [{ pinned: '0.16.0', pr: null, branchOnOrigin: false, differs: true }, 'open_pr', true],
     [{ pinned: '0.16.0', pr: { number: 5, state: 'OPEN' } }, 'wait_merge', true],
@@ -207,13 +210,15 @@ test('upgrade --auto decision: a pure table over the facts', () => {
     [{ pinned: '0.16.0', pr: { number: 5, state: 'MERGED' }, differs: true }, 'merged_but_differs', true],
   ];
   for (const [facts, action, notable] of rows) {
-    const d = decideAuto({ local: L, ...facts });
+    const d = decideAuto({ local: L, published: true, ...facts });
     assert.equal(d.action, action, JSON.stringify(facts));
     assert.equal(d.notable, notable, JSON.stringify(facts));
     assert.equal(typeof d.summary, 'string');
   }
-  assert.match(decideAuto({ local: L, pinned: '0.16.0', pr: { number: 5, state: 'MERGED' }, differs: false, canSetVariable: false }).summary, /crew github setup --apply/);
-  assert.match(decideAuto({ local: L, pinned: '0.16.0', pr: { number: 5, state: 'CLOSED' } }).summary, /declined/);
+  assert.match(decideAuto({ local: L, published: true, pinned: '0.16.0', pr: { number: 5, state: 'MERGED' }, differs: false, canSetVariable: false }).summary, /crew github setup --apply/);
+  assert.match(decideAuto({ local: L, pinned: '0.16.0', published: false }).summary, /not published on npm/);
+  assert.equal(decideAuto({ local: L, pinned: '0.16.0', pr: null, differs: false }).action, 'none', 'published is unknown unless a fact says so');
+  assert.match(decideAuto({ local: L, published: true, pinned: '0.16.0', pr: { number: 5, state: 'CLOSED' } }).summary, /declined/);
 });
 
 test('upgrade --auto, end to end: opens the PR, waits for the merge, then moves CREW_HARNESS; an admin is named when the caller may not', async () => {
@@ -222,13 +227,13 @@ test('upgrade --auto, end to end: opens the PR, waits for the merge, then moves 
   writeFileSync(join(root, 'notes.txt'), 'untracked\n');
   const before = snapshot(root);
   const gh = fakeGh({ pin: '@gredescerber/agent-crew@0.1.0' });
-  const opened = await upgrade.run({ auto: true, cwd: root }, { gh: gh.fn, tmp: fx.tmp });
+  const opened = await upgrade.run({ auto: true, cwd: root }, { gh: gh.fn, tmp: fx.tmp, published: () => true });
   assert.equal(opened.artifacts.action, 'open_pr', JSON.stringify(opened));
   assert.equal(gh.created(), 1);
   assert.deepEqual(snapshot(root), before);
   assertNothingLeft(fx);
 
-  const waiting = await upgrade.run({ auto: true, cwd: root }, { gh: gh.fn, tmp: fx.tmp });
+  const waiting = await upgrade.run({ auto: true, cwd: root }, { gh: gh.fn, tmp: fx.tmp, published: () => true });
   assert.equal(waiting.artifacts.action, 'wait_merge');
   assert.equal(gh.created(), 1);
 
@@ -237,7 +242,7 @@ test('upgrade --auto, end to end: opens the PR, waits for the merge, then moves 
   g(root, 'push', '-q', 'origin', `refs/remotes/origin/${BRANCH}:refs/heads/main`);
   g(root, 'push', '-q', 'origin', `:refs/heads/${BRANCH}`);
   gh.prs[0].state = 'MERGED';
-  const pinned = await upgrade.run({ auto: true, cwd: root }, { gh: gh.fn, tmp: fx.tmp });
+  const pinned = await upgrade.run({ auto: true, cwd: root }, { gh: gh.fn, tmp: fx.tmp, published: () => true });
   assert.equal(pinned.artifacts.action, 'set_pin', JSON.stringify(pinned));
   const api = gh.calls.find((c) => c.args[0] === 'api');
   assert.ok(api, 'the variable is set through the API');
@@ -248,7 +253,7 @@ test('upgrade --auto, end to end: opens the PR, waits for the merge, then moves 
   assertNothingLeft(fx);
 
   const noAdmin = fakeGh({ pin: '@gredescerber/agent-crew@0.1.0', prs: gh.prs, varFails: true });
-  const refused = await upgrade.run({ auto: true, cwd: root }, { gh: noAdmin.fn, tmp: fx.tmp });
+  const refused = await upgrade.run({ auto: true, cwd: root }, { gh: noAdmin.fn, tmp: fx.tmp, published: () => true });
   assert.equal(refused.artifacts.action, 'needs_admin', JSON.stringify(refused));
   assert.notEqual(refused.status, 'error', 'an unattended pass reports, it does not fail');
   assert.match(JSON.stringify(refused), /crew github setup --apply/);
@@ -259,7 +264,7 @@ test('upgrade --auto does nothing when the pin is unknown or not older than the 
   for (const pin of [null, `@gredescerber/agent-crew@${LOCAL_VERSION}`, '@gredescerber/agent-crew@99.0.0']) {
     const fx = fixture();
     const gh = fakeGh({ pin });
-    const r = await upgrade.run({ auto: true, cwd: fx.root }, { gh: gh.fn, tmp: fx.tmp });
+    const r = await upgrade.run({ auto: true, cwd: fx.root }, { gh: gh.fn, tmp: fx.tmp, published: () => { throw new Error('npm must not be asked when the pin settles it'); } });
     assert.equal(r.artifacts.action, 'none', String(pin));
     assert.notEqual(r.status, 'error');
     assert.equal(gh.created(), 0);
@@ -267,6 +272,35 @@ test('upgrade --auto does nothing when the pin is unknown or not older than the 
     assert.equal(onOrigin(fx.root), '');
     assertNothingLeft(fx);
   }
+});
+
+test('upgrade --auto never moves a project to a crew that is not published on npm: no PR, no pin, no fetch', async () => {
+  // a pushed tag whose npm release is not approved yet, or a local build: CI could not install it
+  for (const published of [false, null]) {
+    const fx = fixture();
+    const before = snapshot(fx.root);
+    const gh = fakeGh({ pin: '@gredescerber/agent-crew@0.1.0' });
+    const r = await upgrade.run({ auto: true, cwd: fx.root }, { gh: gh.fn, tmp: fx.tmp, published: () => published });
+    assert.equal(r.artifacts.action, 'none', JSON.stringify(r));
+    assert.notEqual(r.status, 'error');
+    assert.equal(gh.created(), 0);
+    assert.ok(!gh.calls.some((c) => c.args[0] === 'api'), 'the pin is not moved');
+    assert.ok(!gh.calls.some((c) => c.args[0] === 'pr'), 'GitHub is not asked about PRs');
+    assert.equal(onOrigin(fx.root), '');
+    assert.deepEqual(snapshot(fx.root), before);
+    assertNothingLeft(fx);
+  }
+});
+
+test('isPublished: the exact version is on npm, is not, or npm could not tell', () => {
+  const asked = [];
+  const sh = (cmd, args) => (asked.push([cmd, ...args].join(' ')), { code: 0, stdout: '0.17.0
+', stderr: '' });
+  assert.equal(isPublished('0.17.0', { fetch: () => npmView({ platform: 'linux', sh, spec: '@gredescerber/agent-crew@0.17.0' }) }), true);
+  assert.deepEqual(asked, ['npm view @gredescerber/agent-crew@0.17.0 version']);
+  assert.equal(isPublished('9.9.9', { fetch: () => ({ code: 0, stdout: '', stderr: '' }) }), false, 'npm answers a missing version with nothing');
+  assert.equal(isPublished('0.17.0', { fetch: () => ({ code: 1, stdout: '', stderr: 'ENOTFOUND' }) }), null);
+  assert.equal(isPublished('0.17.0', { fetch: () => { throw new Error('no npm'); } }), null);
 });
 
 test('autoUpgrade runs the pass at most once per interval, returns one line only when it matters, and never throws', async () => {
