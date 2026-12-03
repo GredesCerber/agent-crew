@@ -97,8 +97,10 @@ Everything else is deterministic code: `crew task lint` (`lintPrd`, all errors a
 sequential `gh issue create` with a 1 s pause and retries on rate limit after 10/30/60 s; a failure midway is `kickoff_partial`).
 Idempotency comes from the marker `<!-- crew:task id=T2 hash=… prd=… -->` in the issue body; existing issues are not modified.
 Dependencies: every task implicitly waits for the skeleton; a task with dependencies gets `status:waiting` + `<!-- crew:after issues=N,M -->`.
-`crew task promote` (the `promote` job in `crew.yml`, run when an issue closes, and `crew task sweep`) moves it to `ready` once all of them are closed;
-the decision is the pure `decidePromotions()` in `src/commands/task.js`.
+`crew task promote` (the `promote` job in `crew.yml`, run when an issue closes, and `crew task sweep`) moves it to `ready` once all of them are closed as completed;
+the decision is the pure `decidePromotions()` in `src/core/issues.js`, which `crew digest` uses too.
+A dependency closed as "not planned" (GitHub's `stateReason`) is cancelled, not done: the task stays `waiting`, promote and the digest name it,
+and the captain resolves it by hand. An issue closed with no close reason counts as completed.
 
 ## Design decisions
 | Decision | Why |
