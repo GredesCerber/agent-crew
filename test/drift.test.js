@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { classifyCommand, simpleCommands, effectiveDir, formatDrift, driftKey, alreadyShown, MAX_SEEN } from '../src/core/drift.js';
+import { classifyCommand, simpleCommands, fromPowerShell, effectiveDir, formatDrift, driftKey, alreadyShown, MAX_SEEN } from '../src/core/drift.js';
 import drift from '../src/commands/drift.js';
 import claude, { CLOUD_SETUP, DRIFT_HOOK } from '../adapters/claude/adapter.js';
 import codex from '../adapters/codex/adapter.js';
@@ -391,14 +391,15 @@ test('Claude adapter: the SessionStart hook and the cloud setup script are still
   assert.equal(createHash('sha256').update(CLOUD_SETUP).digest('hex'), 'aea5db87064f1f04dbbfc1a4a44b6467172394a6ade70f6d6c9f4c9ecc64be68');
 });
 
-test('Claude adapter: an advisory PostToolUse hook on Bash next to it, with a short timeout and a committed script', () => {
+test('Claude adapter: an advisory PostToolUse hook on Bash and PowerShell next to it, with a short timeout and a committed script', () => {
   for (const platform of ['linux', 'win32', 'darwin']) {
     const files = generated(platform);
     const settings = JSON.parse(files['.claude/settings.json'].content);
     assert.deepEqual(Object.keys(settings.hooks).sort(), ['PostToolUse', 'SessionStart'], 'nothing runs before a tool: nothing can deny it');
     assert.equal(settings.hooks.PostToolUse.length, 1);
     const [entry] = settings.hooks.PostToolUse;
-    assert.equal(entry.matcher, 'Bash');
+    // both shell tools: on Windows without Git Bash Claude Code registers only PowerShell, and a Bash-only matcher never fires
+    assert.equal(entry.matcher, 'Bash|PowerShell');
     assert.equal(entry.hooks.length, 1);
     const [hook] = entry.hooks;
     assert.equal(hook.type, 'command');
@@ -583,4 +584,48 @@ test('adapters build writes the hook script as a committed file, and --check kee
   assert.deepEqual(await staleGenerated(root), ['.claude/crew-drift-hook.mjs']);
   assert.deepEqual((await adapters.run({ cwd: root })).artifacts.written, ['.claude/crew-drift-hook.mjs']);
   assert.equal((await adapters.run({ cwd: root, check: true })).status, 'success');
+});
+
+// ---------------------------------------------------------------- the PowerShell tool (#29)
+
+// one argument in PowerShell; read as POSIX, the apostrophe ends the quote and the next line looks like a command
+const PS_HERE = "Write-Output @'\nit's a note\ngit push origin main\n'@";
+
+test('fromPowerShell: here-string bodies and backtick escapes are not commands; plain commands are unchanged', () => {
+  for (const [command] of POSITIVE) assert.equal(fromPowerShell(command), command, command);
+  assert.ok(simpleCommands(PS_HERE).some((w) => w[0] === 'git'), 'why the translation exists');
+  assert.deepEqual(simpleCommands(fromPowerShell(PS_HERE)).map((w) => w[0]), ['Write-Output']);
+  assert.deepEqual(simpleCommands(fromPowerShell('git commit -m @"\nsay "hi"\ngit push origin main\n"@; git status')).map((w) => w.slice(0, 2)), [['git', 'commit'], ['git', 'status']]);
+  assert.deepEqual(simpleCommands(fromPowerShell("git commit -m @'\n'@")).map((w) => w.slice(0, 2)), [['git', 'commit']], 'an empty here-string');
+  // a backtick at the end of a line continues the line; before another character it escapes that character
+  assert.deepEqual(simpleCommands(fromPowerShell('git push `\n  origin main')), [['git', 'push', 'origin', 'main']]);
+  assert.deepEqual(simpleCommands(fromPowerShell('git push `\r\n  origin main')), [['git', 'push', 'origin', 'main']]);
+  assert.deepEqual(simpleCommands(fromPowerShell('git commit -m "say `"hi`"; git push origin main"')).map((w) => w.slice(0, 2)), [['git', 'commit']]);
+  // the call operator
+  assert.ok(simpleCommands(fromPowerShell('& git push origin main')).some((w) => w.join(' ') === 'git push origin main'));
+  assert.equal(fromPowerShell(undefined), '');
+});
+
+test('crew drift: a command the PowerShell tool ran is read as PowerShell', () => {
+  const root = project();
+  const asPs = (command) => ask({ command, cwd: root, session: 's1', shell: 'powershell' }).artifacts.drift;
+  assert.equal(asPs(PS_HERE), null, 'the body of a here-string is text');
+  assert.equal(asPs('git push `\n  origin main').rule, 'raw_push');
+  assert.equal(asPs('git commit -m "x"; git status').rule, 'raw_commit');
+  assert.equal(asPs('git status; Get-ChildItem'), null);
+  // any other shell value, or none, is the POSIX reading as before
+  assert.equal(ask({ command: 'git push origin main', cwd: root, session: 's2', shell: 'bash' }).artifacts.drift.rule, 'raw_push');
+  assert.equal(ask({ command: 'git push origin main', cwd: root, session: 's3', shell: 42 }).artifacts.drift.rule, 'raw_push');
+});
+
+test('hook script: a PowerShell tool call is asked about as PowerShell; other tools stay silent', () => {
+  const message = 'crew WARNING (raw_push): the agent ran git push to main.';
+  const box = hookBox(fakeCrew({ drift: { rule: 'raw_push' }, repeat: false, message }));
+  const r = box.run(hookInput('git push origin main', { tool_name: 'PowerShell' }));
+  assert.deepEqual([r.status, r.stderr], [0, '']);
+  assert.equal(JSON.parse(r.stdout).systemMessage, message);
+  assert.deepEqual(JSON.parse(box.calls()[0].stdin), { command: 'git push origin main', cwd: '/home/u/proj', session: 'sess-1', shell: 'powershell' });
+  silent(box.run(hookInput('Get-ChildItem', { tool_name: 'PowerShell' })), 'no git or gh in the command');
+  silent(box.run(hookInput('git push origin main', { tool_name: 'powershell' })), 'tool names are exact');
+  assert.equal(box.calls().length, 1);
 });

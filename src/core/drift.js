@@ -7,6 +7,20 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { dirname, posix, win32 } from 'node:path';
 
 /**
+ * A PowerShell command line rewritten so that simpleCommands (a POSIX reader) sees the same commands. Only what the
+ * two shells read differently changes: a here-string (@' ... '@ or @" ... "@, the closing mark at the start of a line)
+ * is one argument whatever its lines hold, so it becomes ''; a backtick is PowerShell's escape, not a substitution:
+ * at the end of a line it continues the line, before another character it becomes a backslash. Separators (; && || |),
+ * quotes and $( ) read alike, and a command without these marks comes back unchanged.
+ */
+export function fromPowerShell(line) {
+  const s = typeof line === 'string' ? line : '';
+  return s
+    .replace(/@(['"])[ \t]*\r?\n(?:[\s\S]*?\r?\n)?\1@/g, "''")
+    .replace(/`(\r?\n|[\s\S])?/g, (_, next) => (next === undefined ? '' : /\n/.test(next) ? ' ' : `\\${next}`));
+}
+
+/**
  * The words of each simple command of a shell line, in order. Text inside quotes, $(...), backticks, heredoc bodies
  * and comments is never a command; redirections and their targets are dropped. A substitution inside a word is kept
  * as "$()", so a word that was computed is recognisable as not literal.
