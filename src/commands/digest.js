@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { ok, fail } from '../core/output.js';
 import { gh, ghJson, remoteCheck, warm, dropWarm } from '../core/exec.js';
 import { loadMerged, mergedLightArgs } from '../core/merged.js';
-import { openPrsArgs } from '../core/queue.js';
+import { openPrsArgs, readOpenPrs, prsUnreadLine } from '../core/queue.js';
 import { reportRemote } from '../core/remote.js';
 import { loadConfig } from '../core/config.js';
 import { listIssues, issueListArgs, loadDependencies, WAITING_ARGS } from '../core/issues.js';
@@ -53,9 +53,12 @@ export const digestReads = (root, captain) => [
 
 /** Live data through gh (tests pass deps.data instead). */
 export function githubData(root) {
+  // #69: a failed read of the open PRs travels with the data, so the digest says it instead of showing none
+  const read = readOpenPrs({ cwd: root });
   return {
     issues: listIssues({ limit: 500 }),
-    prs: ghJson(OPEN_PRS_ARGS, { cwd: root, allowFail: true }) ?? [],
+    prs: read.prs,
+    ...(read.error ? { prs_error: read.error } : {}),
     // #11: the newest merges (no --search: GitHub search can be unavailable for a repo), filtered to the last week later
     // #64: kept between runs; a failed lookup is an empty list here, as before
     merged: loadMerged({ root, fields: MERGED_FIELDS }) ?? [],
@@ -128,9 +131,11 @@ export default {
     // #43: a stale remote name is said, so possibly incomplete lists are not read as facts (tests pass data: no lookup);
     // #54: crew repairs it once and says so instead
     const remote = remoteCheck(root, deps, !deps.data);
-    return reportRemote(ok(`${c.human} need a human, ${c.stale} stale, ${c.prs} PRs waiting, ${c.idle} idle${posted ? `; digest #${posted.issue}${posted.created ? ' created and pinned' : ' updated'}` : ''}`, {
-      status: c.human || c.stale ? 'warning' : 'success',
-      artifacts: { counts: c, sections: model.sections, markdown, issue: posted?.issue ?? null },
+    const unread = model.prs_unread ?? null;
+    return reportRemote(ok(`${c.human} need a human, ${c.stale} stale, ${unread ? 'PRs could not be read' : `${c.prs} PRs waiting`}, ${c.idle} idle${posted ? `; digest #${posted.issue}${posted.created ? ' created and pinned' : ' updated'}` : ''}`, {
+      status: c.human || c.stale || unread ? 'warning' : 'success',
+      artifacts: { counts: c, sections: model.sections, markdown, issue: posted?.issue ?? null, ...(unread ? { prs_unread: unread } : {}) },
+      ...(unread ? { next_actions: [prsUnreadLine(unread)] } : {}),
     }), remote);
   },
 };

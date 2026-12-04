@@ -10,7 +10,7 @@ import {
   labelValue, tierAllows, slugify, isStale, pauseIssues, PAUSE_LABEL, STATUS, TIERS,
   afterIssues, decidePromotions, cancelledText, loadDependencies, claimGate, blockedNote,
 } from '../core/issues.js';
-import { prQueue, taskOrder, openPrsArgs } from '../core/queue.js';
+import { prQueue, taskOrder, readOpenPrs, prsUnreadLine } from '../core/queue.js';
 import { updateHint } from '../core/version.js';
 import upgradeCmd from './upgrade.js';
 import { loadQuestions } from './ask.js';
@@ -138,7 +138,14 @@ const next = {
       sleep(Math.min(60_000, until - now()));
     }
   },
-  once({ area, tier = 'high', tasks_only = false, reviews_only = false } = {}, deps = {}) {
+  once(opts = {}, deps = {}) {
+    // #69: a failed read of the open PRs does not stop the work, but it is said: "nothing waits" would be a guess
+    const seen = {};
+    const r = this.pick(opts, deps, seen);
+    if (!seen.prsError || r.status === 'error' || !r.next_actions) return r;
+    return { ...r, next_actions: [...r.next_actions, prsUnreadLine(seen.prsError)], artifacts: { ...r.artifacts, prs_unread: seen.prsError } };
+  },
+  pick({ area, tier = 'high', tasks_only = false, reviews_only = false } = {}, deps = {}, seen = {}) {
     const paused = (deps.pauseGuard ?? pauseGuard)();
     if (paused) return paused;
     const { config, root } = deps.config ? { config: deps.config, root: deps.root } : loadConfig();
@@ -173,7 +180,9 @@ const next = {
       next_actions: [`skill crew-review: gh pr view ${rv.number}, gh pr diff ${rv.number}`, `crew pr review ${rv.number}${rv.sha ? ` --expected-head ${rv.sha}` : ""} --verdict approve|changes --note "..."`, 'crew task next'],
     });
     if (!tasks_only) {
-      const prs = deps.prs ?? openPrs(root);
+      const read = deps.prs ? { prs: deps.prs, error: null } : (deps.readPrs ?? (() => openPrs(root)))();
+      seen.prsError = read.error;
+      const prs = read.prs;
       const q = prQueue(prs, { me, login, reviewers: teamReviewers(team), config });
       // the review station of the factory (crew worker --station review): reviews only, nothing else
       if (reviews_only) {
@@ -270,9 +279,9 @@ function teamFromPrd(root) {
   return existsSync(p) ? parsePrd(readFileSync(p, 'utf8')).team : null;
 }
 
-/** Open PRs with what the queue needs: body (author agent), comments (reviews), checks. */
+/** Open PRs with what the queue needs: body (author agent), comments (reviews), checks. → { prs, error } (#69) */
 function openPrs(root) {
-  return ghJson(openPrsArgs(), { cwd: root, allowFail: true }) ?? [];
+  return readOpenPrs({ cwd: root });
 }
 
 /**

@@ -427,7 +427,21 @@ async function kickoffSteps({ file = DEFAULT_PRD, apply = false, skip_discovery 
     }
   }
   const assignees = [...new Set(plan.ops.filter((o) => o.op === 'create' && o.assignee).map((o) => o.assignee))];
-  const outsiders = assignees.filter((l) => gh(['api', `repos/{owner}/{repo}/collaborators/${l}`]).code !== 0);
+  // #74: only GitHub's 404 says "not a collaborator". A call that fails any other way (a proxy that refuses the endpoint,
+  // the network, a 5xx) says nothing about the person: crew goes on and names what it could not check. If such a login
+  // really has no access, GitHub refuses the assignment when the task is created (kickoff_partial names the cause).
+  const outsiders = [];
+  const unchecked = [];
+  let uncheckedCause = '';
+  for (const login of assignees) {
+    const r = gh(['api', `repos/{owner}/{repo}/collaborators/${login}`]);
+    if (r.code === 0) continue;
+    const said = `${r.stderr ?? ''}\n${r.stdout ?? ''}`;
+    if (/HTTP 404\b/.test(said)) { outsiders.push(login); continue; }
+    unchecked.push(login);
+    uncheckedCause ||= said.split('\n').map((l) => l.trim()).find(Boolean) ?? `gh api exited with code ${r.code ?? '?'}`;
+  }
+  if (unchecked.length) warnings.push(`could not check that ${unchecked.join(', ')} ${unchecked.length === 1 ? 'is a collaborator' : 'are collaborators'} of the repo (${uncheckedCause}): their tasks are assigned anyway; if one of them has no access, GitHub refuses that task and kickoff says which`);
   if (outsiders.length) {
     return fail('team_not_collaborator', `crew-team contains people who are not repo members: ${outsiders.join(', ')}`, {
       cause_hint: 'a task can only be assigned to a member with access (the invitation must be accepted)',
@@ -455,7 +469,7 @@ async function kickoffSteps({ file = DEFAULT_PRD, apply = false, skip_discovery 
     ? { state: 'failed', note: `${file} changed while the tasks were created (now ${shortRev(prdRevision(now))}, approved ${shortRev(rev)}): not publishing it; the captain checks the change and approves it again` }
     : deps.publish ? deps.publish() : deps.gh ? { state: 'skipped' } : publishPlan({ root, me: agentId(), files: planFiles });
   if (pub.state === 'failed') warnings.push(pub.note);
-  const artifacts = { apply: true, created: res.created, map: res.map, skipped: plan.ops.filter((o) => o.op === 'skip' || o.op === 'changed').map((o) => o.id), warnings, plan_published: pub.state, ...(skip_discovery ? { skipped_checks: skipped } : {}) };
+  const artifacts = { apply: true, created: res.created, map: res.map, skipped: plan.ops.filter((o) => o.op === 'skip' || o.op === 'changed').map((o) => o.id), warnings, plan_published: pub.state, ...(unchecked.length ? { members_unchecked: unchecked } : {}), ...(skip_discovery ? { skipped_checks: skipped } : {}) };
   const summary = `Kickoff: created ${res.created.length}, skipped ${artifacts.skipped.length}`;
   const next_actions = ['crew status', 'briefly tell the humans (in their language): how many tasks, who owns what, what is on the demo path, what was cut; members start the cycle: /loop 10m Work through the crew-workflow cycle'];
   return warnings.length ? warn(summary, { artifacts, next_actions: [...warnings, ...next_actions] }) : ok(summary, { artifacts, next_actions });

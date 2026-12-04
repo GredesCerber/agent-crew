@@ -2,10 +2,10 @@
 import { ok } from '../core/output.js';
 import { listIssues, issueListArgs, labelValue } from '../core/issues.js';
 import { loadConfig, agentId } from '../core/config.js';
-import { ghJson, remoteCheck, warm, dropWarm } from '../core/exec.js';
+import { remoteCheck, warm, dropWarm } from '../core/exec.js';
 import { loadMerged, mergedLightArgs } from '../core/merged.js';
 import { reportRemote } from '../core/remote.js';
-import { prQueue, openPrsArgs } from '../core/queue.js';
+import { prQueue, openPrsArgs, readOpenPrs, prsUnreadLine } from '../core/queue.js';
 import { pastGates } from '../core/flow.js';
 import { pastGatesLine } from './flow.js';
 import { GATES_DAYS, MERGED_FIELDS } from './digest.js';
@@ -71,7 +71,9 @@ function statusView({ config, root, live }, deps) {
     return `#${i.number} ${i.title} — ${who(i)}, ${age} min ago${age > config.lease_minutes ? ' ⚠ going stale' : ''}`;
   });
   const blocked = [...(by.blocked ?? []), ...(by['needs-spec'] ?? [])].map((i) => `#${i.number} ${i.title} (${labelValue(i, 'status')}, area ${labelValue(i, 'area') ?? '?'}, ${who(i)})`);
-  const prs = deps.prs ?? ghJson(OPEN_PRS_ARGS, { cwd: root, allowFail: true }) ?? [];
+  // #69: a failed read is said below, never shown as "no PRs wait"
+  const read = deps.prs ? { prs: deps.prs, error: null } : (deps.readPrs ?? (() => readOpenPrs({ cwd: root })))();
+  const prs = read.prs;
   const waiting_prs = prLines(prs, { config, now });
   // #11: the last week's merges that went past the gates (counts here; crew digest lists them). No --search: GitHub
   // search can be unavailable for a repo while plain listing works, so the newest merges are filtered by date here.
@@ -93,6 +95,7 @@ function statusView({ config, root, live }, deps) {
   const past_gates = { red_at_merge: g.red_at_merge.length, pending_at_merge: g.pending_at_merge.length, outside_crew: g.outside_crew.length };
   const gatesLine = pastGatesLine(g, GATES_DAYS);
   const next_actions = [
+    ...(read.error ? [prsUnreadLine(read.error)] : []),
     ...(silent ? [silent] : []),
     ...(gatesLine ? [`${gatesLine} (crew digest lists them)`] : []),
     ...(blocked.length ? ['captain: triage the stuck ones — gh issue view <id>; answer and return to the queue: crew task release <id> --force --note "answer: ..."; or add a task to the PRD for the right area and run crew kickoff --apply'] : []),
@@ -100,9 +103,9 @@ function statusView({ config, root, live }, deps) {
     'crew task next',
   ];
   // #43: a stale remote name is said, so possibly incomplete lists are not read as facts; #54: or repaired and said
-  return reportRemote(ok(`Open tasks: ${issues.length} · ${Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(' · ')}${waiting_prs.length ? ` · PRs waiting: ${waiting_prs.length}` : ''}`, {
-    status: silent ? 'warning' : 'success',
-    artifacts: { ...(captainLine ? { captain: captainLine, ...(silence ? { captain_last_active: silence.at } : {}) } : {}), counts, working, blocked, waiting_prs, past_gates },
+  return reportRemote(ok(`Open tasks: ${issues.length} · ${Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(' · ')}${read.error ? ' · PRs: could not be read' : waiting_prs.length ? ` · PRs waiting: ${waiting_prs.length}` : ''}`, {
+    status: silent || read.error ? 'warning' : 'success',
+    artifacts: { ...(read.error ? { prs_unread: read.error } : {}),...(captainLine ? { captain: captainLine, ...(silence ? { captain_last_active: silence.at } : {}) } : {}), counts, working, blocked, waiting_prs, past_gates },
     next_actions,
   }), remoteCheck(root, deps));
 }

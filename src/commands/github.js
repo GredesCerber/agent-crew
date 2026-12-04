@@ -13,10 +13,35 @@ import { HARNESS_ROOT } from '../core/config.js';
 import { GUARD_CONTEXT, PRT_POLICY_URL } from '../core/guard.js';
 
 /**
- * #70: what crew cannot set up itself. crew-guard starts from pull_request_target, which GitHub blocks in public
- * repositories by default; allowing it is a security decision of the repo's admin, so setup only says so.
+ * #70: crew-guard starts from pull_request_target, which GitHub blocks in public repositories by default. A repo admin
+ * allows it in an Actions event policy; --apply sets that policy for this one workflow file, so no manual step is left.
+ * GUARD_EVENTS is an allowlist for the file: it must name every event the template workflow starts from (a test checks).
  */
-export const GUARD_TRIGGER_NOTE = `if the repository is public: crew-guard starts from pull_request_target, which GitHub blocks there by default, so a repo admin allows the event in an Actions event policy (${PRT_POLICY_URL}); crew doctor says whether it is blocked`;
+export const GUARD_WORKFLOW = '.github/workflows/crew-guard.yml';
+export const GUARD_EVENTS = ['pull_request_target', 'issue_comment', 'workflow_dispatch'];
+export const GUARD_POLICY_NAME = 'crew-guard may start from pull_request_target';
+
+/** The body of the policy (pure): one file, its own events, nothing about other workflows. */
+export function guardPolicyBody() {
+  return {
+    name: GUARD_POLICY_NAME,
+    enforcement: 'active',
+    conditions: { workflow_path: { include: [GUARD_WORKFLOW], exclude: [] } },
+    rules: [{ type: 'restrict_action_events', parameters: { allowed_events: [...GUARD_EVENTS] } }],
+  };
+}
+
+/** The step as the plan shows it. --apply decides at run time whether it creates, updates or leaves it (guardPolicy). */
+export const guardPolicyStep = (repo) => ({
+  id: 'actions-policy:crew-guard',
+  summary: `public repositories only: an Actions event policy that lets ${GUARD_WORKFLOW} (and no other workflow) start from ${GUARD_EVENTS.join(', ')}; GitHub blocks pull_request_target there by default. Skipped for a private repo and when the repo already has Actions policies of its own`,
+  method: 'POST',
+  path: `repos/${repo}/actions/policies`,
+  body: guardPolicyBody(),
+});
+
+/** What the dry run says about that step (it makes no GitHub calls, so it cannot know whether the repo is public). */
+export const GUARD_TRIGGER_NOTE = `in a public repository --apply also sets one Actions event policy: ${GUARD_WORKFLOW} (and no other workflow) may start from pull_request_target, which GitHub blocks there by default (${PRT_POLICY_URL}); --no_guard_policy leaves that to a repo admin`;
 
 export const PKG = JSON.parse(readFileSync(join(HARNESS_ROOT, 'package.json'), 'utf8'));
 /** The npm package with a pinned version: CI installs exactly this version (public registry, no token). */
@@ -189,6 +214,42 @@ export function applyPlan(plan, cwd, sh = run) {
 }
 
 /**
+ * #70: let crew-guard start in a public repo. Reads first and changes as little as it can: a private repo is not
+ * affected by GitHub's default and is left alone; policies a person or an organization made are never changed (they
+ * may already allow the event, and two policies together are theirs to reason about); crew's own policy, found by its
+ * name, is updated in place. A failure is never fatal for setup: the manual way is named instead.
+ * → { state: created | updated | kept | private | unknown | unreadable | failed, warning? }
+ */
+export function guardPolicy({ repo, root, sh = run }) {
+  const get = (path) => sh('gh', ['api', path], { cwd: root, allowFail: true });
+  const json = (r) => { try { return JSON.parse(r.stdout || 'null'); } catch { return null; } };
+  const said = (r) => `${r.stderr ?? ''}\n${r.stdout ?? ''}`.trim().split('\n')[0] || 'gh failed';
+  const byHand = `a repo admin allows pull_request_target for ${GUARD_WORKFLOW} in an Actions event policy (${PRT_POLICY_URL}); crew doctor says whether crew-guard starts`;
+  const about = get(`repos/${repo}`);
+  const priv = about.code === 0 ? json(about)?.private : undefined;
+  if (priv === true) return { state: 'private' };
+  if (priv !== false) {
+    return { state: 'unknown', warning: `could not tell whether ${repo} is public (${about.code === 0 ? 'gh answered without "private"' : said(about)}), so no Actions policy was set for crew-guard: if it is public, run crew github setup --apply again, or ${byHand}` };
+  }
+  const listed = get(`repos/${repo}/actions/policies`);
+  const policies = listed.code === 0 ? json(listed)?.policies : null;
+  if (!Array.isArray(policies)) {
+    return { state: 'unreadable', warning: `could not read the Actions policies of ${repo} (${listed.code === 0 ? 'gh answered something that is not a list' : said(listed)}), so none was set for crew-guard: ${byHand}` };
+  }
+  const ours = policies.find((p) => p?.name === GUARD_POLICY_NAME && (p.source_type ?? 'Repository') === 'Repository');
+  const others = policies.filter((p) => p !== ours);
+  if (!ours && others.length) {
+    return { state: 'kept', warning: `${repo} already has Actions policies (${others.map((p) => p?.name ?? `#${p?.id}`).join(', ')}): crew leaves them as they are and adds none. Check that they let ${GUARD_WORKFLOW} start from pull_request_target (${PRT_POLICY_URL}); crew doctor says whether crew-guard starts` };
+  }
+  const step = ours ? { method: 'PUT', path: `repos/${repo}/actions/policies/${ours.id}`, body: guardPolicyBody() } : guardPolicyStep(repo);
+  const r = call(step, root, sh);
+  if (r.code !== 0) {
+    return { state: 'failed', warning: `the Actions policy for crew-guard was not ${ours ? 'updated' : 'created'} (${said(r)}); everything else is applied: ${byHand}` };
+  }
+  return { state: ours ? 'updated' : 'created' };
+}
+
+/**
  * #59: may the variable step move CREW_HARNESS? CI installs that crew and fails every PR with adapters_stale while the
  * project's files on origin's default branch are older, so an existing pin stays until they match the installed package.
  * No pin yet (a new project): nothing to compare. deps.differs: the comparison (tests); by default the one crew upgrade
@@ -228,10 +289,11 @@ export default {
     { name: 'apply', type: 'boolean', description: 'execute the plan (without the flag — only show it)' },
     { name: 'no_protection', type: 'boolean', description: 'do not touch the protection of the branch (a private repo on the free plan cannot have one)' },
     { name: 'local_checks', type: 'boolean', description: 'GitHub Actions do not run here: count check and crew-guard from crew tick on a team machine (any source). Run setup again without it once Actions work' },
+    { name: 'no_guard_policy', type: 'boolean', description: 'do not set the Actions event policy that lets crew-guard start from pull_request_target in a public repo (a repo admin sets it by hand)' },
   ],
   // cwd and deps.run — for calls from crew up (project folder and a gh stub in tests); not passed from the CLI.
   // deps.differs and deps.tmp: the files comparison of #59 and where its temporary worktree goes (tests).
-  async run({ repo, harness, branch = 'main', apply = false, cwd, no_protection = false, local_checks = false }, deps = {}) {
+  async run({ repo, harness, branch = 'main', apply = false, cwd, no_protection = false, local_checks = false, no_guard_policy = false }, deps = {}) {
     const sh = deps.run ?? run;
     // an explicit --harness is a person's choice: applied as given, nothing compared
     const explicitHarness = harness !== undefined && harness !== null && harness !== '';
@@ -272,13 +334,18 @@ export default {
     }
     if (pinned.warning) merged.warnings.push(pinned.warning);
     const pinInfo = { current: pinned.pin, held: pinned.hold };
+    // #70: the Actions event policy crew-guard needs in a public repo. Kept apart from the plan: it is decided from
+    // what the repo has when applying, and a refusal there must not undo or fail the rest.
+    const policyStep = no_guard_policy ? null : guardPolicyStep(resolved ?? '<owner>/<name>');
+    if (no_guard_policy) merged.warnings.push(`the Actions event policy is left to a repo admin (--no_guard_policy): in a public repository crew-guard starts from pull_request_target only after they allow it (${PRT_POLICY_URL})`);
 
     if (!apply) {
       const pinNote = explicitHarness ? '' : `; it also leaves an existing CREW_HARNESS where it is while the project's files on origin's default branch are older than agent-crew ${PKG.version}: crew upgrade --apply comes first`;
+      if (policyStep) plan = [...plan, policyStep];
       const summary = `Setup plan for ${resolved ?? '<owner>/<name>'}: ${plan.length} gh api calls (dry-run, nothing changed; --apply first reads the current protection of ${branch} and keeps its rules${pinNote})`;
       const opts = {
         artifacts: { repo: resolved, apply: false, plan, kept: merged.kept, warnings: merged.warnings, blockers: merged.blockers },
-        next_actions: [...merged.blockers, ...merged.warnings, resolved ? `crew github setup --repo ${resolved} --apply` : 'crew github setup --repo <owner>/<name> --apply', GUARD_TRIGGER_NOTE],
+        next_actions: [...merged.blockers, ...merged.warnings, resolved ? `crew github setup --repo ${resolved} --apply` : 'crew github setup --repo <owner>/<name> --apply', ...(policyStep ? [GUARD_TRIGGER_NOTE] : [])],
       };
       return resolved && !merged.warnings.length && !merged.blockers.length ? ok(summary, opts) : warn(summary + (resolved ? '' : ' — repo not determined, pass --repo'), opts);
     }
@@ -300,9 +367,13 @@ export default {
         artifacts: { repo: resolved, results },
       });
     }
-    return (merged.warnings.length ? warn : ok)(`Repo ${resolved} configured: ${results.length} steps${merged.kept.length ? ` (kept ${merged.kept.length} existing rule(s))` : ''}${pinned.hold ? `; CREW_HARNESS left at ${pinned.pin} until the project's files match agent-crew ${PKG.version} (crew upgrade --apply first)` : ''}`, {
-      artifacts: { repo: resolved, results, kept: merged.kept, warnings: merged.warnings, pin: pinInfo },
-      next_actions: [...merged.warnings, 'crew status', GUARD_TRIGGER_NOTE],
+    // last, after everything else is applied: its failure is a warning with the manual way, never a failed setup
+    const policy = policyStep ? guardPolicy({ repo: resolved, root, sh }) : { state: 'skipped' };
+    if (policy.warning) merged.warnings.push(policy.warning);
+    const policySaid = policy.state === 'created' || policy.state === 'updated' ? `; Actions policy "${GUARD_POLICY_NAME}" ${policy.state}` : '';
+    return (merged.warnings.length ? warn : ok)(`Repo ${resolved} configured: ${results.length} steps${merged.kept.length ? ` (kept ${merged.kept.length} existing rule(s))` : ''}${pinned.hold ? `; CREW_HARNESS left at ${pinned.pin} until the project's files match agent-crew ${PKG.version} (crew upgrade --apply first)` : ''}${policySaid}`, {
+      artifacts: { repo: resolved, results, kept: merged.kept, warnings: merged.warnings, pin: pinInfo, policy: { state: policy.state } },
+      next_actions: [...merged.warnings, 'crew status'],
     });
   },
 };
