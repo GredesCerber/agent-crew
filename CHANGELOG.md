@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Fixed
+- **A failed read of the open PRs is said, not shown as "no open PRs" (#69).** When `gh` could not list the open PRs (a refused query as in #67, an expired token, a rate limit, an outage), four readers took the failure for an empty list. Now they say it, with the first line of what `gh` answered. `crew task next` still hands out a task and adds one line (and `artifacts.prs_unread`): reviews, merges and PRs that wait for a fix are unknown, not none. `crew status` and `crew digest` turn into a warning and write "PRs: could not be read" instead of a count; the pinned digest says it in its Pull requests section. `crew merge-ready` returns the error `prs_unread` instead of `Ready to merge: none`, so the scheduled job (and the `merge-ready` step of `crew tick`) turns red; in the scheduled job the steps after it (promote, digest) then do not run until the read works again. A list that was read and is empty is reported as before. `crew board` already said it.
+
 ## [0.18.0] — 2026-12-04
 
 ### Added

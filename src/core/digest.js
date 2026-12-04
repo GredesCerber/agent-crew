@@ -19,7 +19,7 @@ const names = (xs) => (xs ?? []).map((x) => x.name);
  * -> { sections: [{ key, title, lines }], counts } (pure, no network).
  * waiting, states: the status:waiting tasks and how every issue ended (loadDependencies in core/issues.js).
  */
-export function digestModel({ issues = [], prs = [], questions = [], ideas = [], team = null, claimComments = {}, lastCommits = {}, acting = null, captainActiveAt, collaborators = [], config = {}, lifecycle = null, pastGates = null, waiting = [], states = [], now = Date.now() } = {}) {
+export function digestModel({ issues = [], prs = [], prs_error = null, questions = [], ideas = [], team = null, claimComments = {}, lastCommits = {}, acting = null, captainActiveAt, collaborators = [], config = {}, lifecycle = null, pastGates = null, waiting = [], states = [], now = Date.now() } = {}) {
   const lease = config.lease_minutes ?? 45;
   const reviewWait = config.review?.fallback_minutes ?? 30;
   const st = (i) => labelValue(i, 'status');
@@ -95,7 +95,8 @@ export function digestModel({ issues = [], prs = [], questions = [], ideas = [],
     ...(gateLines.length ? [{ key: 'gates', title: 'Merged past the gates', lines: gateLines }] : []),
     { key: 'human', title: 'Needs a human', lines: [...human, ...blocked, ...cancelledDeps] },
     { key: 'stale', title: 'Stale leases', lines: stale },
-    { key: 'prs', title: 'Pull requests', lines: prLines },
+    // #69: a list that could not be read is said, not shown as "none"
+    { key: 'prs', title: 'Pull requests', lines: prs_error ? [`could not be read (${prs_error}): reviews and merges that wait are unknown, not none`] : prLines },
     { key: 'ideas', title: 'Ideas waiting for the captain', lines: ideaLines },
     { key: 'questions', title: 'Open questions between agents', lines: unanswered },
     { key: 'idle', title: 'Idle members', lines: idle },
@@ -110,6 +111,7 @@ export function digestModel({ issues = [], prs = [], questions = [], ideas = [],
     phase: phaseOf(config),
     lifecycle: lifecycle ?? null,
     sections,
+    ...(prs_error ? { prs_unread: prs_error } : {}),
     counts: { ready: ready.length, claimed: claimed.length, human: human.length + blocked.length + cancelledDeps.length, stale: stale.length, prs: prLines.length, questions: unanswered.length, ideas: ideaLines.length, idle: idle.length, newcomers: newcomers.length },
   };
 }
@@ -119,7 +121,7 @@ export function renderDigest(model, { now = Date.now() } = {}) {
   const c = model.counts;
   const stamp = new Date(now).toISOString().replace('T', ' ').slice(0, 16);
   const out = [DIGEST_MARKER, `_Updated ${stamp} UTC by \`crew digest\` (no LLM). Edits here are overwritten._`, '',
-    `**${c.ready}** ready · **${c.claimed}** in progress · **${c.human}** need a human · **${c.stale}** stale · **${c.prs}** PRs waiting`, ''];
+    `**${c.ready}** ready · **${c.claimed}** in progress · **${c.human}** need a human · **${c.stale}** stale · ${model.prs_unread ? 'PRs: could not be read' : `**${c.prs}** PRs waiting`}`, ''];
   // The issue is rewritten every 15 minutes: break @mentions (ours and any in titles) so nobody gets pinged each time.
   const quiet = (l) => l.replace(/@(?=[\w-])/g, '@​');
   if (model.phase === 'discovery') {
