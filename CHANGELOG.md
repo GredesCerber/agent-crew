@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- **`crew github setup --apply` lets `crew-guard` start in a public repository without a manual step (#70).** GitHub blocks `pull_request_target` in public repositories by default, and until now a repo admin had to allow it by hand. `--apply` now sets one Actions event policy, named "crew-guard may start from pull_request_target", for the file `.github/workflows/crew-guard.yml` only and the three events that workflow starts from (`pull_request_target`, `issue_comment`, `workflow_dispatch`); no other workflow is named. It reads first and changes as little as it can: a private repository is left alone (GitHub's default does not apply there); when the repo already has Actions policies of its own, or inherits them from its organization, none is added or changed and setup says to check them; its own policy is updated in place on a second run. A policy that cannot be read or set is a warning that names the manual way, never a failed setup: protection, labels and `CREW_HARNESS` are applied all the same. The dry run shows the step and still makes no GitHub calls. `--no_guard_policy` leaves the policy to the admin. Needs admin rights on the repo, like the rest of setup. Existing public projects: run `crew github setup --apply` once more; `crew doctor` then stops reporting the blocked trigger after the next PR event.
+
 ## [0.18.0] — 2026-12-04
 
 ### Added

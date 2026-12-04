@@ -43,7 +43,7 @@ export function guardTrigger(runs) {
   if (!failed) return null;
   const later = 'Until then a PR gets its crew-guard status only when the scheduled job recomputes it';
   if (finished[0].private === false) {
-    return { cause: 'policy', runs: failed, note: `crew-guard does not start on new PRs: its latest ${failed} run(s) from pull_request_target ended as startup_failure. GitHub restricts pull_request_target on public repositories by default; a repo admin allows the event in an Actions event policy (${PRT_POLICY_URL}). ${later}` };
+    return { cause: 'policy', runs: failed, note: `crew-guard does not start on new PRs: its latest ${failed} run(s) from pull_request_target ended as startup_failure. GitHub restricts pull_request_target on public repositories by default; fix: a repo admin runs crew github setup --apply (it allows the event for crew-guard.yml only), or sets an Actions event policy by hand (${PRT_POLICY_URL}). ${later}` };
   }
   return { cause: 'startup', runs: failed, note: `crew-guard does not start on new PRs: its latest ${failed} run(s) ended as startup_failure (no job ran); see gh run list --workflow crew-guard.yml and open the newest run for GitHub's reason. ${later}` };
 }

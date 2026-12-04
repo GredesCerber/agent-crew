@@ -58,11 +58,13 @@ function fakeGh({ pin = OLD_PIN } = {}) {
       prs.push(pr);
       return res(pr.url);
     }
+    // #70: a private repo, so the Actions policy step of setup (test/guard-policy-setup-070.test.js) stays out of these tests
+    if (args[0] === 'api' && args[1] === 'repos/o/proj') return res('{"private":true}');
     if (args[0] === 'api' && !args.includes('-X')) return /\/protection$/.test(args[1]) ? res('', 1, 'gh: Branch not protected (HTTP 404)') : res('{}');
     if (args[0] === 'api') return res('{}');
     return res('', 1, `unexpected gh ${args.join(' ')}`);
   };
-  const sh = (cmd, args, opts) => (cmd === 'gh' ? gh(args, opts) : res('', 1, `unexpected ${cmd}`));
+  const sh =(cmd, args, opts) => (cmd === 'gh' ? gh(args, opts) : res('', 1, `unexpected ${cmd}`));
   return {
     gh, sh, calls,
     writes: () => calls.filter((c) => c.args[0] === 'api' && c.args.includes('-X')).map((c) => `${c.args[c.args.indexOf('-X') + 1]} ${c.args[c.args.indexOf('-X') + 2]}`),
