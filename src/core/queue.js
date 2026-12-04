@@ -4,6 +4,7 @@
 import { authorAgent, linkedIssue, reviewPolicy, reviewState, vendorOf, commitWriters } from './guard.js';
 import { labelValue, tierAllows } from './issues.js';
 import { sameAgent } from './session.js';
+import { gh as ghReal } from './exec.js';
 
 /** What the queue needs of each open PR: body (author agent), comments (reviews), checks, commits (who wrote code). */
 export const OPEN_PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
@@ -16,6 +17,24 @@ export const OPEN_PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,au
 export const OPEN_PRS_LIMIT = 40;
 /** The one read of the open PRs: crew task next, status, digest, board and merge-ready all ask exactly this. */
 export const openPrsArgs = () => ['pr', 'list', '--state', 'open', '--limit', String(OPEN_PRS_LIMIT), '--json', OPEN_PR_FIELDS];
+
+/**
+ * #69: the open PRs, with whether they could be read. → { prs, error }: error is null, or the first line of what gh
+ * answered; prs is then [] and must not be taken for an empty queue (that is how #67 stayed unnoticed). gh: the runner
+ * (tests pass a stub); cwd: the project root.
+ */
+export function readOpenPrs({ cwd, gh = ghReal } = {}) {
+  const r = gh(openPrsArgs(), { cwd, allowFail: true });
+  if (r?.code !== 0) return { prs: [], error: String(r?.stderr || r?.stdout || '').split('\n').map((l) => l.trim()).find(Boolean) ?? `gh pr list exited with code ${r?.code ?? '?'}` };
+  try {
+    const prs = JSON.parse(r.stdout || 'null');
+    if (Array.isArray(prs)) return { prs, error: null };
+  } catch { /* said below */ }
+  return { prs: [], error: 'gh pr list answered something that is not a list' };
+}
+
+/** One line for an agent or a person: the list is unknown, not empty. */
+export const prsUnreadLine = (error) => `the open PRs could not be read (${error}): reviews, merges and PRs that wait for a fix are unknown, this is not an empty queue; crew doctor checks gh`;
 
 export const riskOfPr = (pr) => (pr.labels ?? []).map((l) => l.name ?? l).find((n) => n.startsWith('risk:'))?.slice(5) ?? 'med';
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
