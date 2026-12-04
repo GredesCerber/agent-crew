@@ -16,8 +16,11 @@ const myLogin = () => {
 };
 
 /** Open ideas, oldest first. */
+/** The read of loadIdeas. */
+export const IDEAS_ARGS = ['issue', 'list', '--state', 'open', '--label', IDEA_LABEL, '--limit', '100', '--json', 'number,title,body,labels,createdAt'];
+
 export function loadIdeas(root) {
-  const list = ghJson(['issue', 'list', '--state', 'open', '--label', IDEA_LABEL, '--limit', '100', '--json', 'number,title,body,labels,createdAt'], { cwd: root, allowFail: true }) ?? [];
+  const list = ghJson(IDEAS_ARGS, { cwd: root, allowFail: true }) ?? [];
   return list.sort((a, b) => a.number - b.number);
 }
 

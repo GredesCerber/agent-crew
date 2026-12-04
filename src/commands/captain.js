@@ -36,11 +36,14 @@ function ruleDiff(a, b) {
  * git: the git runner (tests stub it). -> { captain, captain_handover, source: 'main'|'local', verified, why?,
  * problem?, differs: the fields where this checkout differs from main }
  */
+/** The fetch resolveCaptainRule makes; a view that reads several things at once names it with these arguments (#64). */
+export const CAPTAIN_FETCH_ARGS = ['fetch', '--quiet', 'origin', 'main'];
+
 export function resolveCaptainRule(root, localConfig = {}, { git = realGit } = {}) {
   const local = { captain: localConfig.captain ?? null, captain_handover: localConfig.captain_handover };
   const remotes = git(['remote'], { cwd: root, allowFail: true });
   if (remotes.code !== 0 || !String(remotes.stdout ?? '').trim()) return { ...local, source: 'local', verified: true, why: 'no_remote', differs: [] };
-  git(['fetch', '--quiet', 'origin', 'main'], { cwd: root, allowFail: true });
+  git(CAPTAIN_FETCH_ARGS, { cwd: root, allowFail: true });
   const shown = git(['show', 'origin/main:crew.config.json'], { cwd: root, allowFail: true });
   let main = null;
   let problem = shown.code === 0 ? null : (shown.stderr || shown.stdout || 'git show failed').split('\n')[0].trim();
@@ -98,8 +101,25 @@ const myLogin = () => {
 const lc = (s) => String(s ?? '').toLowerCase();
 
 /** The handover log issue (number and comments), or null. */
+/** The read of the captain's handover issue (loadActingCaptain). */
+export const CAPTAIN_ISSUE_ARGS = ['issue', 'list', '--state', 'open', '--label', CAPTAIN_LABEL, '--limit', '1', '--json', 'number,comments'];
+
 function captainIssue(root) {
-  return (ghJson(['issue', 'list', '--state', 'open', '--label', CAPTAIN_LABEL, '--limit', '1', '--json', 'number,comments'], { cwd: root, allowFail: true }) ?? [])[0] ?? null;
+  return (ghJson(CAPTAIN_ISSUE_ARGS, { cwd: root, allowFail: true }) ?? [])[0] ?? null;
+}
+
+// The three reads of loadCaptainActivity: [API path, jq]
+const ACTIVITY_COMMITS = (login) => [`repos/{owner}/{repo}/commits?author=${encodeURIComponent(login)}&per_page=1`, '[.[] | {at: .commit.author.date}]'];
+const ACTIVITY_COMMENTS = ['repos/{owner}/{repo}/issues/comments?sort=updated&direction=desc&per_page=100', '[.[] | {login: .user.login, at: .updated_at}]'];
+const ACTIVITY_EVENTS = ['repos/{owner}/{repo}/events?per_page=100', '[.[] | {login: .actor.login, at: .created_at}]'];
+const apiArgs = ([path, jq]) => ['api', path, '--jq', jq];
+
+/**
+ * The read-only calls of loadCaptainActivity as [{ cmd, args, cwd }], for a view that fetches several things at the
+ * same time (#64). Without a login: the two that do not depend on who the captain is.
+ */
+export function captainActivityReads(root, login) {
+  return [ACTIVITY_COMMENTS, ACTIVITY_EVENTS, ...(login ? [ACTIVITY_COMMITS(login)] : [])].map((read) => ({ cmd: 'gh', args: apiArgs(read), cwd: root }));
 }
 
 /**
@@ -110,15 +130,15 @@ function captainIssue(root) {
  */
 export function loadCaptainActivity(root, login, { prs = [], gh: call = gh } = {}) {
   if (!login) return null;
-  const list = (path, jq) => {
-    const r = call(['api', path, '--jq', jq], { cwd: root, allowFail: true });
+  const list = (read) => {
+    const r = call(apiArgs(read), { cwd: root, allowFail: true });
     if (r.code !== 0) return [];
     try { const v = JSON.parse(r.stdout || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
   };
   return captainLastActive(login, {
-    commits: list(`repos/{owner}/{repo}/commits?author=${encodeURIComponent(login)}&per_page=1`, '[.[] | {at: .commit.author.date}]').map((c) => c.at),
-    comments: list('repos/{owner}/{repo}/issues/comments?sort=updated&direction=desc&per_page=100', '[.[] | {login: .user.login, at: .updated_at}]'),
-    events: list('repos/{owner}/{repo}/events?per_page=100', '[.[] | {login: .actor.login, at: .created_at}]'),
+    commits: list(ACTIVITY_COMMITS(login)).map((c) => c.at),
+    comments: list(ACTIVITY_COMMENTS),
+    events: list(ACTIVITY_EVENTS),
     prs,
   });
 }

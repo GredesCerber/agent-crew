@@ -14,12 +14,15 @@ import { localChecks } from '../core/localci.js';
 
 const byName = (name) => taskCmds.find((c) => c.name === name);
 
+/** The latest workflow runs actionsHealth looks at first. */
+export const ACTIONS_RUNS_ARGS = ['run', 'list', '--limit', '5', '--json', 'databaseId,conclusion,status,createdAt'];
+
 /**
  * Are GitHub Actions running in this repo? Looks at the latest workflow runs: jobs that failed without running a
  * single step, with GitHub's own annotation saying why (billing, spending limit). → { state: ok|blocked|unknown, reason }
  */
 export function actionsHealth({ j = (args) => ghJson(args, { allowFail: true }) } = {}) {
-  const runs = j(['run', 'list', '--limit', '5', '--json', 'databaseId,conclusion,status,createdAt']);
+  const runs = j(ACTIONS_RUNS_ARGS);
   if (!Array.isArray(runs)) return { state: 'unknown', reason: 'gh could not list workflow runs' };
   if (!runs.length) return { state: 'unknown', reason: 'no workflow runs yet' };
   const finished = runs.filter((r) => r.status === 'completed' && r.conclusion !== 'skipped');

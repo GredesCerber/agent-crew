@@ -201,8 +201,17 @@ function readPin({ root, gh }) {
   return r.code === 0 ? pinnedVersion(String(r.stdout ?? '').trim()) : null;
 }
 
+const FETCH_ARGS = ['fetch', '--quiet', 'origin'];
+const DEFAULT_BRANCH_ARGS = ['repo', 'view', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'];
+
+/**
+ * What the comparison with the package (differsFromPackage) asks first, as [{ cmd, args, cwd }] (#64): the fetch and
+ * the name of the default branch do not depend on each other, so a caller may fetch both at the same time (warm).
+ */
+export const compareReads = (root) => [{ cmd: 'git', args: FETCH_ARGS, cwd: root }, { cmd: 'gh', args: DEFAULT_BRANCH_ARGS, cwd: root }];
+
 function defaultBranch({ root, gh }) {
-  const r = gh(['repo', 'view', '--json', 'defaultBranchRef', '--jq', '.defaultBranchRef.name'], { cwd: root, allowFail: true });
+  const r = gh(DEFAULT_BRANCH_ARGS, { cwd: root, allowFail: true });
   const name = r.code === 0 ? String(r.stdout ?? '').trim() : '';
   if (name) return name;
   const head = String(git(['symbolic-ref', '--short', 'refs/remotes/origin/HEAD'], { cwd: root, allowFail: true }).stdout ?? '').trim();
@@ -350,7 +359,7 @@ function setPin(ctx) {
 }
 
 function fetchOrigin(ctx) {
-  const f = git(['fetch', '--quiet', 'origin'], { cwd: ctx.root, allowFail: true });
+  const f = git(FETCH_ARGS, { cwd: ctx.root, allowFail: true });
   if (f.code === 0) return null;
   return fail('fetch_failed', 'Could not fetch origin: the upgrade is planned against origin\'s default branch', {
     cause_hint: (f.stderr || f.stdout).split('\n')[0], retry: 'git fetch origin, then crew upgrade --apply', stop_when: 'no network or no access to origin: try later',

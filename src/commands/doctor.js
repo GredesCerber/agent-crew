@@ -5,20 +5,46 @@ import { worktreesRoot } from './task.js';
 import { spikeFiles } from './discover.js';
 import { phaseOf, lifecycle } from '../core/discovery.js';
 import { ok, fail } from '../core/output.js';
-import { run, checkRemote, gh as ghReal } from '../core/exec.js';
+import { run, checkRemote, gh as ghReal, warm, dropWarm, identityArgs, repoFromRemote } from '../core/exec.js';
 import { remoteRepairedLine } from '../core/remote.js';
 import { loadConfig, agentId, HARNESS_ROOT } from '../core/config.js';
-import { LOCAL_VERSION, updateHint, compareVersions } from '../core/version.js';
+import { LOCAL_VERSION, updateHint, compareVersions, latestVersionReads } from '../core/version.js';
 import { pinnedVersion } from '../core/guard.js';
-import { differsFromPackage } from './upgrade.js';
+import { differsFromPackage, compareReads } from './upgrade.js';
 import { loadAdapter } from './adapters.js';
 import { allLiveSlots, repoSlotsDir } from '../core/session.js';
-import { actionsHealth } from './tick.js';
+import { actionsHealth, ACTIONS_RUNS_ARGS } from './tick.js';
 
 const probe = (cmd, args) => {
   const r = run(cmd, args, { allowFail: true });
   return r.code === 0 ? (r.stdout || r.stderr).split('\n')[0] : null;
 };
+
+/** The protection of main: which required checks accept a status from any source (#11). */
+export const PROTECTION_ARGS = ['api', 'repos/{owner}/{repo}/branches/main/protection'];
+/** The crew version the repo pins for CI. */
+export const PIN_ARGS = ['variable', 'get', 'CREW_HARNESS'];
+
+/**
+ * What crew doctor asks without needing an earlier answer, as [{ cmd, args, cwd }] (#64): the same commands its checks
+ * run, so each finds its answer ready. project: a crew project is here; cli: the hosts that answer --version; npm: the
+ * lookup of the latest crew when it is due (latestVersionReads); remote: owner/name as origin has it.
+ * The fetch behind pin_ahead is not here: it is needed only when the pin equals the installed crew (see pinAhead).
+ */
+export function doctorReads({ root, project = false, cli = [], npm = [], remote = null, platform = process.platform } = {}) {
+  // a CLI that is a .cmd shim starts only through cmd /c, which the probe tries second
+  const version = (name) => [{ cmd: name, args: ['--version'] }, ...(platform === 'win32' ? [{ cmd: 'cmd', args: ['/c', name, '--version'] }] : [])];
+  return [
+    ...cli.flatMap(version),
+    ...npm,
+    ...(project ? [
+      { cmd: 'gh', args: ACTIONS_RUNS_ARGS },
+      { cmd: 'gh', args: PROTECTION_ARGS, cwd: root },
+      { cmd: 'gh', args: PIN_ARGS, cwd: root },
+      ...(remote ? [{ cmd: 'gh', args: identityArgs(remote), cwd: root }] : []),
+    ] : []),
+  ];
+}
 
 /**
  * Is the crew MCP server wired for each host in this project? Agents should call crew through MCP: host permission
@@ -87,11 +113,14 @@ export function remoteName(root, deps = {}) {
  * equals the installed crew (a different pin is the "crew is outdated" advice, and a comparison costs a fetch and a
  * temporary worktree). → the note, or null: nothing to say, or it could not be compared. Never throws.
  */
-export async function pinAhead(root, { gh = ghReal, local = LOCAL_VERSION, differs = differsFromPackage } = {}) {
+export async function pinAhead(root, { gh = ghReal, local = LOCAL_VERSION, differs = differsFromPackage, warmUp = warm } = {}) {
   try {
-    const r = gh(['variable', 'get', 'CREW_HARNESS'], { cwd: root, allowFail: true });
+    const r = gh(PIN_ARGS, { cwd: root, allowFail: true });
     const pin = r?.code === 0 ? pinnedVersion(String(r.stdout ?? '').trim()) : null;
     if (!pin || compareVersions(pin, local) !== 0) return null;
+    // #64: the comparison starts with a fetch and a question to GitHub that do not depend on each other, so both are
+    // asked at the same time. With a runner of the caller's own nothing is asked in advance: it would never be taken.
+    if (gh === ghReal) warmUp(compareReads(root));
     const d = await differs({ root, gh });
     return d === true ? `CREW_HARNESS pins agent-crew ${pin}, but the project's files on origin's default branch are not at ${pin} yet: CI fails every PR with adapters_stale; fix: crew upgrade --apply, and a person merges its PR` : null;
   } catch {
@@ -131,65 +160,84 @@ export default {
   summary: 'Check the environment: node, git, gh (auth), the agent hosts (claude, codex, antigravity), project config',
   args: [],
   async run() {
-    const { config, path, root } = loadConfig();
-    const winCmd = process.platform === 'win32';
-    const tool = (name, args) => probe(name, args) ?? (winCmd ? probe('cmd', ['/c', name, ...args]) : null);
-    const items = {
-      node: process.version,
-      git: tool('git', ['--version']),
-      gh: tool('gh', ['--version']),
-      gh_auth: run('gh', ['auth', 'status'], { allowFail: true }).code === 0 ? 'ok' : null,
-      config: path ?? null,
-      agent_id: agentId(),
-      // agent sessions of this repository on this machine (sessions in other repos are not siblings)
-      sessions: allLiveSlots({ dir: repoSlotsDir(root) }),
-    };
-    // GitHub Actions of this repo: when they do not run, nothing scheduled happens (leases, merges, digest)
-    const actions = path && items.gh_auth ? actionsHealth() : { state: 'unknown', reason: 'no project or gh not signed in' };
-    items.actions = actions.state === 'blocked' ? `blocked: ${actions.reason}` : actions.state;
-    // a host with a CLI answers --version; an app with no command on PATH (Antigravity) says itself whether it is installed
-    for (const h of config.hosts ?? []) {
-      const a = await loadAdapter(h);
-      items[h] = a && typeof a.installed === 'function' ? (a.installed({ exists: existsSync }) ? 'installed' : null) : tool(h, ['--version']);
+    // #64: answers asked in advance that no check took are dropped when the command ends
+    try {
+      return await checkup();
+    } finally {
+      dropWarm();
     }
-    const required = ['git', 'gh', 'gh_auth'];
-    const missing = required.filter((k) => !items[k]);
-    const hostsMissing = (config.hosts ?? []).filter((h) => !items[h]);
-    if (missing.length) {
-      return fail('env_missing', `Missing: ${missing.join(', ')}`, {
-        cause_hint: missing.includes('gh_auth') ? 'gh is not authenticated' : 'tool is not installed',
-        retry: missing.includes('gh_auth') ? 'gh auth login' : 'install it and re-run crew doctor',
-        artifacts: items,
-      });
-    }
-    items.crew = LOCAL_VERSION;
-    const hint = updateHint();
-    const wiring = path ? hostWiring(root, config.hosts ?? []) : [];
-    if (wiring.length) items.wiring = wiring;
-    const rules = path ? agentRules(root, config.hosts ?? []) : [];
-    if (rules.length) items.rules = rules;
-    const paths = path ? pathRisk(root, { config }) : [];
-    if (paths.length) items.paths = paths;
-    // #14: the project phase; in discovery, source code piling up in spikes/ is an advisory (local git only, no network)
-    if (path) items.phase = phaseOf(config);
-    const drift = items.phase === 'discovery' ? lifecycle({ config, spikes: spikeFiles(root) }).drift : null;
-    // #11: local-checks mode is an honest-agent mode, not a control: say so while it is on
-    const prot = path && items.gh_auth ? run('gh', ['api', 'repos/{owner}/{repo}/branches/main/protection'], { cwd: root, allowFail: true }) : null;
-    const open = prot?.code === 0 ? anySourceChecks((() => { try { return JSON.parse(prot.stdout); } catch { return null; } })()) : [];
-    if (open.length) items.local_checks = open;
-    // #43: a moved or renamed repo still answers on the old name, except label queries
-    const moved = path && items.gh_auth ? remoteName(root) : null;
-    if (moved?.repaired) items.remote_repaired = { from: moved.repaired.from, to: moved.repaired.to, url: moved.repaired.url };
-    else if (moved) items.remote = { remote: moved.remote, canonical: moved.canonical };
-    // #59: a pin ahead of the project's files makes every PR fail adapters_stale
-    const ahead = path && items.gh_auth ? await pinAhead(root) : null;
-    if (ahead) items.pin_ahead = true;
-    const localChecksNote = open.length ? [`main accepts ${open.join(' and ')} from any source (crew github setup --local_checks): any token can post them, agent sessions included; crew digest lists merges past the gates; run crew github setup --apply without --local_checks once GitHub Actions work`] : [];
-    const notes = [...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(ahead ? [ahead] : []), ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
-    return ok(notes.length ? `Environment OK, but ${notes.join('; ')}` : 'Environment ready', {
-      status: notes.length ? 'warning' : 'success',
-      artifacts: items,
-      next_actions: [...(moved?.repaired ? [moved.note] : moved ? [moved.fix] : []), ...(hint ? [hint] : []), ...(path ? ['crew status'] : ['crew init <dir> — create a project'])],
-    });
   },
 };
+
+async function checkup() {
+  const { config, path, root } = loadConfig();
+  const winCmd = process.platform === 'win32';
+  const tool = (name, args) => probe(name, args) ?? (winCmd ? probe('cmd', ['/c', name, ...args]) : null);
+  const items = {
+    node: process.version,
+    git: tool('git', ['--version']),
+    gh: tool('gh', ['--version']),
+    gh_auth: run('gh', ['auth', 'status'], { allowFail: true }).code === 0 ? 'ok' : null,
+    config: path ?? null,
+    agent_id: agentId(),
+    // agent sessions of this repository on this machine (sessions in other repos are not siblings)
+    sessions: allLiveSlots({ dir: repoSlotsDir(root) }),
+  };
+  // a host with a CLI answers --version; an app with no command on PATH (Antigravity) says itself whether it is installed
+  const hosts = [];
+  for (const h of config.hosts ?? []) hosts.push({ name: h, adapter: await loadAdapter(h) });
+  const selfReports = (a) => a && typeof a.installed === 'function';
+  // #64: doctor waits for gh, npm and the hosts' CLIs. Once git and gh are there and signed in, the questions that
+  // need no earlier answer are asked at the same time, and each check below finds its answer ready.
+  if (items.git && items.gh && items.gh_auth) {
+    const origin = path ? run('git', ['remote', 'get-url', 'origin'], { cwd: root, allowFail: true }) : null;
+    warm(doctorReads({
+      root, project: !!path, npm: latestVersionReads(),
+      cli: hosts.filter((h) => !selfReports(h.adapter)).map((h) => h.name),
+      remote: origin?.code === 0 ? repoFromRemote(origin.stdout) : null,
+    }));
+  }
+  // GitHub Actions of this repo: when they do not run, nothing scheduled happens (leases, merges, digest)
+  const actions = path && items.gh_auth ? actionsHealth() : { state: 'unknown', reason: 'no project or gh not signed in' };
+  items.actions = actions.state === 'blocked' ? `blocked: ${actions.reason}` : actions.state;
+  for (const { name, adapter } of hosts) items[name] = selfReports(adapter) ? (adapter.installed({ exists: existsSync }) ? 'installed' : null) : tool(name, ['--version']);
+  const required = ['git', 'gh', 'gh_auth'];
+  const missing = required.filter((k) => !items[k]);
+  const hostsMissing = (config.hosts ?? []).filter((h) => !items[h]);
+  if (missing.length) {
+    return fail('env_missing', `Missing: ${missing.join(', ')}`, {
+      cause_hint: missing.includes('gh_auth') ? 'gh is not authenticated' : 'tool is not installed',
+      retry: missing.includes('gh_auth') ? 'gh auth login' : 'install it and re-run crew doctor',
+      artifacts: items,
+    });
+  }
+  items.crew = LOCAL_VERSION;
+  const hint = updateHint();
+  const wiring = path ? hostWiring(root, config.hosts ?? []) : [];
+  if (wiring.length) items.wiring = wiring;
+  const rules = path ? agentRules(root, config.hosts ?? []) : [];
+  if (rules.length) items.rules = rules;
+  const paths = path ? pathRisk(root, { config }) : [];
+  if (paths.length) items.paths = paths;
+  // #14: the project phase; in discovery, source code piling up in spikes/ is an advisory (local git only, no network)
+  if (path) items.phase = phaseOf(config);
+  const drift = items.phase === 'discovery' ? lifecycle({ config, spikes: spikeFiles(root) }).drift : null;
+  // #11: local-checks mode is an honest-agent mode, not a control: say so while it is on
+  const prot = path && items.gh_auth ? run('gh', PROTECTION_ARGS, { cwd: root, allowFail: true }) : null;
+  const open = prot?.code === 0 ? anySourceChecks((() => { try { return JSON.parse(prot.stdout); } catch { return null; } })()) : [];
+  if (open.length) items.local_checks = open;
+  // #43: a moved or renamed repo still answers on the old name, except label queries
+  const moved = path && items.gh_auth ? remoteName(root) : null;
+  if (moved?.repaired) items.remote_repaired = { from: moved.repaired.from, to: moved.repaired.to, url: moved.repaired.url };
+  else if (moved) items.remote = { remote: moved.remote, canonical: moved.canonical };
+  // #59: a pin ahead of the project's files makes every PR fail adapters_stale
+  const ahead = path && items.gh_auth ? await pinAhead(root) : null;
+  if (ahead) items.pin_ahead = true;
+  const localChecksNote = open.length ? [`main accepts ${open.join(' and ')} from any source (crew github setup --local_checks): any token can post them, agent sessions included; crew digest lists merges past the gates; run crew github setup --apply without --local_checks once GitHub Actions work`] : [];
+  const notes = [...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(ahead ? [ahead] : []), ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
+  return ok(notes.length ? `Environment OK, but ${notes.join('; ')}` : 'Environment ready', {
+    status: notes.length ? 'warning' : 'success',
+    artifacts: items,
+    next_actions: [...(moved?.repaired ? [moved.note] : moved ? [moved.fix] : []), ...(hint ? [hint] : []), ...(path ? ['crew status'] : ['crew init <dir> — create a project'])],
+  });
+}
