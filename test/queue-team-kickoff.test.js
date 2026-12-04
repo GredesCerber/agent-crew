@@ -82,7 +82,8 @@ function fakeGh({ login = 'cap', outsiders = [], prd = PRD(team('cap: api, infra
   const gh = (args) => {
     calls.push(args);
     if (args[0] === 'api' && args[1] === 'user') return { code: 0, stdout: `${login}\n`, stderr: '' };
-    if (args[0] === 'api' && /\/collaborators\//.test(args[1])) return { code: outsiders.includes(args[1].split('/').pop()) ? 1 : 0, stdout: '', stderr: '' };
+    // gh answers a non-collaborator the way GitHub does: 404 (#74: any other failure is not a "no")
+    if (args[0] === 'api' && /\/collaborators\//.test(args[1])) return outsiders.includes(args[1].split('/').pop()) ? { code: 1, stdout: '', stderr: 'gh: Not Found (HTTP 404)' } : { code: 0, stdout: '', stderr: '' };
     if (args[0] === 'label') return { code: 0, stdout: JSON.stringify(labels.map((name) => ({ name }))), stderr: '' };
     if (args[0] === 'issue' && args[1] === 'list') return { code: 0, stdout: args.includes(PRD_APPROVAL_LABEL) ? JSON.stringify(approvedBy(prd)) : '[]', stderr: '' };
     if (args[0] === 'issue' && args[1] === 'create') return { code: 0, stdout: `https://github.com/a/b/issues/${n++}`, stderr: '' };
