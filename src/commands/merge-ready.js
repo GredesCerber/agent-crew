@@ -1,10 +1,10 @@
 // crew merge-ready [--dry_run] — merge every PR that is ready (review done, check and crew-guard green) but that
 // GitHub auto-merge will not merge itself (risk:high, or auto-merge not enabled). Deterministic, no LLM:
 // the sweep job runs it every 15 minutes, so merging no longer depends on an agent session with usage limits.
-import { ok } from '../core/output.js';
-import { gh, ghJson } from '../core/exec.js';
+import { ok, fail } from '../core/output.js';
+import { gh } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
-import { prQueue, openPrsArgs } from '../core/queue.js';
+import { prQueue, readOpenPrs } from '../core/queue.js';
 
 export default {
   name: 'merge-ready',
@@ -13,7 +13,16 @@ export default {
   args: [{ name: 'dry_run', type: 'boolean', description: 'only list what would be merged' }],
   run({ dry_run = false } = {}, deps = {}) {
     const { config, root } = deps.config ? { config: deps.config, root: '.' } : loadConfig();
-    const prs = deps.prs ?? ghJson(openPrsArgs(), { cwd: root, allowFail: true }) ?? [];
+    // #69: a list that could not be read is not an empty list; the error makes the scheduled job red
+    const read = deps.prs ? { prs: deps.prs, error: null } : readOpenPrs({ cwd: root, ...(deps.gh ? { gh: deps.gh } : {}) });
+    if (read.error) {
+      return fail('prs_unread', 'Could not read the open PRs: nothing was checked and nothing was merged', {
+        cause_hint: read.error,
+        retry: 'crew merge-ready (the scheduled job retries by itself on its next run)',
+        stop_when: 'it fails twice in a row: run crew doctor and check GitHub\'s status',
+      });
+    }
+    const prs = read.prs;
     const ready = prQueue(prs, { me: 'crew-merge-ready', login: null, reviewers: [], config }).filter((x) => x.kind === 'merge' && !x.human);
     const merged = [];
     const failed = [];

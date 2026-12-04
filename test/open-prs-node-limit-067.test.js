@@ -28,7 +28,8 @@ test('the read of the open PRs stays under GitHub\'s node limit, with room to sp
 test('every reader of the open PRs asks the one shared list', () => {
   for (const name of ['board', 'digest', 'merge-ready', 'status', 'task']) {
     const src = readFileSync(join(import.meta.dirname, '..', 'src', 'commands', `${name}.js`), 'utf8');
-    assert.ok(src.includes('openPrsArgs('), `${name} reads the open PRs with openPrsArgs()`);
+    // #69: readOpenPrs() is the same list (it asks openPrsArgs()) with whether it could be read
+    assert.ok(src.includes('openPrsArgs(') || src.includes('readOpenPrs('), `${name} reads the open PRs with openPrsArgs() or readOpenPrs()`);
     assert.ok(!src.includes('autoMergeRequest,commits'), `${name} keeps a copy of its own of the fields`);
     assert.ok(!/'--state', 'open', '--limit', '50'/.test(src), `${name} keeps a limit of its own`);
   }
