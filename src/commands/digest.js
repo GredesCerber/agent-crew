@@ -4,16 +4,18 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok, fail } from '../core/output.js';
-import { gh, ghJson, remoteCheck } from '../core/exec.js';
+import { gh, ghJson, remoteCheck, warm, dropWarm } from '../core/exec.js';
+import { loadMerged, mergedLightArgs } from '../core/merged.js';
 import { openPrsArgs } from '../core/queue.js';
 import { reportRemote } from '../core/remote.js';
 import { loadConfig } from '../core/config.js';
-import { listIssues, loadDependencies } from '../core/issues.js';
+import { listIssues, issueListArgs, loadDependencies, WAITING_ARGS } from '../core/issues.js';
 import { DEFAULT_PRD, parsePrd } from '../core/prd.js';
 import { QUESTION_LABEL } from '../core/questions.js';
 import { digestModel, renderDigest, DIGEST_LABEL, DIGEST_TITLE } from '../core/digest.js';
-import { loadIdeas } from './idea.js';
-import { loadActingCaptain, loadCaptainActivity, captainRuleFor, withCaptainRule } from './captain.js';
+import { loadIdeas, IDEAS_ARGS } from './idea.js';
+import { loadActingCaptain, loadCaptainActivity, captainRuleFor, withCaptainRule, captainActivityReads, CAPTAIN_ISSUE_ARGS } from './captain.js';
+import { handoverPolicy } from '../core/captain.js';
 import { captainLifecycle } from './discover.js';
 import { phaseOf } from '../core/discovery.js';
 import { pastGates } from '../core/flow.js';
@@ -23,8 +25,12 @@ export const MERGED_FIELDS = 'number,mergedAt,mergedBy,author,createdAt,body,hea
 /** How far back the digest looks for merges past the gates (#11). */
 export const GATES_DAYS = 7;
 
-export const openQuestions = (root) =>
-  ghJson(['issue', 'list', '--state', 'open', '--label', QUESTION_LABEL, '--limit', '100', '--json', 'number,title,body,labels,assignees,createdAt'], { cwd: root, allowFail: true }) ?? [];
+const QUESTIONS_ARGS = ['issue', 'list', '--state', 'open', '--label', QUESTION_LABEL, '--limit', '100', '--json', 'number,title,body,labels,assignees,createdAt'];
+const CLAIMED_ARGS = ['issue', 'list', '--state', 'open', '--label', 'status:claimed', '--limit', '100', '--json', 'number,comments'];
+const OPEN_PRS_ARGS = openPrsArgs();
+const COLLABORATORS_ARGS = ['api', 'repos/{owner}/{repo}/collaborators', '--paginate', '--jq', '.[].login'];
+
+export const openQuestions = (root) => ghJson(QUESTIONS_ARGS, { cwd: root, allowFail: true }) ?? [];
 
 /** The crew-team block of docs/prd.md in this checkout, or null. */
 export function teamOf(root) {
@@ -33,18 +39,29 @@ export function teamOf(root) {
 }
 
 /** Owner markers of claimed tasks ({ number: comments }), so "stale" means what the sweep means. */
-export const claimCommentsOf = (root) => Object.fromEntries((ghJson(['issue', 'list', '--state', 'open', '--label', 'status:claimed', '--limit', '100', '--json', 'number,comments'], { cwd: root, allowFail: true }) ?? []).map((i) => [i.number, i.comments ?? []]));
+export const claimCommentsOf = (root) => Object.fromEntries((ghJson(CLAIMED_ARGS, { cwd: root, allowFail: true }) ?? []).map((i) => [i.number, i.comments ?? []]));
+
+/**
+ * What crew digest reads from GitHub without needing an earlier answer, as [{ cmd, args, cwd }] (#64): the same
+ * arguments the readers below use, so each finds its answer ready. captain: the login, when the project has one.
+ */
+export const digestReads = (root, captain) => [
+  { cmd: 'gh', args: issueListArgs({ limit: 500 }) },
+  ...[OPEN_PRS_ARGS, mergedLightArgs(), QUESTIONS_ARGS, IDEAS_ARGS, COLLABORATORS_ARGS, CLAIMED_ARGS, WAITING_ARGS].map((args) => ({ cmd: 'gh', args, cwd: root })),
+  ...(captain ? captainActivityReads(root, captain) : []),
+];
 
 /** Live data through gh (tests pass deps.data instead). */
 export function githubData(root) {
   return {
     issues: listIssues({ limit: 500 }),
-    prs: ghJson(openPrsArgs(), { cwd: root, allowFail: true }) ?? [],
+    prs: ghJson(OPEN_PRS_ARGS, { cwd: root, allowFail: true }) ?? [],
     // #11: the newest merges (no --search: GitHub search can be unavailable for a repo), filtered to the last week later
-    merged: ghJson(['pr', 'list', '--state', 'merged', '--limit', '100', '--json', MERGED_FIELDS], { cwd: root, allowFail: true }) ?? [],
+    // #64: kept between runs; a failed lookup is an empty list here, as before
+    merged: loadMerged({ root, fields: MERGED_FIELDS }) ?? [],
     questions: openQuestions(root),
     ideas: loadIdeas(root),
-    collaborators: (gh(['api', 'repos/{owner}/{repo}/collaborators', '--paginate', '--jq', '.[].login'], { cwd: root, allowFail: true }).stdout || '').split('\n').filter(Boolean),
+    collaborators: (gh(COLLABORATORS_ARGS, { cwd: root, allowFail: true }).stdout || '').split('\n').filter(Boolean),
     team: teamOf(root),
     // owner markers of claimed tasks, so "stale" means what the sweep means
     claimComments: claimCommentsOf(root),
@@ -58,9 +75,16 @@ export function githubData(root) {
  * captain, from the same activity, so the automatic fallback and the "last active" line agree.
  */
 function liveData(root, config) {
-  const data = githubData(root);
-  const captainActiveAt = config.captain ? loadCaptainActivity(root, config.captain, { prs: [...data.prs, ...data.merged] }) : undefined;
-  return { ...data, captainActiveAt, acting: loadActingCaptain(root, config, { activeAt: captainActiveAt }) };
+  // #64: the independent reads are fetched at the same time; answers nobody took are dropped at the end
+  const handover = config.captain && handoverPolicy(config).mode !== 'off' ? [{ cmd: 'gh', args: CAPTAIN_ISSUE_ARGS, cwd: root }] : [];
+  warm([...digestReads(root, config.captain), ...handover]);
+  try {
+    const data = githubData(root);
+    const captainActiveAt = config.captain ? loadCaptainActivity(root, config.captain, { prs: [...data.prs, ...data.merged] }) : undefined;
+    return { ...data, captainActiveAt, acting: loadActingCaptain(root, config, { activeAt: captainActiveAt }) };
+  } finally {
+    dropWarm();
+  }
 }
 
 /** Create the pinned digest issue once, then edit its body. -> { issue, created } | { error } */
