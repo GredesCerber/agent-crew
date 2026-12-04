@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Fixed
+- `crew task claim`: git's `'$GIT_DIR' too big` (Windows: `<project>\.git\worktrees\<id>` is longer than 220 bytes) is no longer answered with "git worktree list, then claim again". The error names the project's own path, its size in bytes and the limit, and the fix that works: move or clone the project to a short path; it says `CREW_WORKTREES` and `LongPathsEnabled` do not help there. `crew doctor` warns about such a project before the first claim, also when `CREW_WORKTREES` is set (#77).
+
 ## [0.18.0] — 2026-12-04
 
 ### Added

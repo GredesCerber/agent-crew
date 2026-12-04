@@ -1,6 +1,6 @@
 // crew task next | claim | release | status | heartbeat | sweep | promote
 import { withKit } from '../core/stations.js';
-import { basename, join, resolve, dirname } from 'node:path';
+import { basename, join, resolve, dirname, win32 } from 'node:path';
 import { cpSync, existsSync, readFileSync, realpathSync, mkdirSync, writeFileSync, readdirSync, rmdirSync } from 'node:fs';
 import { ok, warn, fail, CrewError } from '../core/output.js';
 import { git, run, ghJson } from '../core/exec.js';
@@ -404,9 +404,30 @@ export function worktreesRoot(main, { config = {}, env = process.env, path = { j
 /** Where the folder of task <id> goes: one shared folder for the project (worktreesRoot), not one folder per task. */
 export const taskFolder = (main, id, opts) => join(worktreesRoot(main, opts), String(id));
 
+/**
+ * git refuses a $GIT_DIR longer than PATH_MAX - 40 bytes ("'$GIT_DIR' too big"); PATH_MAX is 260 on Windows. A task
+ * folder's $GIT_DIR is <project>/.git/worktrees/<id>, so the limit is on the project's own path, counted in bytes
+ * (a non-ASCII letter takes 2 or more). Moving the task folders (CREW_WORKTREES) does not change it (#77).
+ */
+export const GIT_DIR_MAX_BYTES = 220;
+
+/** Where git keeps the data of task <id>'s folder, and its size in bytes → { dir, bytes }. */
+export function worktreeGitDir(main, id, path = { join }) {
+  const dir = path.join(main, '.git', 'worktrees', String(id));
+  return { dir, bytes: Buffer.byteLength(dir, 'utf8') };
+}
+
 /** A failed `git worktree add` as a CrewError; a path that is too long (Windows MAX_PATH) says how to get a short one. */
-export function worktreeAddError(path, out = {}) {
+export function worktreeAddError(path, out = {}, { main = null, id = null } = {}) {
   const text = String(out.stderr || out.stdout || '').split('\n').slice(0, 3).join(' | ');
+  if (/\$GIT_DIR'? too big/i.test(text)) {
+    const at = main ? worktreeGitDir(main, id ?? basename(path), win32) : null;
+    return new CrewError('worktree_failed', `git worktree add ${path} failed`, {
+      cause_hint: `the project folder's own path is too long for git on Windows: git keeps this task's data in ${at ? `${at.dir} (${at.bytes} bytes` : '<project>\\.git\\worktrees\\<id> (too many bytes'}; the limit is ${GIT_DIR_MAX_BYTES}, and a non-ASCII letter takes 2 or more): ${text}`,
+      retry: 'move or clone the project to a short path (for example C:\\dev\\<project>) and claim again; CREW_WORKTREES and LongPathsEnabled do not help here: the limit is on the project\'s own .git path',
+      stop_when: 'always: this folder cannot hold task folders; tell the human, with the path and its size',
+    });
+  }
   const tooLong = /too long/i.test(text);
   return new CrewError('worktree_failed', `git worktree add ${path} failed`, {
     cause_hint: tooLong
@@ -454,7 +475,7 @@ export function prepareWorkspace({ root: here, id, title, no_worktree = false, c
   }
   mkdirSync(dirname(worktree), { recursive: true });
   const added = git(existing.length ? ['worktree', 'add', worktree, branch] : ['worktree', 'add', '-b', branch, worktree, base], { cwd: root, allowFail: true });
-  if (added.code !== 0) throw worktreeAddError(worktree, added);
+  if (added.code !== 0) throw worktreeAddError(worktree, added, { main: root, id });
   return { branch, worktree, reused: existing.length > 0, copied: syncLocalFiles(root, worktree) };
 }
 
