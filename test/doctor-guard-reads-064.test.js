@@ -60,7 +60,7 @@ test('crew doctor names its independent reads with the arguments its readers use
   const d = doctorReads({ root: '/proj', project: true, cli: ['claude', 'codex'], npm, remote: 'o/proj', platform: 'linux' });
   for (const args of [ACTIONS_RUNS_ARGS, PROTECTION_ARGS, PIN_ARGS, identityArgs('o/proj')]) assert.ok(has(d, 'gh', args), args.join(' '));
   assert.ok(has(d, 'claude', ['--version']) && has(d, 'codex', ['--version']) && has(d, 'npm', npm[0].args));
-  assert.equal(d.length, 7);
+  assert.equal(d.length, 8);
   // the runs are listed from the folder crew was started in, as actionsHealth does; the rest from the project root
   assert.equal(d.find((c) => same(c.args, ACTIONS_RUNS_ARGS)).cwd, undefined);
   for (const args of [PROTECTION_ARGS, PIN_ARGS, identityArgs('o/proj')]) assert.equal(d.find((c) => same(c.args, args)).cwd, '/proj');

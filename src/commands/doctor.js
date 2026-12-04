@@ -9,7 +9,7 @@ import { run, checkRemote, gh as ghReal, warm, dropWarm, identityArgs, repoFromR
 import { remoteRepairedLine } from '../core/remote.js';
 import { loadConfig, agentId, HARNESS_ROOT } from '../core/config.js';
 import { LOCAL_VERSION, updateHint, compareVersions, latestVersionReads } from '../core/version.js';
-import { pinnedVersion } from '../core/guard.js';
+import { pinnedVersion, PRT_POLICY_URL } from '../core/guard.js';
 import { differsFromPackage, compareReads } from './upgrade.js';
 import { loadAdapter } from './adapters.js';
 import { allLiveSlots, repoSlotsDir } from '../core/session.js';
@@ -24,6 +24,29 @@ const probe = (cmd, args) => {
 export const PROTECTION_ARGS = ['api', 'repos/{owner}/{repo}/branches/main/protection'];
 /** The crew version the repo pins for CI. */
 export const PIN_ARGS = ['variable', 'get', 'CREW_HARNESS'];
+/** The latest runs of crew-guard that a PR started (#70), newest first, with whether the repo is private. */
+export const GUARD_RUNS_ARGS = ['api', 'repos/{owner}/{repo}/actions/workflows/crew-guard.yml/runs?event=pull_request_target&per_page=5', '--jq', '[.workflow_runs[] | {status, conclusion, private: .repository.private}]'];
+export { PRT_POLICY_URL };
+
+/**
+ * #70: does crew-guard still start when a PR opens? It starts from pull_request_target, and since 2 December 2026
+ * GitHub blocks that event in public repositories that have no Actions event policy of their own: the run ends as
+ * startup_failure before any job, and the PR has no crew-guard status until the scheduled job recomputes it.
+ * runs: GUARD_RUNS_ARGS as parsed JSON, newest first. → { cause: 'policy'|'startup', runs, note }, or null when the
+ * newest finished run started (a red guard is a guard that ran), there are no runs, or they could not be read.
+ */
+export function guardTrigger(runs) {
+  if (!Array.isArray(runs)) return null;
+  const finished = runs.filter((r) => r?.status === 'completed');
+  const stopAt = finished.findIndex((r) => r.conclusion !== 'startup_failure');
+  const failed = stopAt === -1 ? finished.length : stopAt;
+  if (!failed) return null;
+  const later = 'Until then a PR gets its crew-guard status only when the scheduled job recomputes it';
+  if (finished[0].private === false) {
+    return { cause: 'policy', runs: failed, note: `crew-guard does not start on new PRs: its latest ${failed} run(s) from pull_request_target ended as startup_failure. GitHub restricts pull_request_target on public repositories by default; a repo admin allows the event in an Actions event policy (${PRT_POLICY_URL}). ${later}` };
+  }
+  return { cause: 'startup', runs: failed, note: `crew-guard does not start on new PRs: its latest ${failed} run(s) ended as startup_failure (no job ran); see gh run list --workflow crew-guard.yml and open the newest run for GitHub's reason. ${later}` };
+}
 
 /**
  * What crew doctor asks without needing an earlier answer, as [{ cmd, args, cwd }] (#64): the same commands its checks
@@ -41,6 +64,7 @@ export function doctorReads({ root, project = false, cli = [], npm = [], remote 
       { cmd: 'gh', args: ACTIONS_RUNS_ARGS },
       { cmd: 'gh', args: PROTECTION_ARGS, cwd: root },
       { cmd: 'gh', args: PIN_ARGS, cwd: root },
+      { cmd: 'gh', args: GUARD_RUNS_ARGS, cwd: root },
       ...(remote ? [{ cmd: 'gh', args: identityArgs(remote), cwd: root }] : []),
     ] : []),
   ];
@@ -233,8 +257,12 @@ async function checkup() {
   // #59: a pin ahead of the project's files makes every PR fail adapters_stale
   const ahead = path && items.gh_auth ? await pinAhead(root) : null;
   if (ahead) items.pin_ahead = true;
+  // #70: a crew-guard that GitHub does not start leaves new PRs without a status until the scheduled job
+  const guardRuns = path && items.gh_auth ? run('gh', GUARD_RUNS_ARGS, { cwd: root, allowFail: true }) : null;
+  const trigger = guardTrigger(guardRuns?.code === 0 ? (() => { try { return JSON.parse(guardRuns.stdout); } catch { return null; } })() : null);
+  if (trigger) items.guard_trigger = { cause: trigger.cause, runs: trigger.runs };
   const localChecksNote = open.length ? [`main accepts ${open.join(' and ')} from any source (crew github setup --local_checks): any token can post them, agent sessions included; crew digest lists merges past the gates; run crew github setup --apply without --local_checks once GitHub Actions work`] : [];
-  const notes = [...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(ahead ? [ahead] : []), ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
+  const notes = [...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(ahead ? [ahead] : []), ...(trigger ? [trigger.note] : []), ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
   return ok(notes.length ? `Environment OK, but ${notes.join('; ')}` : 'Environment ready', {
     status: notes.length ? 'warning' : 'success',
     artifacts: items,

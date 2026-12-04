@@ -10,7 +10,13 @@ import { run } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
 import { allLabels } from './labels.js';
 import { HARNESS_ROOT } from '../core/config.js';
-import { GUARD_CONTEXT } from '../core/guard.js';
+import { GUARD_CONTEXT, PRT_POLICY_URL } from '../core/guard.js';
+
+/**
+ * #70: what crew cannot set up itself. crew-guard starts from pull_request_target, which GitHub blocks in public
+ * repositories by default; allowing it is a security decision of the repo's admin, so setup only says so.
+ */
+export const GUARD_TRIGGER_NOTE = `if the repository is public: crew-guard starts from pull_request_target, which GitHub blocks there by default, so a repo admin allows the event in an Actions event policy (${PRT_POLICY_URL}); crew doctor says whether it is blocked`;
 
 export const PKG = JSON.parse(readFileSync(join(HARNESS_ROOT, 'package.json'), 'utf8'));
 /** The npm package with a pinned version: CI installs exactly this version (public registry, no token). */
@@ -272,7 +278,7 @@ export default {
       const summary = `Setup plan for ${resolved ?? '<owner>/<name>'}: ${plan.length} gh api calls (dry-run, nothing changed; --apply first reads the current protection of ${branch} and keeps its rules${pinNote})`;
       const opts = {
         artifacts: { repo: resolved, apply: false, plan, kept: merged.kept, warnings: merged.warnings, blockers: merged.blockers },
-        next_actions: [...merged.blockers, ...merged.warnings, resolved ? `crew github setup --repo ${resolved} --apply` : 'crew github setup --repo <owner>/<name> --apply'],
+        next_actions: [...merged.blockers, ...merged.warnings, resolved ? `crew github setup --repo ${resolved} --apply` : 'crew github setup --repo <owner>/<name> --apply', GUARD_TRIGGER_NOTE],
       };
       return resolved && !merged.warnings.length && !merged.blockers.length ? ok(summary, opts) : warn(summary + (resolved ? '' : ' — repo not determined, pass --repo'), opts);
     }
@@ -296,7 +302,7 @@ export default {
     }
     return (merged.warnings.length ? warn : ok)(`Repo ${resolved} configured: ${results.length} steps${merged.kept.length ? ` (kept ${merged.kept.length} existing rule(s))` : ''}${pinned.hold ? `; CREW_HARNESS left at ${pinned.pin} until the project's files match agent-crew ${PKG.version} (crew upgrade --apply first)` : ''}`, {
       artifacts: { repo: resolved, results, kept: merged.kept, warnings: merged.warnings, pin: pinInfo },
-      next_actions: [...merged.warnings, 'crew status'],
+      next_actions: [...merged.warnings, 'crew status', GUARD_TRIGGER_NOTE],
     });
   },
 };
