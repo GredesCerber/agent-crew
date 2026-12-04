@@ -57,7 +57,7 @@ test('crew doctor asks for the crew-guard runs together with its other reads, in
   assert.ok(!doctorReads({ root: '/x', project: false, platform: 'linux' }).some((c) => same(c.args, GUARD_RUNS_ARGS)));
 });
 
-test('crew github setup says what a public repo needs for crew-guard to start, in the dry run and after --apply', async () => {
+test('crew github setup: the dry run says what --apply does for a public repo so crew-guard can start', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'crew-prt-'));
   const about = (r) => r.next_actions.find((a) => /pull_request_target/.test(a));
 
@@ -69,18 +69,7 @@ test('crew github setup says what a public repo needs for crew-guard to start, i
   assert.ok(about(dry).includes(PRT_POLICY_URL));
   assert.equal(dry.next_actions.at(0), 'crew github setup --repo o/proj --apply', 'the next command stays first');
 
-  const res = (stdout = '', code = 0, stderr = '') => ({ code, stdout, stderr });
-  const writes = [];
-  const gh = (cmd, args) => {
-    if (cmd !== 'gh') return res('', 1, `unexpected ${cmd}`);
-    if (args[0] === 'auth') return res('');
-    if (args[0] === 'variable') return res('', 1, 'variable CREW_HARNESS was not found');
-    if (args[0] === 'api' && !args.includes('-X')) return /\/protection$/.test(args[1]) ? res('', 1, 'gh: Branch not protected (HTTP 404)') : res('{}');
-    if (args[0] === 'api') { writes.push(args[args.indexOf('-X') + 2]); return res('{}'); }
-    return res('', 1, `unexpected gh ${args.join(' ')}`);
-  };
-  const done = await setup.run({ repo: 'o/proj', cwd, apply: true }, { run: gh });
-  assert.equal(done.status, 'success', JSON.stringify(done));
-  assert.match(about(done), /Actions event policy/);
-  assert.ok(!writes.some((p) => /polic/i.test(p)), 'crew does not change the Actions policy itself');
+  // since the second step of #70, --apply sets that policy itself: test/guard-policy-setup-070.test.js
+  assert.match(about(dry), /--apply/);
+  assert.match(about(dry), /--no_guard_policy/);
 });
