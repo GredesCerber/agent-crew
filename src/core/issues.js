@@ -8,10 +8,18 @@ export const TIERS = ['low', 'mid', 'high'];
 export const labelValue = (issue, prefix) =>
   issue.labels.map((l) => l.name).find((n) => n.startsWith(prefix + ':'))?.slice(prefix.length + 1) ?? null;
 
-export function listIssues({ label, limit = 200, cwd } = {}) {
+/** The first read of loadDependencies: the tasks that wait for others. */
+export const WAITING_ARGS = ['issue', 'list', '--state', 'open', '--label', 'status:waiting', '--limit', '500', '--json', 'number,title,body,labels,assignees'];
+
+/** The gh arguments of listIssues: a view that reads several things at once names this call with them (#64). */
+export function issueListArgs({ label, limit = 200 } = {}) {
   const args = ['issue', 'list', '--state', 'open', '--limit', String(limit), '--json', 'number,title,labels,assignees,updatedAt'];
   if (label) args.push('--label', label);
-  return ghJson(args, cwd ? { cwd } : undefined) ?? [];
+  return args;
+}
+
+export function listIssues({ label, limit = 200, cwd } = {}) {
+  return ghJson(issueListArgs({ label, limit }), cwd ? { cwd } : undefined) ?? [];
 }
 
 /** Emergency stop label: while such an issue is open, agents do not take tasks. */
@@ -139,7 +147,7 @@ export const cancelledText = (entry) => entry.cancelled.map((c) => `#${c.number}
  * → { waiting: [{ number, title, body, labels, assignees }], states: [{ number, state, stateReason }] }
  */
 export function loadDependencies(j = ghJson, opts) {
-  const waiting = j(['issue', 'list', '--state', 'open', '--label', 'status:waiting', '--limit', '500', '--json', 'number,title,body,labels,assignees'], opts) ?? [];
+  const waiting = j(WAITING_ARGS, opts) ?? [];
   // nothing waits: nothing to look up
   const states = waiting.length ? j(['issue', 'list', '--state', 'all', '--limit', '1000', '--json', 'number,state,stateReason'], opts) ?? [] : [];
   return { waiting, states };

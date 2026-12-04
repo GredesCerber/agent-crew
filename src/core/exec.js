@@ -1,4 +1,6 @@
 import { spawnSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CrewError } from './output.js';
 import { runSupervised } from './proc.js';
 import { ghViaRest } from './ghrest.js';
@@ -40,6 +42,9 @@ function restApi(cwd) {
 
 const identities = new Map();
 
+/** What repoIdentity asks GitHub about `remote` (owner/name): the name GitHub calls the repo now. */
+export const identityArgs = (remote) => ['repo', 'view', remote, '--json', 'nameWithOwner'];
+
 /**
  * The repo as origin names it and as GitHub names it now (#43): { remote, canonical, url, stale, fix }. A transferred
  * or renamed repo keeps answering on the old name through a redirect, except label queries, which come back empty.
@@ -55,7 +60,7 @@ export function repoIdentity(cwd, { run: r = run, env = process.env } = {}) {
     const remote = url.code === 0 ? repoFromRemote(url.stdout, env) : null;
     let canonical = null;
     if (remote) {
-      const v = r('gh', ['repo', 'view', remote, '--json', 'nameWithOwner'], { cwd, allowFail: true });
+      const v = r('gh', identityArgs(remote), { cwd, allowFail: true });
       try { canonical = v.code === 0 ? JSON.parse(v.stdout)?.nameWithOwner ?? null : null; } catch { canonical = null; }
       if (!/^[\w.-]+\/[\w.-]+$/.test(String(canonical ?? ''))) canonical = null;
     }
@@ -139,15 +144,92 @@ export function remoteCheck(root, deps = {}, lookup = true) {
   return lookup ? checkRemote(root) : { identity: null, repaired: null };
 }
 
+const RUN_MANY = fileURLToPath(new URL('./run-many.js', import.meta.url));
+
+/**
+ * Run several commands at the same time, without a shell: one helper process (run-many.js) starts them all and hands
+ * every answer back, so the callers stay synchronous. calls: [{ cmd, args, cwd }]. → [{ status, stdout, stderr } or
+ * { error }] in the same order, or null when the helper itself failed (never a list of empty answers).
+ */
+export function runMany(calls = [], { node = process.execPath, spawn = spawnSync } = {}) {
+  if (!calls.length) return [];
+  const r = spawn(node, [RUN_MANY], {
+    input: JSON.stringify(calls.map(({ cmd, args, cwd }) => ({ cmd, args, cwd }))),
+    encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: 256 * 1024 * 1024,
+  });
+  if (r.error || r.status !== 0) return null;
+  try {
+    const out = JSON.parse(r.stdout);
+    return Array.isArray(out) && out.length === calls.length ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Answers fetched in advance by warm(), per command line and folder; run() takes each one once. */
+const warmed = new Map();
+/** An answer nobody took within this time is dropped: a long-lived process (the MCP server) must not read old state. */
+export const WARM_TTL_MS = 60_000;
+const warmKey = (cmd, args, cwd) => JSON.stringify([cmd, args, resolve(cwd ?? process.cwd())]);
+
+/**
+ * Fetch the answers of independent read-only commands at the same time (#64): crew waits for gh, and eight reads
+ * one after another take the sum of their times. Each answer is kept for the next run() of exactly that command in
+ * that folder and used once; a command nobody warmed, a second read, or a call with input runs as before. Nothing is
+ * kept when the helper fails or a command could not start: the live run then reports it the usual way.
+ * calls: [{ cmd, args, cwd }]. → how many answers were kept.
+ */
+export function warm(calls = [], { many = runMany, now = Date.now() } = {}) {
+  const todo = [];
+  const seen = new Set();
+  for (const c of calls) {
+    if (!c || typeof c.cmd !== 'string' || !Array.isArray(c.args)) continue;
+    if (c.cmd === 'gh' && c.args[0] !== 'api' && restMode()) continue; // run() answers that one over REST
+    let args;
+    try { args = c.cmd === 'gh' && wantsCanonical(c.args) ? scopeToCanonical(c.args, repoIdentity(c.cwd)) : c.args; } catch { continue; }
+    const key = warmKey(c.cmd, args, c.cwd);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    todo.push({ cmd: c.cmd, args, cwd: c.cwd, key });
+  }
+  if (!todo.length) return 0;
+  let results;
+  try { results = many(todo.map(({ cmd, args, cwd }) => ({ cmd, args, cwd }))); } catch { results = null; }
+  if (!Array.isArray(results)) return 0;
+  let kept = 0;
+  todo.forEach(({ key }, i) => {
+    const r = results[i];
+    if (!r || r.error || typeof r.status !== 'number') return;
+    if (!warmed.has(key)) warmed.set(key, []);
+    warmed.get(key).push({ at: now, res: { status: r.status, stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? '') } });
+    kept++;
+  });
+  return kept;
+}
+
+/** Forget every answer fetched in advance (the end of a command; tests). */
+export const dropWarm = () => warmed.clear();
+
+function takeWarm(cmd, args, cwd, now = Date.now()) {
+  const key = warmKey(cmd, args, cwd);
+  const queue = warmed.get(key);
+  if (!queue) return null;
+  const hit = queue.shift();
+  if (!queue.length) warmed.delete(key);
+  return hit && now - hit.at <= WARM_TTL_MS ? hit.res : null;
+}
+
 /**
  * Run an external command without a shell (cross-platform, no injection).
  * spawn: the process runner (spawnSync; tests pass a fake). gh list queries go to the canonical repo name (#43).
+ * An answer warm() fetched for exactly this command is used instead of a new process, once (#64).
  */
 export function run(cmd, args = [], { cwd, allowFail = false, input, spawn = spawnSync } = {}) {
   if (cmd === 'gh' && wantsCanonical(args)) args = scopeToCanonical(args, repoIdentity(cwd, { run: (c, a, o) => run(c, a, { ...o, spawn }) }));
   // gh issue / gh pr where GraphQL is blocked: the same command over REST, the same JSON back
   const viaRest = cmd === 'gh' && args[0] !== 'api' && restMode() ? ghViaRest(args, { api: restApi(cwd), input }) : null;
-  const res = viaRest ? { status: viaRest.code, stdout: viaRest.stdout, stderr: viaRest.stderr } : spawn(cmd, args, {
+  const ready = !viaRest && input === undefined ? takeWarm(cmd, args, cwd) : null;
+  const res = viaRest ? { status: viaRest.code, stdout: viaRest.stdout, stderr: viaRest.stderr } : ready ?? spawn(cmd, args, {
     cwd,
     input,
     encoding: 'utf8',

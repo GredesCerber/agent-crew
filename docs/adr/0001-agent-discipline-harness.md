@@ -52,7 +52,29 @@ Multi-agent support (claims, leases, worktrees, the review queue) is a consequen
 | Detected | `crew digest` / `crew status` / `crew guard` report it after the fact |
 | Advice | AGENTS.md text only |
 
-A Blocked rule also needs a Detected fallback, because required checks stop binding when CI is down or an admin merges. A new guard rule ships as advisory for one release, then as blocking.
+A Blocked rule also needs a Detected fallback, because required checks stop binding when CI is down or an admin merges.
+
+A new guard rule ships as advisory. It becomes blocking only by a separate decision of the maintainer, based on evidence from real PRs (the discipline replay, `evals/replay/`): what the rule flags, how often the flag is wrong, and what a block would cost the author. Time passed is not evidence. (Amended 2026-12-03; the first text said "advisory for one release, then blocking".)
+
+Advisory rules decided so far, on [experiment 0001](../experiments/0001-discipline-replay.md) (87 merged PRs of one project, agent-judged):
+
+| Rule | Evidence | Decision |
+|---|---|---|
+| `uncovered` (#13) | 82 PRs flagged; in 81 every file was under `spikes/` in the discovery phase, where a block could not be acted on | stays advisory |
+| `tests_weakened` (#16) | 5 PRs flagged, all read: 4 true signals, 1 unclear, 0 false; every reduction was intentional | stays advisory: a block would add a round trip to the captain for each intentional removal |
+
+Either decision is revisited when a person confirms the sample or a second project is replayed.
+
+### Adding a rule or a feature
+
+A new feature or mandatory rule answers four questions in its issue or PR, in a few sentences:
+
+1. What concrete engineering failure or friction does it address? A reproduced defect, an observation and a hypothesis are named as such.
+2. Why can an existing command, a GitHub feature, a clearer `next_actions` or a small shared check not handle it?
+3. What does it cost: human and agent effort, false positives, maintenance, compatibility risk?
+4. How will we know it helped, and how is it reverted or simplified if it did not?
+
+Fixing an existing boundary comes before a new command, and a command before a new subsystem. More rules, issues, PRs or agent activity are not better engineering.
 
 ### The core
 

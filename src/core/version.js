@@ -43,12 +43,30 @@ export function isPublished(version, { fetch = () => npmView({ spec: `${NPM_PACK
   return String(r.stdout ?? '').trim() === String(version);
 }
 
-/** Latest version published on npm (cached for an hour in tmp). No network/npm: null, does not interfere with work. */
-export function latestVersion({ now = Date.now(), fetch = () => npmView(), cache = CACHE } = {}) {
+/** The latest version kept in tmp while it is less than an hour old, else null. */
+function keptLatest(now, cache) {
   try {
     const c = JSON.parse(readFileSync(cache, 'utf8'));
-    if (now - c.at < TTL_MS && c.latest) return c.latest;
-  } catch { /* no cache */ }
+    return now - c.at < TTL_MS && c.latest ? c.latest : null;
+  } catch {
+    return null; // no cache
+  }
+}
+
+/**
+ * The npm lookup latestVersion() would make now, as [{ cmd, args }] for warm() (#64): nothing while the kept answer is
+ * fresh. On Windows only the `cmd /c npm` form is named: npm itself cannot start there without a shell (see npmView).
+ */
+export function latestVersionReads({ now = Date.now(), cache = CACHE, platform = process.platform } = {}) {
+  if (keptLatest(now, cache)) return [];
+  const args = ['view', NPM_PACKAGE, 'version'];
+  return [platform === 'win32' ? { cmd: 'cmd', args: ['/c', 'npm', ...args] } : { cmd: 'npm', args }];
+}
+
+/** Latest version published on npm (cached for an hour in tmp). No network/npm: null, does not interfere with work. */
+export function latestVersion({ now = Date.now(), fetch = () => npmView(), cache = CACHE } = {}) {
+  const kept = keptLatest(now, cache);
+  if (kept) return kept;
   let r;
   try { r = fetch(); } catch { return null; }
   if (!r || r.code !== 0) return null;

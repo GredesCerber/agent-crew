@@ -10,7 +10,7 @@ import {
   labelValue, tierAllows, slugify, isStale, pauseIssues, PAUSE_LABEL, STATUS, TIERS,
   afterIssues, decidePromotions, cancelledText, loadDependencies,
 } from '../core/issues.js';
-import { prQueue, taskOrder } from '../core/queue.js';
+import { prQueue, taskOrder, openPrsArgs } from '../core/queue.js';
 import { updateHint } from '../core/version.js';
 import upgradeCmd from './upgrade.js';
 import { loadQuestions } from './ask.js';
@@ -272,7 +272,7 @@ function teamFromPrd(root) {
 
 /** Open PRs with what the queue needs: body (author agent), comments (reviews), checks. */
 function openPrs(root) {
-  return ghJson(['pr', 'list', '--state', 'open', '--limit', '50', '--json', 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits'], { cwd: root, allowFail: true }) ?? [];
+  return ghJson(openPrsArgs(), { cwd: root, allowFail: true }) ?? [];
 }
 
 /**
