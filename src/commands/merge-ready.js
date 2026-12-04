@@ -4,9 +4,7 @@
 import { ok } from '../core/output.js';
 import { gh, ghJson } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
-import { prQueue } from '../core/queue.js';
-
-const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
+import { prQueue, openPrsArgs } from '../core/queue.js';
 
 export default {
   name: 'merge-ready',
@@ -15,7 +13,7 @@ export default {
   args: [{ name: 'dry_run', type: 'boolean', description: 'only list what would be merged' }],
   run({ dry_run = false } = {}, deps = {}) {
     const { config, root } = deps.config ? { config: deps.config, root: '.' } : loadConfig();
-    const prs = deps.prs ?? ghJson(['pr', 'list', '--state', 'open', '--limit', '50', '--json', PR_FIELDS], { cwd: root, allowFail: true }) ?? [];
+    const prs = deps.prs ?? ghJson(openPrsArgs(), { cwd: root, allowFail: true }) ?? [];
     const ready = prQueue(prs, { me: 'crew-merge-ready', login: null, reviewers: [], config }).filter((x) => x.kind === 'merge' && !x.human);
     const merged = [];
     const failed = [];

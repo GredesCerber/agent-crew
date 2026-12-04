@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { ok, fail } from '../core/output.js';
 import { gh, ghJson, remoteCheck, warm, dropWarm } from '../core/exec.js';
 import { loadMerged, mergedLightArgs } from '../core/merged.js';
+import { openPrsArgs } from '../core/queue.js';
 import { reportRemote } from '../core/remote.js';
 import { loadConfig } from '../core/config.js';
 import { listIssues, issueListArgs, loadDependencies, WAITING_ARGS } from '../core/issues.js';
@@ -19,7 +20,6 @@ import { captainLifecycle } from './discover.js';
 import { phaseOf } from '../core/discovery.js';
 import { pastGates } from '../core/flow.js';
 
-const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
 // author, createdAt: a PR the captain opened counts as their activity (#46)
 export const MERGED_FIELDS = 'number,mergedAt,mergedBy,author,createdAt,body,headRefOid,statusCheckRollup,comments';
 /** How far back the digest looks for merges past the gates (#11). */
@@ -27,7 +27,7 @@ export const GATES_DAYS = 7;
 
 const QUESTIONS_ARGS = ['issue', 'list', '--state', 'open', '--label', QUESTION_LABEL, '--limit', '100', '--json', 'number,title,body,labels,assignees,createdAt'];
 const CLAIMED_ARGS = ['issue', 'list', '--state', 'open', '--label', 'status:claimed', '--limit', '100', '--json', 'number,comments'];
-const OPEN_PRS_ARGS = ['pr', 'list', '--state', 'open', '--limit', '50', '--json', PR_FIELDS];
+const OPEN_PRS_ARGS = openPrsArgs();
 const COLLABORATORS_ARGS = ['api', 'repos/{owner}/{repo}/collaborators', '--paginate', '--jq', '.[].login'];
 
 export const openQuestions = (root) => ghJson(QUESTIONS_ARGS, { cwd: root, allowFail: true }) ?? [];
