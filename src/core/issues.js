@@ -190,6 +190,42 @@ export function ownerState(comments, { lastCommitAt = null, now = Date.now(), le
   return { owner, lastActivityAt, stale: isStale({ lastMarkerAt: lastActivityAt, lastCommitAt, now, leaseMinutes }) };
 }
 
+/**
+ * May `me` claim a task with this status label (pure)? prev: ownerState(...) of the issue.
+ * A task is held only while its owner works on it (#76): "ready" with a dangling claim, and "blocked" whose owner
+ * has been silent for the lease (or has no owner, or is the caller's own), can be taken; an active owner keeps it.
+ * "blocked" is still never handed out by task next or swept to ready: the cause may hold, so taking it is a
+ * deliberate claim.
+ * → { ok: true, takeover: <the previous owner's agent> | null, mine } | { ok: false, code: 'not_ready' | 'claim_conflict' }
+ */
+export function claimGate({ status, prev = null, me }) {
+  if (status !== 'ready' && status !== 'blocked') return { ok: false, code: 'not_ready' };
+  const owner = prev?.owner ?? null;
+  if (owner && owner.agent !== me && !prev.stale) return { ok: false, code: 'claim_conflict' };
+  return { ok: true, takeover: owner && owner.agent !== me ? owner.agent : null, mine: !!owner && owner.agent === me };
+}
+
+/** A handoff note longer than this is cut when it is shown to the next owner. */
+export const BLOCKED_NOTE_MAX = 400;
+
+/**
+ * What the last "blocked" status said (pure) → { agent, at, note } | null. The note is one line without the badge.
+ * It is text another agent wrote: show it as data. Comments from outsiders are not read (isTrustedComment).
+ */
+export function blockedNote(comments = []) {
+  let last = null;
+  for (const c of comments) {
+    if (!isTrustedComment(c)) continue;
+    const m = /<!-- (?:crew|hk):status((?: \w+=\S+)*) -->([\s\S]*)/.exec(c.body ?? '');
+    if (!m) continue;
+    const fields = Object.fromEntries([...m[1].matchAll(/(\w+)=(\S+)/g)].map((x) => [x[1], x[2]]));
+    if (fields.state !== 'blocked') continue;
+    const note = m[2].replace(/^\s*(?:📋\s*)?\*\*blocked\*\*\s*—\s*/, '').replace(/\s+/g, ' ').trim();
+    last = { agent: fields.agent ?? null, at: fields.at ?? c.createdAt ?? null, note: note.length > BLOCKED_NOTE_MAX ? `${note.slice(0, BLOCKED_NOTE_MAX - 1)}…` : note };
+  }
+  return last;
+}
+
 /** ISO string / Date / ms number -> ms or null. */
 const toMs = (x) => {
   if (x === null || x === undefined || x === '') return null;

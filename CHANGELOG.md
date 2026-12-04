@@ -5,6 +5,12 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- A task is held only while its owner works on it. `crew task claim <id>` now also takes a `blocked` task when its owner has been silent for the lease, when it has no owner, or when it is the caller's own; a `blocked` task with an active owner is refused with `claim_conflict`. The result shows the note the previous owner left (`artifacts.was_blocked`, `artifacts.takeover`). `blocked` tasks are still not handed out by `crew task next` and not swept to `ready`. The `--force` help of `crew task release` and `crew task status` names the captain's triage, as the `crew-workflow` skill does (#76).
+
+### Fixed
+- A claim on a machine that has no local `crew/<id>-*` branch continues the branch the previous owner pushed (`origin/crew/<id>-*`) instead of starting a new one from `main`, which ignored the pushed work and made the later push fail (`artifacts.continued`) (#76).
+
 ## [0.18.0] — 2026-12-04
 
 ### Added
