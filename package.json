@@ -1,6 +1,6 @@
 {
   "name": "@gredescerber/agent-crew",
-  "version": "0.18.0",
+  "version": "0.19.0",
   "description": "Vendor-neutral Agent Development Harness that enforces engineering discipline for coding agents (Claude Code, Codex, ...) through GitHub Issues, PRs and CI",
   "type": "module",
   "bin": {
