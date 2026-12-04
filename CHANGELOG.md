@@ -5,6 +5,8 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+## [0.18.0] — 2026-12-04
+
 ### Added
 - **Hands-off project upgrade (#55).** `crew upgrade --auto` is one idempotent, unattended pass: when the repo pins an older crew (`CREW_HARNESS`) and origin's default branch differs from the installed package, it opens the upgrade PR; while the PR is open it says it waits for a person; after a person merged it, it sets `CREW_HARNESS` to the installed version (with the request `crew github setup --apply` makes), or says that a repo admin runs `crew github setup --apply` when the account may not. A closed, unmerged upgrade PR means a person declined that version: it is never reopened or recreated. A pin that is unknown, current or newer than the installed crew means nothing is done. The pass acts only for a version that is published on npm (`npm view <package>@<version>`): a tag whose npm release is not approved yet, a local build, or npm being unreachable means nothing is done, because CI could not install that version. `crew task next` and `crew tick` (a new `upgrade` step) run the pass at most every 6 hours (stamp `.crew/last-upgrade-check`); it never fails or changes their answer, and adds one line only when it did something or needs a person. crew never merges the PR, never changes branch protection and never installs anything on a machine; the PR still changes protected files, so `crew-guard` fails it by design and a person merges it.
 
