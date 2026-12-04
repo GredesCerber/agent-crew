@@ -42,6 +42,9 @@ function restApi(cwd) {
 
 const identities = new Map();
 
+/** What repoIdentity asks GitHub about `remote` (owner/name): the name GitHub calls the repo now. */
+export const identityArgs = (remote) => ['repo', 'view', remote, '--json', 'nameWithOwner'];
+
 /**
  * The repo as origin names it and as GitHub names it now (#43): { remote, canonical, url, stale, fix }. A transferred
  * or renamed repo keeps answering on the old name through a redirect, except label queries, which come back empty.
@@ -57,7 +60,7 @@ export function repoIdentity(cwd, { run: r = run, env = process.env } = {}) {
     const remote = url.code === 0 ? repoFromRemote(url.stdout, env) : null;
     let canonical = null;
     if (remote) {
-      const v = r('gh', ['repo', 'view', remote, '--json', 'nameWithOwner'], { cwd, allowFail: true });
+      const v = r('gh', identityArgs(remote), { cwd, allowFail: true });
       try { canonical = v.code === 0 ? JSON.parse(v.stdout)?.nameWithOwner ?? null : null; } catch { canonical = null; }
       if (!/^[\w.-]+\/[\w.-]+$/.test(String(canonical ?? ''))) canonical = null;
     }
