@@ -120,7 +120,7 @@ crew doctor
 git config --global core.longpaths true
 ```
 
-If the project sits under a long path or one with non-ASCII folder names (such as `OneDrive\Документы\...`), put task folders on a short path. It is a per-machine setting: `setx CREW_WORKTREES C:\crew`, then open a new terminal. The project's own default goes in `crew.config.json` as `"worktrees": {"dir": "C:/crew"}`. Task folders then go to `C:\crew\<project>\<id>`. An admin can also turn on Windows long paths (`LongPathsEnabled`). `crew doctor` warns when task folders are at risk.
+If the project sits under a long path or one with non-ASCII folder names (such as `OneDrive\Документы\...`), put task folders on a short path. It is a per-machine setting: `setx CREW_WORKTREES C:\crew`, then open a new terminal. The project's own default goes in `crew.config.json` as `"worktrees": {"dir": "C:/crew"}`. Task folders then go to `C:\crew\<project>\<id>`. An admin can also turn on Windows long paths (`LongPathsEnabled`). Neither helps when the project's own path is too long: git keeps each task folder's data in `<project>\.git\worktrees\<id>` and refuses it above 220 bytes (a non-ASCII letter takes 2 or more) with `'$GIT_DIR' too big`. Then the project itself has to move to a short path; `crew doctor` says so before the first claim. `crew doctor` warns when task folders are at risk.
 
 ### 2. Create the project (captain)
 

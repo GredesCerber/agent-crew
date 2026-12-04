@@ -1,7 +1,7 @@
 // crew doctor — check that the machine is ready to work.
 import { existsSync, readFileSync } from 'node:fs';
 import { join, win32 } from 'node:path';
-import { worktreesRoot } from './task.js';
+import { worktreesRoot, worktreeGitDir, GIT_DIR_MAX_BYTES } from './task.js';
 import { spikeFiles } from './discover.js';
 import { phaseOf, lifecycle } from '../core/discovery.js';
 import { ok, fail } from '../core/output.js';
@@ -169,6 +169,10 @@ export const LONG_TASK_FOLDER = 100;
  */
 export function pathRisk(root, { platform = process.platform, config = {}, env = process.env, longPaths = longPathsEnabled } = {}) {
   if (platform !== 'win32') return [];
+  return [...taskFolderRisk(root, { config, env, longPaths }), ...gitDirRisk(root)];
+}
+
+function taskFolderRisk(root, { config, env, longPaths }) {
   const folder = win32.join(worktreesRoot(root, { config, env, path: win32 }), '9999');
   const long = folder.length > LONG_TASK_FOLDER;
   const nonAscii = /[^\x00-\x7f]/.test(folder);
@@ -177,6 +181,13 @@ export function pathRisk(root, { platform = process.platform, config = {}, env =
   if (enabled === true && !nonAscii) return [];
   const why = [long ? `${folder.length} characters` : null, nonAscii ? 'non-ASCII folder names' : null].filter(Boolean).join(', ');
   return [`task folders go under ${win32.dirname(folder)} (${why})${enabled === false ? ' and Windows long paths are off' : ''}: git worktree add may fail; set CREW_WORKTREES=C:\\crew on this machine${enabled === false ? ' and have an admin turn on LongPathsEnabled' : ''}`];
+}
+
+/** #77: the project's own path. git keeps each task folder's data in <project>/.git/worktrees/<id> and refuses a longer one. */
+function gitDirRisk(root) {
+  const at = worktreeGitDir(root, '9999', win32);
+  if (at.bytes <= GIT_DIR_MAX_BYTES) return [];
+  return [`git cannot make task folders for this project: ${win32.join(root, '.git', 'worktrees')}\\<id> is ${at.bytes} bytes and git's limit on Windows is ${GIT_DIR_MAX_BYTES} (a non-ASCII letter takes 2 or more), so crew task claim fails with "'$GIT_DIR' too big"; move or clone the project to a short path, for example C:\\dev\\<project>; CREW_WORKTREES does not help with this`];
 }
 
 export default {
