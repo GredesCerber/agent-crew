@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Fixed
+- `crew kickoff --apply` no longer calls a team member a non-collaborator when the membership check itself fails (a proxy that refuses the endpoint, the network, a 5xx). Only GitHub's 404 refuses with `team_not_collaborator`; any other failure is a warning that names the logins and the cause, the tasks are created, and `artifacts.members_unchecked` lists them (#74).
+
 ## [0.18.0] — 2026-12-04
 
 ### Added
