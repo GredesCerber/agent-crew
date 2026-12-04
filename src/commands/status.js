@@ -5,7 +5,7 @@ import { loadConfig, agentId } from '../core/config.js';
 import { ghJson, remoteCheck, warm, dropWarm } from '../core/exec.js';
 import { loadMerged, mergedLightArgs } from '../core/merged.js';
 import { reportRemote } from '../core/remote.js';
-import { prQueue } from '../core/queue.js';
+import { prQueue, openPrsArgs } from '../core/queue.js';
 import { pastGates } from '../core/flow.js';
 import { pastGatesLine } from './flow.js';
 import { GATES_DAYS, MERGED_FIELDS } from './digest.js';
@@ -26,7 +26,7 @@ export function prLines(prs, { config, now = Date.now() } = {}) {
 }
 
 /** The open PRs crew status reads. */
-export const OPEN_PRS_ARGS = ['pr', 'list', '--state', 'open', '--limit', '50', '--json', 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits'];
+export const OPEN_PRS_ARGS = openPrsArgs();
 
 /**
  * What crew status reads from GitHub and git without needing an earlier answer, as [{ cmd, args, cwd }] (#64): the
