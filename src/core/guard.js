@@ -49,6 +49,8 @@ export function taskMarkers(issueBody = '') {
 export const ACCEPTANCE_SECTION = 'Changes acceptance';
 export const REVIEW_MODES = ['other-vendor', 'other-agent'];
 export const GUARD_CONTEXT = 'crew-guard';
+/** #70: GitHub's page on its default policy for pull_request_target (the event crew-guard starts from) and how a repo allows it. */
+export const PRT_POLICY_URL = 'https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target';
 
 const norm = (p) => String(p).replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\//, '');
 
