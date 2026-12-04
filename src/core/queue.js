@@ -5,6 +5,18 @@ import { authorAgent, linkedIssue, reviewPolicy, reviewState, vendorOf, commitWr
 import { labelValue, tierAllows } from './issues.js';
 import { sameAgent } from './session.js';
 
+/** What the queue needs of each open PR: body (author agent), comments (reviews), checks, commits (who wrote code). */
+export const OPEN_PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
+/**
+ * How many open PRs one read asks for (#67). GitHub refuses a query that could return more than 500,000 nodes, counted
+ * from the page sizes gh asks for and not from the data. With these fields one PR counts as 10,402 nodes (`commits` is
+ * 100 commits, each with up to 100 authors), so the old limit of 50 was refused in every repository and each reader
+ * saw "no open PRs". 48 is the most that fits; 40 leaves room. test/open-prs-node-limit-067.test.js pins the numbers.
+ */
+export const OPEN_PRS_LIMIT = 40;
+/** The one read of the open PRs: crew task next, status, digest, board and merge-ready all ask exactly this. */
+export const openPrsArgs = () => ['pr', 'list', '--state', 'open', '--limit', String(OPEN_PRS_LIMIT), '--json', OPEN_PR_FIELDS];
+
 export const riskOfPr = (pr) => (pr.labels ?? []).map((l) => l.name ?? l).find((n) => n.startsWith('risk:'))?.slice(5) ?? 'med';
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

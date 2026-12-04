@@ -11,6 +11,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok, fail } from '../core/output.js';
 import { gh, ghJson } from '../core/exec.js';
+import { openPrsArgs } from '../core/queue.js';
 import { loadConfig } from '../core/config.js';
 import { listIssues, PAUSE_LABEL, labelValue, currentOwner } from '../core/issues.js';
 import { QUESTION_LABEL } from '../core/questions.js';
@@ -26,7 +27,6 @@ import captainCmds, { loadActingCaptain, resolveCaptainRule, withCaptainRule } f
 import { loadDiscoveryStatus, mainDoc } from './discover.js';
 import { lastBranchCommitAt } from './task.js';
 
-const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
 const since = (days, now = Date.now()) => new Date(now - days * 86400000).toISOString().slice(0, 10);
 
 /** A list read through gh. A failed call throws, so the page says "could not load" instead of showing an empty list. */
@@ -41,7 +41,7 @@ export function githubSource(root) {
   const j = (args) => ghJson(args, { cwd: root, allowFail: true });
   return {
     issues: () => listIssues({ limit: 500, cwd: root }),
-    prs: () => listOf(j, ['pr', 'list', '--state', 'open', '--limit', '50', '--json', PR_FIELDS], 'open pull requests'),
+    prs: () => listOf(j, openPrsArgs(), 'open pull requests'),
     members: () => (gh(['api', 'repos/{owner}/{repo}/collaborators', '--paginate', '--jq', '.[].login'], { cwd: root, allowFail: true }).stdout || '').split('\n').filter(Boolean),
     edit: (args) => gh(args, { cwd: root, allowFail: true }),
     questions: () => listOf(j, ['issue', 'list', '--state', 'open', '--label', QUESTION_LABEL, '--limit', '100', '--json', 'number,title,body,labels,assignees,createdAt'], 'questions'),

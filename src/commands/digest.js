@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok, fail } from '../core/output.js';
 import { gh, ghJson, remoteCheck } from '../core/exec.js';
+import { openPrsArgs } from '../core/queue.js';
 import { reportRemote } from '../core/remote.js';
 import { loadConfig } from '../core/config.js';
 import { listIssues, loadDependencies } from '../core/issues.js';
@@ -17,7 +18,6 @@ import { captainLifecycle } from './discover.js';
 import { phaseOf } from '../core/discovery.js';
 import { pastGates } from '../core/flow.js';
 
-const PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
 // author, createdAt: a PR the captain opened counts as their activity (#46)
 export const MERGED_FIELDS = 'number,mergedAt,mergedBy,author,createdAt,body,headRefOid,statusCheckRollup,comments';
 /** How far back the digest looks for merges past the gates (#11). */
@@ -39,7 +39,7 @@ export const claimCommentsOf = (root) => Object.fromEntries((ghJson(['issue', 'l
 export function githubData(root) {
   return {
     issues: listIssues({ limit: 500 }),
-    prs: ghJson(['pr', 'list', '--state', 'open', '--limit', '50', '--json', PR_FIELDS], { cwd: root, allowFail: true }) ?? [],
+    prs: ghJson(openPrsArgs(), { cwd: root, allowFail: true }) ?? [],
     // #11: the newest merges (no --search: GitHub search can be unavailable for a repo), filtered to the last week later
     merged: ghJson(['pr', 'list', '--state', 'merged', '--limit', '100', '--json', MERGED_FIELDS], { cwd: root, allowFail: true }) ?? [],
     questions: openQuestions(root),
