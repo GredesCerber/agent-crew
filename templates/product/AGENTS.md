@@ -19,8 +19,8 @@ No product code is written before the plan is approved: while `crew.config.json`
 3. Read the task (`gh issue view <id>`), especially the **acceptance criteria**. <!-- rule: advice -->
 4. Tests for the acceptance criteria first, then the implementation. <!-- rule: detected guard:no_tests_changed -->
 5. `crew check` — until it is green. Only a full run counts: `crew check --only <step>` is for debugging. <!-- rule: enforced cmd:check_required -->
-6. `crew commit -m "feat: ..."` — a commit with trailers (do not use a bare `git commit`). Works only on the task's branch. <!-- rule: enforced guard:agent_trailer -->
-7. `crew pr open` — submit the work. After review changes, `crew commit` and `crew pr open` again (a second PR is not created). Then `crew task next`. <!-- rule: enforced guard:not_crew_pr -->
+6. `crew commit -m "feat: ..."` — a commit with trailers (do not use a bare `git commit`). Works only on the task's branch. <!-- rule: detected guard:agent_trailer -->
+7. `crew pr open` — submit the work. After review changes, `crew commit` and `crew pr open` again (a second PR is not created). Then `crew task next`. <!-- rule: detected guard:not_crew_pr -->
 
 **Lease.** The task is yours while you are active: `crew check` and `crew commit` renew the lease themselves. If you think or wait for more than 30 minutes without them, run `crew task heartbeat <id>`. If a command returned `lease_lost`, the task was given to someone else: do not push your branch, leave a note in the issue about what you got done, and take a new task. <!-- rule: enforced cmd:lease_lost -->
 
@@ -73,7 +73,7 @@ A task is taken by the **executor** — the agent that ran `crew task claim`. It
 - `contracts/` is the source of truth for APIs between areas. Code is fitted to the contract, not the other way round. <!-- rule: advice -->
 - You write your task's acceptance tests in the **first commit**, as new files in `tests/acceptance/` (every Given/When/Then is covered by a test). You never change or delete **existing** acceptance tests — the PR will not pass `crew-guard` unless the task lists them in the "Changes acceptance" section. <!-- rule: enforced guard:acceptance_changed -->
 - You never change `crew.config.json`, `.github/`, `AGENTS.md`, `CLAUDE.md`, `agents/`, `events/` — these are rules, changed only by the harness developer. Need a change → `blocked` with a description. <!-- rule: enforced guard:protected_paths -->
-- One PR = one task. Small PRs are better than big ones. <!-- rule: enforced guard:closes -->
+- One PR = one task. Small PRs are better than big ones. <!-- rule: detected guard:closes -->
 
 ## Forbidden
 - Secrets, keys, tokens in code and commits. Only `.env` (in .gitignore) and `.env.example` with empty values. <!-- rule: enforced guard:secret_suspected -->
@@ -87,7 +87,7 @@ A task is taken by the **executor** — the agent that ran `crew task claim`. It
 ## Definition of Done
 - [ ] All acceptance criteria are covered by tests, tests are green (`crew check`). <!-- rule: enforced cmd:check_required -->
 - [ ] The contract is respected, the demo path (`tests/e2e/`) is not broken. <!-- rule: advice -->
-- [ ] The PR is opened via `crew pr open`, with what was done in the description. <!-- rule: enforced guard:not_crew_pr -->
+- [ ] The PR is opened via `crew pr open`, with what was done in the description. <!-- rule: detected guard:not_crew_pr -->
 - [ ] The review was done by **a different agent** (preferably of a different vendor: Claude's code is reviewed by Codex, and vice versa) per the skill `crew-review`, and the verdict was recorded with `crew pr review <n> --verdict approve`. The `crew-guard` status is green — after that the PR merges itself (`risk:high` is merged by the agent that `crew task next` hands `merge`). <!-- rule: enforced cmd:self_review -->
 
 ## Test levels

@@ -45,7 +45,7 @@ The summary (`crew-replay-summary/v1`) holds counts and PR numbers only:
 | `rules` | per blocking rule of crew-guard, the merged PRs it fails. Rules a human waived before the merge are under `waived` |
 | `review.no_counted_approval` | PRs with fewer counted approvals on their head commit than the policy needs |
 | `guard_state` | the status crew-guard would have set: `failure` (a rule), `pending` (waiting for review), `success` |
-| `advisories` | per advisory of crew-guard (`no_tests_changed`, `tests_weakened`, `outside_area`), the PRs it reports |
+| `advisories` | per advisory of crew-guard (`no_tests_changed`, `tests_weakened`, `outside_area`, and the paperwork ones since #80: `closes`, `outdated_crew`, `agent_trailer`, `not_crew_pr`), the PRs it reports |
 | `check.uncovered` | PRs that change source no `crew check` step looks at (#13) |
 | `past_gates` | `pastGates()`: a required context was red at the merge, or still running or missing, or the PR was not opened by `crew pr open` |
 | `flagged_by_nothing` | PRs none of the above flags |

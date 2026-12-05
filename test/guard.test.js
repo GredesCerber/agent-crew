@@ -133,10 +133,11 @@ test('"Changes acceptance": issue form and the body from crew kickoff, a folder 
   assert.deepEqual(ok.acceptanceHits, []);
 });
 
-test('no Closes #N -> failure', () => {
+test('no Closes #N -> reported, not a failure: the review decides (#80)', () => {
   const r = evaluateGuard({ ...base, body: '**Agent:** `claude/x`', comments: [rev('approve', 'codex/gpt')] });
-  assert.equal(r.state, 'failure');
-  assert.equal(r.problems[0].rule, 'closes');
+  assert.equal(r.state, 'success');
+  assert.deepEqual(r.problems, []);
+  assert.deepEqual(r.advisories.map((a) => a.rule), ['closes']);
 });
 
 test('reviewState ignores markers without agent/verdict/sha and short shas', () => {

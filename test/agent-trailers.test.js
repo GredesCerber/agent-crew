@@ -15,17 +15,20 @@ const base = {
   config: { review: { approvals: 0 } },
 };
 
-test('M4: a commit without Agent blocks the PR even with a correct description and no event', () => {
+// #80: agent_trailer is reported and no longer fails the PR; what it costs is the review (test/paperwork-advisories-080).
+test('M4: a commit without Agent is reported with its sha even with a correct description and no event', () => {
   const missing = 'b'.repeat(40);
   const r = evaluateGuard({ ...base, commits: [{ sha: base.headSha, agent: 'claude/test' }, { sha: missing, agent: null }] });
-  assert.equal(r.state, 'failure');
-  assert.deepEqual(r.problems.find((p) => p.rule === 'agent_trailer').commits, [missing]);
+  assert.equal(r.state, 'success');
+  assert.deepEqual(r.advisories.find((p) => p.rule === 'agent_trailer').commits, [missing]);
 });
 
-test('M4: an empty Agent blocks the PR; explicit human and different agents are allowed', () => {
-  assert.equal(evaluateGuard({ ...base, commits: [{ sha: base.headSha, agent: '  ' }] }).state, 'failure');
+test('M4: an empty Agent is reported like a missing one; explicit human and different agents are allowed', () => {
+  assert.deepEqual(evaluateGuard({ ...base, commits: [{ sha: base.headSha, agent: '  ' }] }).advisories.map((a) => a.rule), ['agent_trailer']);
   const commits = ['human', 'claude/test', 'codex/reviewer'].map((agent) => ({ sha: base.headSha, agent }));
-  assert.equal(evaluateGuard({ ...base, commits }).state, 'success');
+  const clean = evaluateGuard({ ...base, commits });
+  assert.equal(clean.state, 'success');
+  assert.deepEqual(clean.advisories, []);
 });
 
 test('M4: compliance reports a violation instead of a warning; a separate before-start violation remains', () => {
@@ -55,8 +58,8 @@ test('M4: commits are read with pagination; Agent in text and an empty trailer d
     return { stdout: messages.map(([sha, message]) => JSON.stringify({ sha, message })).join('\n') + '\n' };
   };
   const commits = prCommits(12, import.meta.dirname, fetch);
-  assert.deepEqual(commits, messages.map(([sha, , agent]) => ({ sha, agent })));
-  assert.deepEqual(evaluateGuard({ ...base, commits }).problems.find((p) => p.rule === 'agent_trailer').commits, ['b', 'c', 'd']);
+  assert.deepEqual(commits, messages.map(([sha, , agent]) => ({ sha, agent, login: null })));
+  assert.deepEqual(evaluateGuard({ ...base, commits }).advisories.find((p) => p.rule === 'agent_trailer').commits, ['b', 'c', 'd']);
 });
 
 test('M4: an error reading commits does not turn into a green result', () => {
@@ -114,11 +117,10 @@ test('M4: Update branch and octopus merge without Agent do not break evaluateGua
     return { stdout: messages.map((c) => JSON.stringify(c)).join('\n') };
   };
   const good = prCommits(12, import.meta.dirname, fetch);
-  assert.deepEqual(good, [{ sha: 'a', agent: 'claude/test' }]);
-  assert.equal(evaluateGuard({ ...base, commits: good }).state, 'success');
+  assert.deepEqual(good, [{ sha: 'a', agent: 'claude/test', login: null }]);
+  assert.deepEqual(evaluateGuard({ ...base, commits: good }).advisories, [], 'merge commits need no Agent');
   messages.push({ sha: 'd', message: 'Merge pull request #13 (ordinary commit)', parents: [{ sha: 'a' }] });
   messages.push({ sha: 'e', message: 'chore: root without trailer', parents: [] });
   const bad = evaluateGuard({ ...base, commits: prCommits(12, import.meta.dirname, fetch) });
-  assert.equal(bad.state, 'failure');
-  assert.deepEqual(bad.problems.find((p) => p.rule === 'agent_trailer').commits, ['d', 'e']);
+  assert.deepEqual(bad.advisories.find((p) => p.rule === 'agent_trailer').commits, ['d', 'e']);
 });

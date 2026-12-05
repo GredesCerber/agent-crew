@@ -56,6 +56,8 @@ A Blocked rule also needs a Detected fallback, because required checks stop bind
 
 A new guard rule ships as advisory. It becomes blocking only by a separate decision of the maintainer, based on evidence from real PRs (the discipline replay, `evals/replay/`): what the rule flags, how often the flag is wrong, and what a block would cost the author. Time passed is not evidence. (Amended 2026-12-03; the first text said "advisory for one release, then blocking".)
 
+The same evidence can take a block away. The paperwork rules (`not_crew_pr`, `closes`, `agent_trailer`, `outdated_crew`) blocked from the start. In a live project a red status for paperwork was answered with `gh pr merge --admin` at least ten times in three days, and an admin merge skips every rule, the ones about secrets, protected files and the review included. So the four are advisories (#80, the maintainer's decision of 2026-12-05). They stay Detected: the status description, `crew guard` and the digest name them. Two things keep the review honest without them: the task of a PR that has no `Closes #N` is read from its branch, and a review does not count from the GitHub account behind work that names no agent.
+
 Advisory rules decided so far, on [experiment 0001](../experiments/0001-discipline-replay.md) (87 merged PRs of one project, agent-judged):
 
 | Rule | Evidence | Decision |

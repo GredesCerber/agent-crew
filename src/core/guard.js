@@ -8,6 +8,8 @@
 //      Such a task is written by the planner/analyst (usually from human feedback), not by a builder.
 //   3. Review is done by an agent: a crew:review marker from ANOTHER agent on the PR's current commit
 //      (by default from another vendor; if there is none for longer than fallback_minutes, from any other agent).
+//   4. How a PR was made (no "Closes #N", no **Agent:** line, a commit without an Agent trailer, an older crew) is
+//      reported and never fails the status (#80): a red status for paperwork is answered with an admin merge.
 //
 // Limitation: agents work under human accounts, so this does not stop a deliberate agent forging a marker.
 // The goal is to catch laziness and mistakes (weakened a test, "fixed" CI, approved itself).
@@ -75,6 +77,9 @@ export function reviewPolicy(config = {}) {
 export function linkedIssue(body = '') {
   return Number(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?) #(\d+)/i.exec(body ?? '')?.[1]) || null;
 }
+
+/** Task number from a task branch (crew/<number>-...), or null: what crew commit and crew pr open accept. */
+export const taskOfBranch = (ref) => Number(/^(?:crew|hk)\/(\d+)-/.exec(String(ref ?? ''))?.[1]) || null;
 
 /** Author agent from the PR body (crew pr open writes **Agent:** `codex/x`). */
 export function authorAgent(body = '') {
@@ -158,17 +163,20 @@ export function fileViolations(files = [], { allowedAcceptance = [] } = {}) {
  * Review markers: <!-- crew:review verdict=approve|changes agent=<id> sha=<commit> -->.
  * The last verdict of each agent is taken; only verdicts on the current head count.
  * authors: every agent that wrote this PR (the **Agent:** line and the commits' Agent: trailers). Sibling sessions
- * of an author (claude@pc#2 for claude@pc) are the author too. With no known author at all (a PR made outside crew),
- * a review from the GitHub account that opened the PR does not count either.
+ * of an author (claude@pc#2 for claude@pc) are the author too. Work that names no agent is held against its GitHub
+ * account instead: with no known author at all (a PR made outside crew) a review from the account that opened the PR
+ * does not count, and neither does one from rawLogins, the accounts behind commits without an Agent trailer (#80).
  */
-export function reviewState(comments = [], { headSha, author, authors = [], prLogin = null, policy, prCreatedAt, now = Date.now() }) {
+export function reviewState(comments = [], { headSha, author, authors = [], prLogin = null, rawLogins = [], policy, prCreatedAt, now = Date.now() }) {
   const writers = [...new Set([author, ...authors].filter(Boolean))];
+  const lower = (s) => String(s ?? '').toLowerCase();
+  const unattributed = new Set([...(writers.length ? [] : [prLogin]), ...rawLogins].map(lower).filter(Boolean));
   const latest = new Map();
   for (const c of comments) {
     // in a public repo anyone can comment: review markers only count from repo members, never from bots
     // (a workflow that echoes text into a comment must not become an approval).
     if (!isTrustedComment(c) || isBot(c)) continue;
-    if (!writers.length && prLogin && String(c.author?.login ?? '').toLowerCase() === String(prLogin).toLowerCase()) continue;
+    if (unattributed.has(lower(c.author?.login))) continue;
     for (const m of String(c.body ?? '').matchAll(/<!-- (?:crew|hk):review((?: \w+=\S+)*) -->/g)) {
       const f = Object.fromEntries([...m[1].matchAll(/(\w+)=(\S+)/g)].map((x) => [x[1], x[2]]));
       if (!f.agent || !f.verdict || !f.sha) continue;
@@ -339,26 +347,37 @@ export function spikeBeforeBuildAdvisory(files = [], { config = {}, createdAt } 
   } : null;
 }
 
-export function evaluateGuard({ files = [], body = '', issueBody = '', issueTrusted = true, issueRisk = null, issueArea = null, prLogin = null, requiredVersion = null, comments = [], commits = [], headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [] }) {
+export function evaluateGuard({ files = [], body = '', headRef = null, issueBody = '', issueTrusted = true, issueRisk = null, issueArea = null, prLogin = null, requiredVersion = null, comments = [], commits = [], headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [] }) {
   const problems = [];
-  const issue = linkedIssue(body);
+  // #80: paperwork is how the PR was made, not what it changes. It is reported and never fails the status: a red
+  // status for paperwork taught teams to merge as admin, which skips every rule below.
+  const paperwork = [];
+  // The task: what the description closes; for a PR made outside crew, the task of its branch (crew/<number>-...).
+  const closes = linkedIssue(body);
+  const issue = closes ?? taskOfBranch(headRef);
   const testChange = testChangeAdvisory(files, { issueBody, issueTrusted, issueRisk, issue });
   const reductions = testReductionAdvisory(files, { config, issueBody, issueTrusted, issue });
   const advisories = [testChange.advisory, reductions.advisory, outsideAreaAdvisory(files, { config, issueArea, issueBody, issueTrusted, issue }), spikeBeforeBuildAdvisory(files, { config, createdAt })].filter(Boolean);
-  if (!issue) problems.push({ rule: 'closes', message: 'the PR description has no "Closes #N": a PR must close a task' });
-  // The client-side version gate is missing from the very versions it targets, so CI checks the stamp too.
+  if (!closes) {
+    paperwork.push({
+      rule: 'closes',
+      message: issue
+        ? `the PR description has no "Closes #${issue}": the task is taken from the branch, but the merge will not close it. Add the line to the description`
+        : 'the PR names no task (no "Closes #N" in the description, and its branch is not crew/<number>-...): the rules that read a task were not applied',
+    });
+  }
   // A crew PR (it has the **Agent:** line) with no stamp was opened by a crew older than the stamp itself.
   const used = prCrewVersion(body);
   if (requiredVersion && authorAgent(body) && (!used || older(used, requiredVersion))) {
-    problems.push({ rule: 'outdated_crew', message: `opened with agent-crew ${used ?? 'older than 0.7.1'}, the repo pins ${requiredVersion}: update crew, then crew pr open (it refreshes the stamp)` });
+    paperwork.push({ rule: 'outdated_crew', message: `opened with agent-crew ${used ?? 'older than 0.7.1'}, the repo pins ${requiredVersion}: update crew, then crew pr open (it refreshes the stamp)` });
   }
 
-  const noAgent = commits.filter((c) => !String(c.agent ?? '').trim()).map((c) => c.sha);
-  if (noAgent.length) {
-    problems.push({
+  const raw = commits.filter((c) => !String(c.agent ?? '').trim());
+  if (raw.length) {
+    paperwork.push({
       rule: 'agent_trailer',
-      message: `commits without an Agent trailer: ${noAgent.map((sha) => sha.slice(0, 7)).join(', ')} (use crew commit)`,
-      commits: noAgent,
+      message: `commits without an Agent trailer: ${raw.map((c) => c.sha.slice(0, 7)).join(', ')} (use crew commit). A review from the GitHub account that wrote them does not count until a human waives the rule (crew pr waive)`,
+      commits: raw.map((c) => c.sha),
     });
   }
 
@@ -417,24 +436,28 @@ export function evaluateGuard({ files = [], body = '', issueBody = '', issueTrus
 
   const policy = reviewPolicy(config);
   const author = authorAgent(body);
+  const authors = commits.map((c) => String(c.agent ?? '').trim()).filter(Boolean);
   if (!author) {
-    problems.push({
+    paperwork.push({
       rule: 'not_crew_pr',
-      message: 'the PR description has no **Agent:** line: the PR was not opened via crew pr open (without crew check and a known author the review cannot count)',
+      message: `the PR description has no **Agent:** line: it was not opened via crew pr open${authors.length ? '' : '. Its commits name no agent either, so a review from the GitHub account that opened it does not count'}`,
     });
   }
+
+  // A human may waive a paperwork rule for this commit (crew pr waive): it leaves the report and is listed as waived.
+  // Protected files, acceptance tests and the review itself can never be waived.
+  const waivers = waivedRules(comments, headSha);
+  const waived = paperwork.filter((p) => WAIVABLE.includes(p.rule) && waivers.has(p.rule)).map((p) => p.rule);
+  advisories.push(...paperwork.filter((p) => !waived.includes(p.rule)));
+
   const need = risk === 'high' ? policy.approvals_high : policy.approvals;
-  const authors = commits.map((c) => String(c.agent ?? '').trim()).filter(Boolean);
-  const review = reviewState(comments, { headSha, author, authors, prLogin, policy, prCreatedAt: createdAt, now });
+  // Nobody can say which agent wrote a commit without a trailer, so its GitHub account cannot review the PR (the
+  // account that opened the PR stands in when GitHub knows none). A human waiver of agent_trailer vouches for them.
+  const rawLogins = waived.includes('agent_trailer') ? [] : raw.map((c) => c.login ?? prLogin).filter(Boolean);
+  const review = reviewState(comments, { headSha, author, authors, prLogin, rawLogins, policy, prCreatedAt: createdAt, now });
   if (review.changes.length) {
     problems.push({ rule: 'changes_requested', message: `reviewer requests changes: ${review.changes.join(', ')}` });
   }
-
-  // A human may waive "paperwork" rules for this commit (crew pr waive): a PR made outside crew (cloud session,
-  // plain git). Protected files, acceptance tests and the review itself can never be waived.
-  const waivers = waivedRules(comments, headSha);
-  const waived = problems.filter((p) => WAIVABLE.includes(p.rule) && waivers.has(p.rule)).map((p) => p.rule);
-  for (const r of waived) problems.splice(problems.findIndex((p) => p.rule === r), 1);
 
   const fail = problems.length > 0;
   const reviewed = review.approvals.length >= need;

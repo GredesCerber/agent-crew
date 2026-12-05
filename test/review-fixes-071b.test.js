@@ -55,9 +55,11 @@ test('N10: a stale lock is taken over cleanly, leaving no moved-aside files', ()
   assert.equal(claimSlot('codex@pc', { dir, pid: 53, isAlive: () => true }).id, 'codex@pc#2', 'a fresh lock is never taken');
 });
 
-test('N5: once the repo pins a version, a crew PR without the stamp (made by an old crew) fails too', () => {
+// #80: outdated_crew is reported and no longer fails the PR
+test('N5: once the repo pins a version, a crew PR without the stamp (made by an old crew) is reported too', () => {
   const base = { headSha: SHA, createdAt: '2026-11-14T10:00:00Z', files: [], commits: [{ sha: SHA, agent: 'claude@pc' }], requiredVersion: '0.7.1' };
-  const rules = (body) => evaluateGuard({ ...base, body }).problems.map((p) => p.rule);
+  const rules = (body) => evaluateGuard({ ...base, body }).advisories.map((p) => p.rule);
+  assert.deepEqual(evaluateGuard({ ...base, body: 'Closes #1\n**Agent:** `claude@pc`' }).problems, []);
   assert.ok(rules('Closes #1\n**Agent:** `claude@pc`').includes('outdated_crew'));
   assert.ok(!rules('Closes #1\n**Agent:** `claude@pc`\n<!-- crew:pr version=0.7.1 -->').includes('outdated_crew'));
   assert.ok(!rules('Closes #1\nmade by hand').includes('outdated_crew'), 'not a crew PR: other rules handle it');

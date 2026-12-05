@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- **`crew-guard` no longer fails a PR for paperwork (#80).** `not_crew_pr` (opened with `gh pr create` instead of `crew pr open`), `closes` (no `Closes #N`), `agent_trailer` (a commit without an `Agent:` trailer) and `outdated_crew` (opened with an older crew) are advisories: named in the status description, in `crew guard` and in the digest, and the status stays `pending` or `success`. A red status for paperwork was answered with admin merges, which skip every rule. What protects the code is unchanged or stricter: the task of a PR without `Closes #N` is read from its branch (`crew/<number>-...`), so the task's rules and its risk still apply; a review does not count from the GitHub account that wrote a commit without an `Agent:` trailer, as it already did not from the account that opened a PR with no agent anywhere. `crew pr waive` still works: the waived rule leaves the report, and waiving `agent_trailer` lets that account's review count. Protected files, secrets, acceptance tests, the phase rules and the review block as before. `crew pr open` still refuses to run with a crew older than the repo pins. In `AGENTS.md` the tags of these rules change from `enforced` to `detected`; `crew upgrade` brings that to existing projects.
+
 ## [0.19.0] — 2026-12-04
 
 ### Changed

@@ -433,7 +433,7 @@ async function member(o, sh) {
   await checkHosts(j, sh, hosts);
   if (hosts.includes('codex')) j.human.push('Codex: on the first run in the project folder confirm trust (otherwise it will not read .codex/config.toml)');
 
-  // 5. The crew version this repo pins: an older one opens PRs that crew-guard fails (outdated_crew).
+  // 5. The crew version this repo pins: crew pr open refuses to run with an older one, and crew-guard reports its PRs (outdated_crew).
   const pinSpec = (sh('gh', ['variable', 'get', 'CREW_HARNESS', '-R', repo], { allowFail: true }).stdout || '').trim();
   const pinned = pinnedVersion(pinSpec);
   const versionCmp = pinned ? compareVersions(LOCAL_VERSION, pinned) : 0;

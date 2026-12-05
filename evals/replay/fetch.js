@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 import { gh as realGh, git as realGit } from '../../src/core/exec.js';
-import { linkedIssue, taskMarkers, PENDING_DIR } from '../../src/core/guard.js';
+import { linkedIssue, taskOfBranch, taskMarkers, PENDING_DIR } from '../../src/core/guard.js';
 
 export const DATA_SCHEMA = 'crew-replay-data/v1';
 
@@ -19,9 +19,9 @@ export const DATA_SCHEMA = 'crew-replay-data/v1';
 export const defaultOut = (repo) => join('.crew', 'replay', `${String(repo).replace('/', '__')}.json`);
 
 // What crew guard asks gh for (src/commands/guard.js), plus the merge itself and the status contexts for pastGates.
-const PR_FIELDS = 'number,body,createdAt,mergedAt,mergedBy,headRefOid,baseRefOid,labels,comments,statusCheckRollup,author';
+const PR_FIELDS = 'number,body,createdAt,mergedAt,mergedBy,headRefOid,headRefName,baseRefOid,labels,comments,statusCheckRollup,author';
 const FILES_JQ = '.[] | {filename, status, previous_filename, additions, deletions, changes, patch}';
-const COMMITS_JQ = '.[] | {sha, message: .commit.message, parents: (.parents | length)}';
+const COMMITS_JQ = '.[] | {sha, message: .commit.message, parents: (.parents | length), login: .author.login}';
 const ISSUE_JQ = '{body, labels: [.labels[].name], authorAssociation: .author_association, isPullRequest: has("pull_request")}';
 
 const parse = (text) => { try { return JSON.parse(text); } catch { return null; } };
@@ -81,7 +81,7 @@ export function fetchReplayData({ repo, limit = 1000, gh = realGh, git = realGit
     if (!view || !files || !commits) { skipped.push(n); continue; }
 
     // The task the PR closes: its text, labels and who wrote it. Several PRs may share one; it is fetched once.
-    const issueNo = linkedIssue(view.body);
+    const issueNo = linkedIssue(view.body) ?? taskOfBranch(view.headRefName); // #80: as crew guard finds the task
     if (issueNo && !(issueNo in issues)) {
       const got = call(['api', `${api}/issues/${issueNo}`, '--jq', ISSUE_JQ], { pr: n, optional: true });
       if (!got.ok && !got.missing) { skipped.push(n); continue; } // a transient error: the PR's replay would be inexact
@@ -101,12 +101,13 @@ export function fetchReplayData({ repo, limit = 1000, gh = realGh, git = realGit
       mergedAt: view.mergedAt,
       mergedBy: Boolean(view.mergedBy), // presence only
       headRefOid: view.headRefOid,
+      headRefName: view.headRefName ?? null,
       baseRefOid: view.baseRefOid ?? null,
       author: { login: view.author?.login ?? null },
       labels: (view.labels ?? []).map((l) => l.name),
       comments: (view.comments ?? []).map((c) => ({ author: { login: c.author?.login ?? null }, authorAssociation: c.authorAssociation, body: c.body ?? '', createdAt: c.createdAt })),
       // GitHub merge / "Update branch" commits need no Agent trailer
-      commits: commits.filter((c) => (c.parents ?? 0) <= 1).map((c) => ({ sha: c.sha, agent: agentOf(c.message ?? '') })),
+      commits: commits.filter((c) => (c.parents ?? 0) <= 1).map((c) => ({ sha: c.sha, agent: agentOf(c.message ?? ''), login: c.login ?? null })),
       statusCheckRollup: (view.statusCheckRollup ?? []).map(rollupEntry),
       files,
       issue: issueNo,

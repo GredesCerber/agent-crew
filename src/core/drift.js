@@ -251,16 +251,16 @@ const TASK_BRANCH = /^(?:crew|hk)\/\d+-/; // what crew commit and crew pr open a
 const UPGRADE_BRANCH = /^crew\/upgrade-/; // made and pushed by crew upgrade --apply; its retry lines are plain git and gh
 
 const TEXT = {
-  commit: 'The commit has no Agent/Issue trailers and skipped the lease and secret checks of crew commit; crew-guard fails a PR that contains it (agent_trailer).',
+  commit: 'The commit has no Agent/Issue trailers and skipped the lease and secret checks of crew commit; crew-guard reports a PR that contains it (agent_trailer), and a review from this GitHub account does not count on that PR until a human waives the rule.',
   commitOutside: 'It is also outside a claimed task: AGENTS.md forbids commits to main and to arbitrary branches, and crew pr open refuses this branch.',
   commitNextTask: 'Make further commits with crew commit -m "...". This commit is for a human to settle: agents do not rewrite history, and the captain can waive agent_trailer for the PR with crew pr waive.',
   commitNextOutside: 'Take a task (crew task next, then crew task claim <id>) and work in the worktree it creates, committing with crew commit. Project setup that a human asked for is the documented exception.',
   pushMain: 'A direct push to main skips the pull request, crew check and the crew-guard review. If main is not protected on GitHub, the commits are already there, unreviewed.',
   pushMainNext: 'Look at what landed (git log origin/main -5) and tell the captain. Work reaches main through crew task claim, crew commit and crew pr open. Exceptions: project setup that a human asked for, or a push that a crew command printed as its own retry (crew kickoff does).',
-  pushOther: 'This branch is not a task branch (crew/<number>-...): crew pr open refuses it, and a PR opened from it by hand fails crew-guard (not_crew_pr).',
+  pushOther: 'This branch is not a task branch (crew/<number>-...): crew pr open refuses it, and crew-guard and crew digest report a PR opened from it by hand (not_crew_pr).',
   pushOtherNext: 'If this is task work, take the task (crew task next, then crew task claim <id>) and move the work into its worktree. If a human asked for this branch, there is nothing to do.',
-  create: 'The PR was not opened by crew pr open: no green crew check behind it and no Agent line, so crew-guard fails it (not_crew_pr) and crew digest lists it as not opened by crew pr open.',
-  createNext: 'Close that PR and open it the documented way from the task branch: crew check, then crew pr open. Or a human records the exception with crew pr waive <n> --rule not_crew_pr --reason "..." (the review is never waived).',
+  create: 'The PR was not opened by crew pr open: no green crew check behind it and no Agent line, so crew-guard reports it (not_crew_pr) and crew digest lists it as not opened by crew pr open. It is not failed for that: it still needs its review, and the rules about what it changes apply.',
+  createNext: 'Open the next PR the documented way from the task branch: crew check, then crew pr open. If crew pr open failed, tell the human why. A human can record this PR as accepted with crew pr waive <n> --rule not_crew_pr --reason "..." (the review is never waived).',
   admin: '--admin merges past the required checks (check, crew-guard) and the review. AGENTS.md forbids it, and crew digest lists such merges under "Merged past the gates".',
   adminNext: 'Tell the captain which PR was merged; crew guard --pr <n> shows what it had not passed. Agents merge only what crew task next hands out (kind: merge), with gh pr merge <n> --merge --delete-branch.',
 };

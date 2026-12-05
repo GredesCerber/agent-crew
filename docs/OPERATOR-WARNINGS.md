@@ -66,7 +66,7 @@ writes state. Nothing is posted to GitHub: no issue, comment or mention per find
 - **`crew worker` and other headless runs** (`claude -p`): the hook may still run, but there is no person to read
   the message. It cannot hang the run (always exit 0, short timeouts). The worker's agent may only run read-only git
   in the first place. Look at `crew digest` and `crew status` instead: they already list PRs not opened by
-  `crew pr open` and PRs merged past the gates, and crew-guard fails a PR with raw commits (`agent_trailer`).
+  `crew pr open` and PRs merged past the gates, and crew-guard reports a PR with raw commits (`agent_trailer`).
 - **PowerShell syntax is read in part.** A command the PowerShell tool ran is read with here-strings (`@' ... '@`,
   `@" ... "@`) as one argument and the backtick as PowerShell's escape and line continuation; separators, quotes and
   `$( )` read like a POSIX shell. A git or gh call hidden in a script block, `Invoke-Expression`, `Start-Process` or a

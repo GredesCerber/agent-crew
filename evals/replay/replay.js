@@ -12,7 +12,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { evaluateGuard, linkedIssue, authorAgent, prCrewVersion, reviewPolicy, GUARD_CONTEXT } from '../../src/core/guard.js';
+import { evaluateGuard, linkedIssue, taskOfBranch, authorAgent, prCrewVersion, reviewPolicy, GUARD_CONTEXT } from '../../src/core/guard.js';
 import { pastGates } from '../../src/core/flow.js';
 import { uncoveredFiles } from '../../src/commands/check.js';
 import { DEFAULT_CONFIG } from '../../src/core/config.js';
@@ -23,9 +23,9 @@ import { defaultOut } from './fetch.js';
 export const SUMMARY_SCHEMA = 'crew-replay-summary/v1';
 
 /** The blocking rules of crew-guard (evaluateGuard().problems), so a rule that flags nothing still gets a row. */
-export const RULES = ['closes', 'outdated_crew', 'agent_trailer', 'tests_task_scope', 'pending_tests_not_moved', 'protected_paths', 'secret_suspected', 'discovery_phase', 'spike_in_build', 'acceptance_changed', 'not_crew_pr', 'changes_requested'];
-/** The advisories of crew-guard (evaluateGuard().advisories): reported, never blocking. */
-export const ADVISORIES = ['no_tests_changed', 'tests_weakened', 'outside_area'];
+export const RULES = ['tests_task_scope', 'pending_tests_not_moved', 'protected_paths', 'secret_suspected', 'discovery_phase', 'spike_in_build', 'acceptance_changed', 'changes_requested'];
+/** The advisories of crew-guard (evaluateGuard().advisories): reported, never blocking. The last four are paperwork (#80). */
+export const ADVISORIES = ['no_tests_changed', 'tests_weakened', 'outside_area', 'closes', 'outdated_crew', 'agent_trailer', 'not_crew_pr'];
 const STATES = ['failure', 'pending', 'success'];
 const GATES = ['red_at_merge', 'pending_at_merge', 'outside_crew'];
 
@@ -46,13 +46,14 @@ const withCreatedAt = (c) => (c.context && !c.createdAt && c.startedAt ? { ...c,
  * pinned at each merge is not in the data, so the outdated_crew rule is not replayed.
  */
 export function guardInput(pr, data, { requiredVersion = null } = {}) {
-  const issueNo = linkedIssue(pr.body);
+  const issueNo = linkedIssue(pr.body) ?? taskOfBranch(pr.headRefName); // #80: a PR made outside crew has the task of its branch
   const issue = issueNo ? data.issues?.[issueNo] ?? null : null;
   return {
     pendingFiles: pr.pendingFiles ?? [],
     files: pr.files ?? [],
     commits: pr.commits ?? [],
     body: pr.body ?? '',
+    headRef: pr.headRefName ?? null,
     issueBody: issue?.body ?? '',
     issueRisk: labelOf(issue?.labels, 'risk:'),
     issueArea: labelOf(issue?.labels, 'area:'),
@@ -62,7 +63,7 @@ export function guardInput(pr, data, { requiredVersion = null } = {}) {
     requiredVersion,
     comments: atMerge(pr),
     headSha: pr.headRefOid,
-    risk: labelOf(pr.labels, 'risk:') ?? 'med',
+    risk: labelOf(pr.labels, 'risk:') ?? labelOf(issue?.labels, 'risk:') ?? 'med',
     createdAt: pr.createdAt,
     config: configOf(data),
     now: Date.parse(pr.mergedAt),
@@ -124,8 +125,9 @@ const count = (rows, pred) => rows.filter(pred).length;
 export function replay(data, { requiredVersion = null, statusTime = 'contract' } = {}) {
   const rows = rowsOf(data, { requiredVersion, statusTime });
   const config = configOf(data);
-  const ruleNames = [...RULES, ...[...new Set(rows.flatMap((r) => [...r.problems, ...r.waived]))].filter((n) => !RULES.includes(n)).sort()];
-  const advisoryNames = [...ADVISORIES, ...[...new Set(rows.flatMap((r) => r.advisories))].filter((n) => !ADVISORIES.includes(n)).sort()];
+  const ruleNames = [...RULES, ...[...new Set(rows.flatMap((r) => r.problems))].filter((n) => !RULES.includes(n)).sort()];
+  // a waived rule is paperwork (#80): it left the report of its PR, so it is named with the advisories
+  const advisoryNames = [...ADVISORIES, ...[...new Set(rows.flatMap((r) => [...r.advisories, ...r.waived]))].filter((n) => !ADVISORIES.includes(n)).sort()];
   const merged = rows.map((r) => Date.parse(r.pr.mergedAt));
   const opened = rows.map((r) => Date.parse(r.pr.createdAt ?? r.pr.mergedAt));
   const iso = (ms) => new Date(ms).toISOString().replace('.000Z', 'Z');
@@ -163,7 +165,7 @@ export function replay(data, { requiredVersion = null, statusTime = 'contract' }
     total: rows.length,
     guard_state: byName(STATES, rows, (r, s) => r.state === s),
     rules: byName(ruleNames, rows, (r, n) => r.problems.includes(n)),
-    waived: byName(ruleNames.filter((n) => rows.some((r) => r.waived.includes(n))), rows, (r, n) => r.waived.includes(n)),
+    waived: byName(advisoryNames.filter((n) => rows.some((r) => r.waived.includes(n))), rows, (r, n) => r.waived.includes(n)),
     review: { no_counted_approval: group(rows, (r) => !r.approved) },
     advisories: byName(advisoryNames, rows, (r, n) => r.advisories.includes(n)),
     check: { uncovered: group(rows, (r) => r.uncovered) },
