@@ -61,10 +61,16 @@ test('H7: crew-guard does not count a review marker from an outsider (public rep
 
 // -- H3: bypasses of the pr open gate --──────────────────────────────────────────────────────────
 
-test('H3c: a PR opened bypassing crew pr open (no **Agent:**) does not pass crew-guard', () => {
-  const r = evaluateGuard({ body: 'Closes #3', headSha: 'abcdef1234', comments: [], config: DEFAULT_CONFIG });
-  assert.equal(r.state, 'failure');
-  assert.ok(r.problems.some((p) => p.rule === 'not_crew_pr'));
+// #80: not_crew_pr is reported and no longer fails the PR. It still cannot go green on its own word: it waits for a
+// review, and with no agent named anywhere the account that opened it cannot be the reviewer.
+test('H3c: a PR opened bypassing crew pr open (no **Agent:**) is reported and does not pass crew-guard without a review that is not its own', () => {
+  const pr = { body: 'Closes #3', headSha: 'abcdef1234', prLogin: 'dev', config: DEFAULT_CONFIG };
+  const r = evaluateGuard({ ...pr, comments: [] });
+  assert.equal(r.state, 'pending');
+  assert.ok(r.advisories.some((p) => p.rule === 'not_crew_pr'));
+  const own = { body: reviewMarker({ verdict: 'approve', agent: 'codex@pc', sha: 'abcdef1' }), author: { login: 'dev' }, authorAssociation: 'MEMBER' };
+  assert.equal(evaluateGuard({ ...pr, comments: [own] }).state, 'pending', 'an approval from the account that opened it does not count');
+  assert.equal(evaluateGuard({ ...pr, comments: [{ ...own, author: { login: 'ann' } }] }).state, 'success');
 });
 
 test('H3a: a partial run and an old config do not count (isFullRun)', () => {

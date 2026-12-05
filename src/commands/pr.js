@@ -5,7 +5,7 @@ import { ok, fail } from '../core/output.js';
 import { git, gh, ghJson, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { viewIssue, setStatus, labelValue } from '../core/issues.js';
-import { WAIVABLE, waiveMarker, authorAgent, reviewMarker, reviewPolicy, vendorOf, commitWriters, reviewCountsNow } from '../core/guard.js';
+import { WAIVABLE, waiveMarker, taskOfBranch, authorAgent, reviewMarker, reviewPolicy, vendorOf, commitWriters, reviewCountsNow } from '../core/guard.js';
 import { checkLease, leaseLostError } from '../core/lease.js';
 import { isFullRun, SUBMITTABLE, checkLine, resolveBase, changedFiles, isNonCode } from './check.js';
 import { sameAgent } from '../core/session.js';
@@ -44,8 +44,9 @@ export function mainConflicts(root, sh = (args) => git(args, { cwd: root, allowF
   return r.stdout.split('\n').slice(1).map((s) => s.trim()).filter(Boolean);
 }
 
+/** The task of a task branch; one definition with crew-guard, which reads it for a PR made outside crew (#80). */
 export function issueFromBranch(branch) {
-  return Number(/^(?:crew|hk)\/(\d+)-/.exec(branch)?.[1]) || null;
+  return taskOfBranch(branch);
 }
 
 /**
@@ -204,7 +205,7 @@ export const prOpen = {
       const newBody = /<!-- crew:pr version=[^>]*-->/.test(oldBody) ? oldBody.replace(/<!-- crew:pr version=[^>]*-->/, stamp) : `${oldBody.trimEnd()}\n${stamp}\n`;
       const restamp = newBody !== oldBody ? gh(['pr', 'edit', String(existing.number), '--body-file', '-'], { cwd: root, allowFail: true, input: newBody }) : { code: 0 };
       setStatus(id, 'review', { from: ['claimed', 'blocked'] });
-      // a failed re-stamp leaves the PR red (outdated_crew) although everything else worked: say so
+      // a failed re-stamp leaves the outdated_crew advisory on the PR although everything else worked: say so
       const stampNote = restamp.code === 0 ? [] : [`the crew version stamp of PR #${existing.number} was not updated (${(restamp.stderr || restamp.stdout || 'gh pr edit failed').split('\n')[0]}): run crew pr open again; if crew-guard says outdated_crew, tell the human`];
       return ok(`PR updated: ${existing.url} (commit ${sha.slice(0, 7)}) — a new review of this commit is needed`, {
         status: stampNote.length ? 'warning' : 'success',

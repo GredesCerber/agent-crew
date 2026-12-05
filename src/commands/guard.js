@@ -6,13 +6,22 @@
 import { ok, warn, fail } from '../core/output.js';
 import { gh, ghJson, git, warm, dropWarm } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
-import { evaluateGuard, pinnedVersion, linkedIssue, taskMarkers, GUARD_CONTEXT, PENDING_DIR } from '../core/guard.js';
+import { evaluateGuard, pinnedVersion, linkedIssue, taskOfBranch, taskMarkers, GUARD_CONTEXT, PENDING_DIR } from '../core/guard.js';
 
-const prViewArgs = (pr) => ['pr', 'view', String(pr), '--json', 'number,body,headRefOid,baseRefOid,labels,createdAt,comments,state,author'];
+const prViewArgs = (pr) => ['pr', 'view', String(pr), '--json', 'number,body,headRefOid,headRefName,baseRefOid,labels,createdAt,comments,state,author'];
 export const prFilesArgs = (pr) => ['api', '--paginate', `repos/{owner}/{repo}/pulls/${pr}/files`, '--jq', '.[] | {filename, status, previous_filename, additions, deletions, changes, patch}'];
-export const prCommitsArgs = (pr) => ['api', '--paginate', `repos/{owner}/{repo}/pulls/${pr}/commits`, '--jq', '.[] | {sha, message: .commit.message, parents}'];
+// login: the GitHub account of the commit's author (null when GitHub knows none); see #80 and reviewState
+export const prCommitsArgs = (pr) => ['api', '--paginate', `repos/{owner}/{repo}/pulls/${pr}/commits`, '--jq', '.[] | {sha, message: .commit.message, parents, login: .author.login}'];
 const issueViewArgs = (issue) => ['issue', 'view', String(issue), '--json', 'body,labels'];
 const issueAuthorArgs = (issue) => ['api', `repos/{owner}/{repo}/issues/${issue}`, '--jq', '.author_association'];
+
+const labelOf = (labels, prefix) => (labels ?? []).map((l) => l?.name ?? l).find((n) => typeof n === 'string' && n.startsWith(prefix))?.slice(prefix.length) ?? null;
+
+/** The task of a PR (#80): what its description closes; for a PR made outside crew, the task of its branch. */
+export const guardTask = (view) => linkedIssue(view?.body) ?? taskOfBranch(view?.headRefName);
+
+/** The risk of a PR: the label crew pr open copied to it; a PR made outside crew has none, so the task's label (#80). */
+export const prRisk = (prLabels, issueLabels) => labelOf(prLabels, 'risk:') ?? labelOf(issueLabels, 'risk:') ?? 'med';
 
 /**
  * What crew guard reads about a PR, as [{ cmd, args, cwd }] (#64): the PR, its files and its commits need only the PR
@@ -36,11 +45,11 @@ export function prFiles(pr, cwd, fetch = gh) {
 export function prCommits(pr, cwd, fetch = gh) {
   const out = fetch(prCommitsArgs(pr), { cwd }).stdout;
   // GitHub merge / Update branch commits need not have Agent; a regular commit titled Merge must.
-  return out.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((c) => (c.parents ?? []).length <= 1).map(({ sha, message }) => {
+  return out.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((c) => (c.parents ?? []).length <= 1).map(({ sha, message, login }) => {
     // Git distinguishes a real trailer from an Agent: line in the subject or plain text.
     const trailers = git(['interpret-trailers', '--parse'], { cwd, input: message }).stdout;
     const agent = /^Agent:[ \t]*(\S[^\r\n]*)$/im.exec(trailers)?.[1]?.trim() ?? null;
-    return { sha, agent };
+    return { sha, agent, login: login ?? null };
   });
 }
 
@@ -84,10 +93,10 @@ function decide({ pr, report, config, root, warmUp }) {
   if (!view) return fail('pr_not_found', `PR #${pr} not found`, { retry: 'gh pr list', stop_when: 'PR is closed or belongs to another repo' });
   const files = prFiles(pr, root);
   const commits = prCommits(pr, root);
-  const issueNo = linkedIssue(view.body);
+  const issueNo = guardTask(view);
   if (issueNo) warmUp(guardIssueReads(issueNo, root));
   const issue = issueNo ? ghJson(issueViewArgs(issueNo), { cwd: root, allowFail: true }) : null;
-  const risk = (view.labels ?? []).map((l) => l.name).find((n) => n.startsWith('risk:'))?.slice(5) ?? 'med';
+  const risk = prRisk(view.labels, issue?.labels);
   const tm = taskMarkers(issue?.body ?? '');
   const pendingFiles = tm.testsIssue ? pendingInBase(view.baseRefOid, tm.taskId, root) : [];
 
@@ -96,9 +105,10 @@ function decide({ pr, report, config, root, warmUp }) {
     files,
     commits,
     body: view.body,
+    headRef: view.headRefName ?? null,
     issueBody: issue?.body ?? '',
-    issueRisk: (issue?.labels ?? []).map(l => l.name ?? l).find(n => typeof n === 'string' && n.startsWith('risk:'))?.slice(5) ?? null,
-    issueArea: (issue?.labels ?? []).map(l => l.name ?? l).find(n => typeof n === 'string' && n.startsWith('area:'))?.slice(5) ?? null,
+    issueRisk: labelOf(issue?.labels, 'risk:'),
+    issueArea: labelOf(issue?.labels, 'area:'),
     // the task text may relax the acceptance rule only if a team member wrote the issue (templates label anyone's issue)
     issueTrusted: issueNo ? ['OWNER', 'MEMBER', 'COLLABORATOR'].includes((gh(issueAuthorArgs(issueNo), { cwd: root, allowFail: true }).stdout || '').trim()) : false,
     prLogin: view.author?.login ?? null,
@@ -123,8 +133,8 @@ function decide({ pr, report, config, root, warmUp }) {
   if (res.state === 'failure') {
     return fail('guard_failed', `PR #${pr}: ${res.problems.map((p) => p.message).join('; ')}`, {
       cause_hint: res.problems[0].message,
-      retry: res.problems.some((p) => p.rule === 'outdated_crew') ? 'update crew to the version the repo pins (npm i -g "<CREW_HARNESS>"), restart the agent session, then crew pr open: it refreshes the version stamp of this PR' : res.problems.some((p) => p.rule === 'agent_trailer') ? 'tell the team captain about commits without Agent; make new commits via crew commit' : res.problems.some((p) => p.rule === 'changes_requested') ? 'apply the reviewer changes, crew check, crew commit, git push' : 'remove the forbidden changes from the PR, crew commit, git push',
-      stop_when: res.problems.some((p) => p.rule === 'agent_trailer') ? 'agents do not rewrite git history — a human agrees on the fix' : 'cannot be done without changing the rules or other people tests → crew task status <id> blocked --note "need a task that changes acceptance"',
+      retry: res.problems.some((p) => p.rule === 'changes_requested') ? 'apply the reviewer changes, crew check, crew commit, git push' : 'remove the forbidden changes from the PR, crew commit, git push',
+      stop_when: 'cannot be done without changing the rules or other people tests → crew task status <id> blocked --note "need a task that changes acceptance"',
       artifacts,
     });
   }

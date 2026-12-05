@@ -138,12 +138,14 @@ test('ruleRatio: (enforced + detected) / total, a number even with no tags', () 
 
 test('the scan of src/ agrees with crew-guard: its problems are blocking rules, its advisories are reports', () => {
   const { enforced, detected } = ruleSources();
-  // a PR made outside crew that changes code and no test: crew-guard returns both problems and an advisory
-  const v = evaluateGuard({ files: [{ filename: 'src/app.js', status: 'modified', additions: 1, deletions: 0, changes: 1 }], body: '', headSha: 'e'.repeat(40) });
+  // a PR made outside crew that changes code, a protected file and no test: crew-guard returns a problem and advisories
+  const change = (filename) => ({ filename, status: 'modified', additions: 1, deletions: 0, changes: 1 });
+  const v = evaluateGuard({ files: [change('src/app.js'), change('AGENTS.md')], body: '', headSha: 'e'.repeat(40) });
   assert.ok(v.problems.length && v.advisories.length, 'the fixture produces problems and advisories');
   for (const p of v.problems) assert.ok(enforced.guard.includes(p.rule) && !detected.guard.includes(p.rule), `${p.rule} blocks`);
   for (const a of v.advisories) assert.ok(detected.guard.includes(a.rule) && !enforced.guard.includes(a.rule), `${a.rule} is advisory`);
-  for (const r of WAIVABLE) assert.ok(enforced.guard.includes(r), `the waivable rule ${r} is a blocking rule`);
+  // #80: what a human may waive is paperwork, and paperwork is reported, never blocking
+  for (const r of WAIVABLE) assert.ok(detected.guard.includes(r) && !enforced.guard.includes(r), `the waivable rule ${r} is a report`);
   assert.ok(enforced.cmd.length && detected.digest.length, 'error codes and digest sections were found');
 });
 

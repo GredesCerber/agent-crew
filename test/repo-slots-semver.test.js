@@ -71,7 +71,7 @@ test('the version gate understands pre-releases: stamp, pin and outdated_crew', 
   assert.equal(pinnedVersion('github:GredesCerber/agent-crew#v0.13.0-rc.2'), '0.13.0-rc.2');
   assert.equal(prCrewVersion('<!-- crew:pr version=0.13.0-rc.1 -->'), '0.13.0-rc.1');
   const pr = (used, required) => evaluateGuard({ body: `Closes #1\n\n**Agent:** \`claude@pc\`\n<!-- crew:pr version=${used} -->`, requiredVersion: required, headSha: 'abc1234', config: {} });
-  const outdated = (r) => r.problems.some((p) => p.rule === 'outdated_crew');
+  const outdated = (r) => r.advisories.some((p) => p.rule === 'outdated_crew'); // #80: reported, no longer failing
   assert.ok(outdated(pr('0.13.0-rc.1', '0.13.0')), 'an rc PR is older than the pinned release');
   assert.ok(!outdated(pr('0.13.0', '0.13.0-rc.1')), 'the release satisfies a pinned rc');
   assert.ok(!outdated(pr('0.13.0-rc.2', '0.13.0-rc.2')));

@@ -73,8 +73,9 @@ test('guard: waiving not_crew_pr keeps "the reviewer is not the author"; outside
   assert.equal(prCrewVersion('x <!-- crew:pr version=0.6.1 --> y'), '0.6.1');
   assert.equal(pinnedVersion('@gredescerber/agent-crew@0.7.1'), '0.7.1');
   const stamped = `${crewBody}\n<!-- crew:pr version=0.6.0 -->`;
-  assert.ok(evaluateGuard({ ...common, body: stamped, requiredVersion: '0.7.1' }).problems.some((p) => p.rule === 'outdated_crew'));
-  assert.ok(!evaluateGuard({ ...common, body: stamped.replace('0.6.0', '0.7.1'), requiredVersion: '0.7.1' }).problems.some((p) => p.rule === 'outdated_crew'));
+  // #80: reported, no longer failing
+  assert.ok(evaluateGuard({ ...common, body: stamped, requiredVersion: '0.7.1' }).advisories.some((p) => p.rule === 'outdated_crew'));
+  assert.ok(!evaluateGuard({ ...common, body: stamped.replace('0.6.0', '0.7.1'), requiredVersion: '0.7.1' }).advisories.some((p) => p.rule === 'outdated_crew'));
 });
 
 test('queue: red crew-guard is a fix for the author; approved-but-pending is visible; merge pins the reviewed commit', () => {

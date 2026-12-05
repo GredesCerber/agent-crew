@@ -66,10 +66,12 @@ test('replay: a clean PR is flagged by nothing; each blocking rule and advisory 
   assert.equal(s.flagged_by_nothing.count, 2);
   // blocking rules (what makes crew-guard fail)
   assert.deepEqual(numbers(s.rules.protected_paths), [2]);
-  assert.deepEqual(numbers(s.rules.closes), [6]);
-  assert.deepEqual(numbers(s.rules.agent_trailer), [6]);
-  assert.deepEqual(numbers(s.rules.not_crew_pr), [6]);
   assert.deepEqual(s.rules.secret_suspected, { count: 0, prs: [] }, 'a rule that flags nothing is still a row');
+  // paperwork (#80): reported, never blocking; the human waivers on #12 take it out of the report
+  assert.deepEqual(numbers(s.advisories.closes), [6]);
+  assert.deepEqual(numbers(s.advisories.agent_trailer), [6]);
+  assert.deepEqual(numbers(s.advisories.not_crew_pr), [6]);
+  assert.equal(s.rules.not_crew_pr, undefined, 'paperwork is not a blocking rule');
   // advisories, one PR each
   assert.deepEqual(numbers(s.advisories.no_tests_changed), [3]);
   assert.deepEqual(numbers(s.advisories.tests_weakened), [4]);
@@ -77,8 +79,8 @@ test('replay: a clean PR is flagged by nothing; each blocking rule and advisory 
   // crew check's uncovered-code report (#13), assuming every configured step ran
   assert.deepEqual(numbers(s.check.uncovered), [11]);
   // the state crew-guard would have had at the merge
-  assert.deepEqual(numbers(s.guard_state.failure), [2, 6]);
-  assert.deepEqual(numbers(s.guard_state.pending), [7, 8, 12]);
+  assert.deepEqual(numbers(s.guard_state.failure), [2]);
+  assert.deepEqual(numbers(s.guard_state.pending), [6, 7, 8, 12], '#6, made outside crew, waits for a review instead of failing');
   assert.deepEqual(numbers(s.guard_state.success), [1, 3, 4, 5, 9, 10, 11]);
 });
 
@@ -100,7 +102,7 @@ test('replay: a PR outside crew, human waivers and merges past the gates', () =>
   assert.deepEqual(numbers(s.past_gates.pending_at_merge), [], 'a status context reported before the merge is not late');
   assert.deepEqual(numbers(s.past_gates.outside_crew), [6]);
   // the status crew-guard really reported at the time, against the replayed state
-  assert.deepEqual(s.recorded_guard, { success: { failure: 2, pending: 3, success: 7 } });
+  assert.deepEqual(s.recorded_guard, { success: { failure: 1, pending: 4, success: 7 } });
   // without mapping gh's startedAt to the createdAt pastGates reads, every status context counts as late
   assert.equal(typeof replay(DATA, { statusTime: 'gh' }).past_gates.pending_at_merge.count, 'number');
 });
@@ -111,7 +113,7 @@ test('replay: the cross-tab splits every count by "opened through crew pr open o
   assert.equal(x.outside_crew.total, 2);
   assert.equal(x.via_crew.flagged_by_nothing, 2);
   assert.equal(x.outside_crew.flagged_by_nothing, 0);
-  assert.equal(x.outside_crew.rules.not_crew_pr, 1);
+  assert.equal(x.outside_crew.advisories.not_crew_pr, 1);
   assert.equal(x.outside_crew.rules.protected_paths, 0);
   assert.equal(x.via_crew.rules.protected_paths, 1);
   assert.equal(x.via_crew.advisories.no_tests_changed, 1);
@@ -261,13 +263,13 @@ test('fetch: what is stored is what the pure functions read, in their shape', ()
   assert.deepEqual(data.configCommits, [{ sha: 'c'.repeat(40), date: '2026-11-20T00:00:00Z' }]);
   assert.deepEqual(data.prs.map((p) => p.number), [7, 8, 10]);
   const seven = data.prs[0];
-  assert.deepEqual(Object.keys(seven).sort(), ['author', 'baseRefOid', 'body', 'comments', 'commits', 'createdAt', 'files', 'headRefOid', 'issue', 'labels', 'mergedAt', 'mergedBy', 'number', 'pendingFiles', 'statusCheckRollup']);
+  assert.deepEqual(Object.keys(seven).sort(), ['author', 'baseRefOid', 'body', 'comments', 'commits', 'createdAt', 'files', 'headRefName', 'headRefOid', 'issue', 'labels', 'mergedAt', 'mergedBy', 'number', 'pendingFiles', 'statusCheckRollup']);
   assert.equal(seven.mergedBy, true, 'who merged is not stored, only that someone did');
   assert.equal(data.prs[1].mergedBy, false);
   assert.deepEqual(seven.author, { login: 'author-login' });
   assert.deepEqual(seven.labels, ['risk:high']);
   assert.deepEqual(seven.comments, [{ author: { login: 'reviewer-login' }, authorAssociation: 'MEMBER', body: reviewMarker({ verdict: 'approve', agent: 'codex/gpt@pc', sha: HEAD(7) }), createdAt: T(20) }]);
-  assert.deepEqual(seven.commits, [{ sha: 'c1'.padEnd(40, '0'), agent: 'claude/opus@pc' }, { sha: 'c2'.padEnd(40, '0'), agent: null }], 'merge commits are left out, as crew guard does');
+  assert.deepEqual(seven.commits, [{ sha: 'c1'.padEnd(40, '0'), agent: 'claude/opus@pc', login: null }, { sha: 'c2'.padEnd(40, '0'), agent: null, login: null }], 'merge commits are left out, as crew guard does');
   assert.deepEqual(seven.statusCheckRollup, [
     { __typename: 'CheckRun', name: 'check', workflowName: 'crew', status: 'COMPLETED', conclusion: 'SUCCESS', startedAt: T(14), completedAt: T(15) },
     { __typename: 'StatusContext', context: 'crew-guard', state: 'SUCCESS', startedAt: T(21) },
@@ -303,7 +305,7 @@ test('fetch then replay: the stored shape replays without further mapping', () =
   const s = replay(f.data);
   assert.equal(s.total, 3);
   assert.deepEqual(s.fetch, { calls: f.calls.length, failures: 1, skipped: [9] });
-  assert.deepEqual(s.rules.agent_trailer.prs, [7], 'the commit without an Agent trailer');
+  assert.deepEqual(s.advisories.agent_trailer.prs, [7], 'the commit without an Agent trailer');
   assert.deepEqual(s.rules.discovery_phase.prs, [7, 8, 10], 'the repo config says discovery, and the PRs touch web/');
   assert.deepEqual(s.rules.pending_tests_not_moved.prs, [8]);
 });
