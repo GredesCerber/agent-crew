@@ -42,10 +42,15 @@ export function prFiles(pr, cwd, fetch = gh) {
 }
 
 /** PR commits without merge commits, including further API pages. PR code is not executed. */
-export function prCommits(pr, cwd, fetch = gh) {
-  const out = fetch(prCommitsArgs(pr), { cwd }).stdout;
+/** Every commit of the PR as GitHub lists it, merge commits included: { sha, message, parents, login }. */
+export function prCommitList(pr, cwd, fetch = gh) {
+  return fetch(prCommitsArgs(pr), { cwd }).stdout.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+}
+
+/** The commits the Agent-trailer rule reads. list: the full list when the caller already has it (one read for both). */
+export function prCommits(pr, cwd, fetch = gh, list = prCommitList(pr, cwd, fetch)) {
   // GitHub merge / Update branch commits need not have Agent; a regular commit titled Merge must.
-  return out.split('\n').filter(Boolean).map((line) => JSON.parse(line)).filter((c) => (c.parents ?? []).length <= 1).map(({ sha, message, login }) => {
+  return list.filter((c) => (c.parents ?? []).length <= 1).map(({ sha, message, login }) => {
     // Git distinguishes a real trailer from an Agent: line in the subject or plain text.
     const trailers = git(['interpret-trailers', '--parse'], { cwd, input: message }).stdout;
     const agent = /^Agent:[ \t]*(\S[^\r\n]*)$/im.exec(trailers)?.[1]?.trim() ?? null;
@@ -92,7 +97,8 @@ function decide({ pr, report, config, root, warmUp }) {
   const view = ghJson(prViewArgs(pr), { cwd: root });
   if (!view) return fail('pr_not_found', `PR #${pr} not found`, { retry: 'gh pr list', stop_when: 'PR is closed or belongs to another repo' });
   const files = prFiles(pr, root);
-  const commits = prCommits(pr, root);
+  const allCommits = prCommitList(pr, root);
+  const commits = prCommits(pr, root, gh, allCommits);
   const issueNo = guardTask(view);
   if (issueNo) warmUp(guardIssueReads(issueNo, root));
   const issue = issueNo ? ghJson(issueViewArgs(issueNo), { cwd: root, allowFail: true }) : null;
@@ -104,6 +110,8 @@ function decide({ pr, report, config, root, warmUp }) {
     pendingFiles,
     files,
     commits,
+    // #53: whose account each commit is from, merge commits included (a merge can carry a change of its own)
+    commitAccounts: allCommits.map(({ sha, login }) => ({ sha, login: login ?? null })),
     body: view.body,
     headRef: view.headRefName ?? null,
     issueBody: issue?.body ?? '',

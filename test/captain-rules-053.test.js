@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 
 import { evaluateGuard, reviewMarker, OUTSIDE_REVIEW } from '../src/core/guard.js';
 import { prQueue } from '../src/core/queue.js';
+import { prCommitList, prCommits } from '../src/commands/guard.js';
 
 const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
@@ -67,6 +68,28 @@ test('#53 a commit from another account, or from no known account, on the captai
     assert.deepEqual(names(r.problems), ['protected_paths']);
     assert.ok(r.problems[0].message.includes(OTHER.slice(0, 7)), `it names the commit: ${r.problems[0].message}`);
   }
+});
+
+test('#53 a merge commit from another account keeps the rule too: a merge can carry a change of its own', () => {
+  // crew-guard leaves merge commits out of the Agent-trailer rule, so the accounts are read from the full list
+  const r = evaluateGuard(mine({ commitAccounts: [{ sha: HEAD, login: 'cap' }, { sha: OTHER, login: 'ann' }], comments: [approve('ann', 'codex@ann-pc')] }));
+  assert.equal(r.state, 'failure');
+  assert.ok(r.problems[0].message.includes(OTHER.slice(0, 7)), r.problems[0].message);
+
+  const list = [
+    JSON.stringify({ sha: HEAD, message: 'docs: rules\n\nAgent: claude@cap-pc', parents: [{ sha: 'p1' }], login: 'cap' }),
+    JSON.stringify({ sha: OTHER, message: 'Merge branch main', parents: [{ sha: 'p1' }, { sha: 'p2' }], login: 'ann' }),
+  ].join('\n');
+  const fetch = () => ({ stdout: list });
+  const all = prCommitList(7, process.cwd(), fetch);
+  assert.deepEqual(all.map((c) => [c.sha, c.login]), [[HEAD, 'cap'], [OTHER, 'ann']], 'the full list keeps the merge and its account');
+  assert.deepEqual(prCommits(7, process.cwd(), fetch, all).map((c) => c.sha), [HEAD], 'the trailer rule still skips it');
+});
+
+test('#53 a PR whose commits could not be read is not taken for the captain\'s', () => {
+  const r = evaluateGuard(mine({ commits: [] }));
+  assert.equal(r.state, 'failure');
+  assert.deepEqual(names(r.problems), ['protected_paths']);
 });
 
 test('#53 a solo project and a project with no captain are unchanged', () => {
