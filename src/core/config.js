@@ -36,6 +36,8 @@ export const DEFAULT_CONFIG = {
   //   require: other-vendor means a reviewer from another vendor; other-agent means any other agent (team with Claude only).
   //   Default is other-vendor when there is more than one host. If no other-vendor reviewer shows up within fallback_minutes,
   //   any other agent counts (so PRs do not hang).
+  //   captain_rule_changes: true lets a PR that changes the protected files (this file, .github/, AGENTS.md, ...) pass
+  //   when the captain's GitHub account opened it and another member's account approved it. Off unless set (#84).
   review: { approvals: 1, approvals_high: 1, fallback_minutes: 30 },
   event: null, // path to events/<name>.json when a hackathon is running
 };

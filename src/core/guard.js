@@ -2,7 +2,7 @@
 //
 // A human does not approve every PR. Instead, automatically:
 //   1. Agents never change agent rules and CI (PROTECTED_PATHS): a PR touching them will not pass. The one way in
-//      without an admin merge (#53): the captain's GitHub account opens the PR, every commit is from that account,
+//      without an admin merge (#53), when the team turned it on (review.captain_rule_changes, #84): the captain's GitHub account opens the PR, every commit is from that account,
 //      and an approval comes from another member's account. In a solo project a human still merges as admin.
 //   2. Acceptance tests: new ones may be added; changing/deleting existing ones is allowed only if
 //      the PR's task (Closes #N) explicitly lists those files in the "Changes acceptance" section.
@@ -68,11 +68,17 @@ export const OUTSIDE_REVIEW = 'waiting for a review from another GitHub account'
 /**
  * #53: is this PR the captain's own? The captain's GitHub account opened it and every commit comes from that account;
  * a commit from another account, or from one GitHub cannot name, makes it anyone's PR. A solo project has nobody to
- * give the second look, so it is never the case there. → { owns, captain, foreign: [sha] }
+ * give the second look, so it is never the case there.
+ * #84: the team turns this way in on itself (crew.config.json → review.captain_rule_changes: true, read from main and
+ * itself a protected file, so a human turns it on). Off, nothing here applies; `offer` says the captain could have it.
+ * → { owns, captain, foreign: [sha], offer?, unread? }; captain is null when the way in does not exist in this repo.
  */
 export function captainOwns({ prLogin = null, commits = [], config = {} } = {}) {
   const captain = config.captain ? String(config.captain) : null;
-  if (!captain || config.solo || lc(prLogin) !== lc(captain)) return { owns: false, captain: config.solo ? null : captain, foreign: [] };
+  const team = !!captain && !config.solo;
+  const byCaptain = team && lc(prLogin) === lc(captain);
+  if (!team || !reviewPolicy(config).captain_rule_changes) return { owns: false, captain: null, foreign: [], offer: byCaptain };
+  if (!byCaptain) return { owns: false, captain, foreign: [] };
   const foreign = commits.filter((c) => lc(c.login) !== lc(captain)).map((c) => String(c.sha ?? ''));
   // no commit list (the read failed) proves nothing about who wrote the change
   return { owns: commits.length > 0 && foreign.length === 0, captain, foreign, unread: commits.length === 0 };
@@ -92,6 +98,8 @@ export function reviewPolicy(config = {}) {
     approvals: Number.isInteger(r.approvals) && r.approvals >= 0 ? r.approvals : 1,
     approvals_high: Number.isInteger(r.approvals_high) && r.approvals_high >= 0 ? r.approvals_high : 1,
     fallback_minutes: Number.isFinite(r.fallback_minutes) && r.fallback_minutes >= 0 ? r.fallback_minutes : 30,
+    // #84: may the captain's own PR that changes the rules pass after a review from another account (#53)? Only true turns it on.
+    captain_rule_changes: r.captain_rule_changes === true,
   };
 }
 
@@ -443,7 +451,7 @@ export function evaluateGuard({ files = [], body = '', headRef = null, issueBody
     });
   } else if (protectedHits.length) {
     const who = !captain.captain
-      ? 'a human changes these and merges as admin'
+      ? `a human changes these and merges as admin${captain.offer ? '. The team can turn on another way for the captain\'s own PR (review.captain_rule_changes: true in crew.config.json, which a human changes): it then passes after an approval from another member\'s GitHub account' : ''}`
       : captain.foreign.length
         ? `the captain (@${captain.captain}) opened this PR, but ${captain.foreign.map((s) => s.slice(0, 7)).join(', ')} ${captain.foreign.length > 1 ? 'are' : 'is'} not from the captain's GitHub account, so it is treated as anyone's`
         : captain.unread

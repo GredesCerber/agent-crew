@@ -26,7 +26,7 @@ A rule is held at one of four levels ([ADR 0001](adr/0001-agent-discipline-harne
 | Level | Meaning | Example |
 |---|---|---|
 | Prevented | the crew command refuses the action | `crew pr open` answers `check_required` when the current commit has no green full `crew check` |
-| Blocked | a required check (`check`, `crew-guard`) fails at merge | `crew-guard` fails with `protected_paths` when a PR changes `crew.config.json`, `.github/` or `AGENTS.md`. The captain's own PR waits for an approval from another member's GitHub account instead (#53) |
+| Blocked | a required check (`check`, `crew-guard`) fails at merge | `crew-guard` fails with `protected_paths` when a PR changes `crew.config.json`, `.github/` or `AGENTS.md`. In a repo that turned on `review.captain_rule_changes` (off by default), the captain's own PR waits for an approval from another member's GitHub account instead (#53, #84) |
 | Detected | `crew digest`, `crew status` or `crew guard` report it after the fact | `crew digest` lists merged PRs whose required check was red or still running at merge ("Merged past the gates") |
 | Advice | `AGENTS.md` text only | `templates/product/AGENTS.md` forbids publishing anything outward without an explicit human decision; no command or check sees that |
 
