@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { evaluateGuard, reviewMarker, OUTSIDE_REVIEW } from '../src/core/guard.js';
+import { evaluateGuard, reviewMarker, reviewPolicy, OUTSIDE_REVIEW } from '../src/core/guard.js';
 import { prQueue } from '../src/core/queue.js';
 import { prCommitList, prCommits } from '../src/commands/guard.js';
 
@@ -13,7 +13,9 @@ const HEAD = 'a'.repeat(40);
 const OTHER = 'b'.repeat(40);
 const RULES = [{ filename: 'AGENTS.md', status: 'modified', additions: 2, deletions: 1, changes: 3 }];
 const BODY = 'Closes #12\n\n**Agent:** `claude@cap-pc`';
-const TEAM = { captain: 'Cap' };
+// #84: the team turns this way in on itself; without the switch nothing below applies (the tests at the end)
+const ON = { captain_rule_changes: true };
+const TEAM = { captain: 'Cap', review: ON };
 const says = (login, body, authorAssociation = 'MEMBER') => ({ body, author: { login }, authorAssociation, createdAt: '2026-12-06T10:00:00Z' });
 const approve = (login, agent, assoc) => says(login, reviewMarker({ verdict: 'approve', agent, sha: HEAD }), assoc);
 const names = (list) => list.map((x) => x.rule).sort();
@@ -93,16 +95,16 @@ test('#53 a PR whose commits could not be read is not taken for the captain\'s',
 });
 
 test('#53 a solo project and a project with no captain are unchanged', () => {
-  const solo = evaluateGuard(mine({ config: { captain: 'cap', solo: true, review: { approvals: 0, approvals_high: 0 } } }));
+  const solo = evaluateGuard(mine({ config: { captain: 'cap', solo: true, review: { approvals: 0, approvals_high: 0, ...ON } } }));
   assert.equal(solo.state, 'failure');
   assert.deepEqual(names(solo.problems), ['protected_paths']);
-  const none = evaluateGuard(mine({ config: {} }));
+  const none = evaluateGuard(mine({ config: { review: ON } }));
   assert.equal(none.state, 'failure');
   assert.deepEqual(names(none.problems), ['protected_paths']);
 });
 
 test('#53 a repo that asks for no agent review still asks for the other account', () => {
-  const cfg = { captain: 'cap', review: { approvals: 0, approvals_high: 0 } };
+  const cfg = { captain: 'cap', review: { approvals: 0, approvals_high: 0, ...ON } };
   assert.equal(evaluateGuard(mine({ config: cfg })).state, 'pending');
   assert.equal(evaluateGuard(mine({ config: cfg, comments: [approve('ann', 'codex@ann-pc')] })).state, 'success');
 });
@@ -116,6 +118,32 @@ test('#53 the other rules still fail the captain\'s PR', () => {
   const changes = evaluateGuard(mine({ comments: [says('ann', reviewMarker({ verdict: 'changes', agent: 'codex@ann-pc', sha: HEAD }))] }));
   assert.equal(changes.state, 'failure');
   assert.deepEqual(names(changes.problems), ['changes_requested']);
+});
+
+// #84: the way in is a switch the team turns on (crew.config.json → review.captain_rule_changes). It is off unless the
+// config on main says true, and crew.config.json is itself a protected file, so a human turns it on.
+test('#84 without the switch the captain\'s PR that changes the rules is failed as before #53, reviewed or not', () => {
+  for (const config of [{ captain: 'cap' }, { captain: 'cap', review: {} }, { captain: 'cap', review: { captain_rule_changes: false } }, { captain: 'cap', review: { captain_rule_changes: 'yes' } }]) {
+    const r = evaluateGuard(mine({ config, comments: [approve('ann', 'codex@ann-pc')] }));
+    assert.equal(r.state, 'failure', JSON.stringify(config));
+    assert.deepEqual(names(r.problems), ['protected_paths']);
+    assert.ok(!r.advisories.some((a) => a.rule === 'protected_by_captain'));
+    assert.ok(!r.description.startsWith(OUTSIDE_REVIEW), 'the queue is told nothing new');
+  }
+});
+
+test('#84 the failure tells the captain about the switch, and nobody else', () => {
+  const cap = evaluateGuard(mine({ config: { captain: 'cap' } }));
+  assert.match(cap.problems[0].message, /review\.captain_rule_changes/);
+  assert.match(cap.problems[0].message, /merges as admin/, 'what works today comes first');
+  const ann = evaluateGuard(mine({ config: { captain: 'cap' }, prLogin: 'ann', commits: [{ sha: HEAD, agent: 'claude@ann-pc', login: 'ann' }] }));
+  assert.doesNotMatch(ann.problems[0].message, /captain_rule_changes/);
+});
+
+test('#84 the switch is part of the review policy, off by default', () => {
+  assert.equal(reviewPolicy({}).captain_rule_changes, false);
+  assert.equal(reviewPolicy({ review: { captain_rule_changes: true } }).captain_rule_changes, true);
+  assert.equal(reviewPolicy({ review: { captain_rule_changes: 1 } }).captain_rule_changes, false, 'only true turns it on');
 });
 
 // The queue has no file list. It follows crew-guard: a pending status that starts with OUTSIDE_REVIEW is a PR that
