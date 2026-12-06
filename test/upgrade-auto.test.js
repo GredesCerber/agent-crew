@@ -9,6 +9,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import upgrade, { decideAuto } from '../src/commands/upgrade.js';
+import { guardPolicyBody, GUARD_POLICY_NAME } from '../src/commands/github.js';
+import { PRT_POLICY_URL } from '../src/core/guard.js';
 import task, { autoUpgrade, AUTO_UPGRADE_HOURS } from '../src/commands/task.js';
 import { defaultSteps, upgradeStep } from '../src/commands/tick.js';
 import { LOCAL_VERSION, latestVersion, updateHint, npmView, isPublished } from '../src/core/version.js';
@@ -39,9 +41,15 @@ function fixture() {
   return { dir, bare, root, tmp };
 }
 
-/** gh stub: the pin, the default branch, PRs (in any state), PR creation and the variable API. */
-function fakeGh({ pin = '@gredescerber/agent-crew@0.1.0', prs = [], varFails = false, createFails = false } = {}) {
+const POLICIES = 'repos/o/proj/actions/policies';
+
+/**
+ * gh stub: the pin, the default branch, PRs (in any state), PR creation, the variable API, and what #70 reads and
+ * writes: whether the repo is private (it is unless a test says otherwise) and its Actions policies.
+ */
+function fakeGh({ pin = '@gredescerber/agent-crew@0.1.0', prs = [], varFails = false, createFails = false, priv = true, policies = [], policyFails = false } = {}) {
   const calls = [];
+  const api = [];
   const res = (stdout = '', code = 0, stderr = '') => ({ code, stdout, stderr });
   const fn = (args, opts = {}) => {
     calls.push({ args, input: opts.input });
@@ -59,10 +67,33 @@ function fakeGh({ pin = '@gredescerber/agent-crew@0.1.0', prs = [], varFails = f
       prs.push(pr);
       return res(pr.url);
     }
-    if (args[0] === 'api') return varFails ? res('', 1, 'HTTP 403: Must have admin rights to Repository.') : res('{}');
+    if (args[0] === 'api') {
+      const writes = args.includes('-X');
+      const path = writes ? args[args.indexOf('-X') + 2] : args[1];
+      api.push({ method: writes ? args[args.indexOf('-X') + 1] : 'GET', path, body: opts.input ? JSON.parse(opts.input) : null });
+      const refused = res('', 1, 'HTTP 403: Must have admin rights to Repository.');
+      if (path.includes('/actions/variables')) return varFails ? refused : res('{}');
+      if (path === 'repos/o/proj') return res(JSON.stringify({ private: priv }));
+      if (path === POLICIES) return writes ? (policyFails ? refused : res('{"id":7}')) : res(JSON.stringify({ total_count: policies.length, policies }));
+      if (path.startsWith(`${POLICIES}/`)) return policyFails ? refused : res('{"id":7}');
+      return res('{}');
+    }
     return res('', 1, `unexpected gh ${args.join(' ')}`);
   };
-  return { fn, calls, prs, created: () => calls.filter((c) => c.args[0] === 'pr' && c.args[1] === 'create').length };
+  return { fn, calls, prs, api, policyCalls: () => api.filter((c) => c.path.startsWith(POLICIES)), created: () => calls.filter((c) => c.args[0] === 'pr' && c.args[1] === 'create').length };
+}
+
+/** A project whose upgrade PR a person merged: the default branch matches the installed crew, the pin is still old. */
+async function mergedFixture() {
+  const fx = fixture();
+  const gh = fakeGh();
+  const opened = await upgrade.run({ auto: true, cwd: fx.root }, { gh: gh.fn, tmp: fx.tmp, published: () => true });
+  assert.equal(opened.artifacts.action, 'open_pr', JSON.stringify(opened));
+  g(fx.root, 'fetch', '-q', 'origin');
+  g(fx.root, 'push', '-q', 'origin', `refs/remotes/origin/${BRANCH}:refs/heads/main`);
+  g(fx.root, 'push', '-q', 'origin', `:refs/heads/${BRANCH}`);
+  gh.prs[0].state = 'MERGED';
+  return { ...fx, prs: gh.prs };
 }
 
 /** Everything about the caller's checkout that crew must not touch. */
@@ -258,6 +289,70 @@ test('upgrade --auto, end to end: opens the PR, waits for the merge, then moves 
   assert.notEqual(refused.status, 'error', 'an unattended pass reports, it does not fail');
   assert.match(JSON.stringify(refused), /crew github setup --apply/);
   assertNothingLeft(fx);
+});
+
+// #70: in a public repository GitHub does not start crew-guard from pull_request_target until an Actions policy allows
+// it. crew github setup --apply creates that policy, but a project that only follows the unattended upgrade never runs
+// setup again. So the pass that moves the pin creates the policy too: no manual step is left.
+test('upgrade --auto in a public repo: after it moves CREW_HARNESS it creates the Actions policy crew-guard needs', async () => {
+  const fx = await mergedFixture();
+  const gh = fakeGh({ prs: fx.prs, priv: false });
+  const r = await upgrade.run({ auto: true, cwd: fx.root }, { gh: gh.fn, tmp: fx.tmp, published: () => true });
+  assert.equal(r.artifacts.action, 'set_pin', JSON.stringify(r));
+  assert.equal(r.status, 'success', JSON.stringify(r));
+  const created = gh.policyCalls().filter((c) => c.method === 'POST');
+  assert.equal(created.length, 1, JSON.stringify(gh.api));
+  assert.deepEqual(created[0].body, guardPolicyBody(), 'the same policy crew github setup --apply creates');
+  const order = gh.api.map((c) => c.path);
+  assert.ok(order.findIndex((p) => p.includes('/actions/variables')) < order.indexOf(POLICIES), `the pin first, then the policy: ${order.join(', ')}`);
+  assert.equal(r.artifacts.policy, 'created');
+  assert.ok(r.summary.includes(GUARD_POLICY_NAME), r.summary);
+  assert.equal(r.artifacts.notable, true, 'crew task next shows the line');
+  assertNothingLeft(fx);
+});
+
+test('upgrade --auto leaves Actions policies alone in a private repo and next to policies a person made', async () => {
+  const fx = await mergedFixture();
+  const priv = fakeGh({ prs: fx.prs, priv: true });
+  const a = await upgrade.run({ auto: true, cwd: fx.root }, { gh: priv.fn, tmp: fx.tmp, published: () => true });
+  assert.equal(a.artifacts.action, 'set_pin', JSON.stringify(a));
+  assert.equal(a.status, 'success');
+  assert.deepEqual(priv.policyCalls(), [], 'a private repo needs no policy: none is read or written');
+  assert.equal(a.artifacts.policy, 'private');
+  assert.ok(!a.summary.includes(GUARD_POLICY_NAME), a.summary);
+
+  const own = fakeGh({ prs: fx.prs, priv: false, policies: [{ id: 3, name: 'org rule', source_type: 'Repository' }] });
+  const b = await upgrade.run({ auto: true, cwd: fx.root }, { gh: own.fn, tmp: fx.tmp, published: () => true });
+  assert.equal(b.artifacts.action, 'set_pin', JSON.stringify(b));
+  assert.deepEqual(own.policyCalls().map((c) => c.method), ['GET'], 'read, never changed');
+  assert.equal(b.artifacts.policy, 'kept');
+  assert.equal(b.status, 'success', 'an unattended pass does not nag about policies a person owns; crew doctor says whether crew-guard starts');
+});
+
+test('upgrade --auto: a policy GitHub refuses does not undo the pin; the line names the manual way', async () => {
+  const fx = await mergedFixture();
+  const gh = fakeGh({ prs: fx.prs, priv: false, policyFails: true });
+  const r = await upgrade.run({ auto: true, cwd: fx.root }, { gh: gh.fn, tmp: fx.tmp, published: () => true });
+  assert.equal(r.artifacts.action, 'set_pin', JSON.stringify(r));
+  assert.ok(gh.api.some((c) => c.path.includes('/actions/variables')), 'the pin was moved');
+  assert.equal(r.artifacts.policy, 'failed');
+  assert.equal(r.status, 'warning', JSON.stringify(r));
+  assert.ok(r.summary.includes(PRT_POLICY_URL), `crew task next shows only the summary, so the manual way is in it: ${r.summary}`);
+  assert.ok(r.next_actions.some((a) => a.startsWith('tell the human:') && a.includes(PRT_POLICY_URL)), JSON.stringify(r.next_actions));
+});
+
+test('upgrade --auto asks nothing about Actions policies when it cannot move the pin, or has no pin to move', async () => {
+  const fx = await mergedFixture();
+  const noAdmin = fakeGh({ prs: fx.prs, priv: false, varFails: true });
+  const refused = await upgrade.run({ auto: true, cwd: fx.root }, { gh: noAdmin.fn, tmp: fx.tmp, published: () => true });
+  assert.equal(refused.artifacts.action, 'needs_admin', JSON.stringify(refused));
+  assert.deepEqual(noAdmin.api.filter((c) => !c.path.includes('/actions/variables')), [], 'no visibility read, no policy call');
+
+  // the pin already equals the installed crew: the cheap path, no GitHub call beyond reading the pin
+  const same = fakeGh({ pin: `@gredescerber/agent-crew@${LOCAL_VERSION}`, prs: fx.prs, priv: false });
+  const none = await upgrade.run({ auto: true, cwd: fx.root }, { gh: same.fn, tmp: fx.tmp, published: () => true });
+  assert.equal(none.artifacts.action, 'none', JSON.stringify(none));
+  assert.deepEqual(same.api, []);
 });
 
 test('upgrade --auto does nothing when the pin is unknown or not older than the installed crew', async () => {

@@ -16,7 +16,7 @@ import { LOCAL_VERSION, NPM_PACKAGE, compareVersions, isPublished } from '../cor
 import { pinnedVersion } from '../core/guard.js';
 import { isoTime } from '../core/discovery.js';
 import { buildFiles, needsWrite } from './adapters.js';
-import { planSetup, applyPlan, REPO_RE } from './github.js';
+import { planSetup, applyPlan, guardPolicy, GUARD_POLICY_NAME, REPO_RE } from './github.js';
 
 /** Files agent-crew owns in a product repo: [source in the package, destination in the repo]. */
 export const OWNED = [
@@ -283,7 +283,7 @@ const prBody = (local, plan, lines) => [
   '',
   'This PR changes protected files (AGENTS.md, .github/, agents/), so crew-guard fails it on purpose: a human reviews and merges it. When the captain\'s GitHub account opened it, crew-guard waits instead for an approval from another member\'s GitHub account.',
   'Check the diff of updated and deleted files: local customizations of AGENTS.md, workflows or roles are replaced by the package versions — re-apply the ones you need.',
-  `After merging: the next \`crew upgrade --auto\` pass (crew task next and crew tick run it every few hours) moves \`CREW_HARNESS\` to \`${NPM_PACKAGE}@${local}\` when the account may; otherwise a repo admin runs \`crew github setup --apply\`.` +
+  `After merging: the next \`crew upgrade --auto\` pass (crew task next and crew tick run it every few hours) moves \`CREW_HARNESS\` to \`${NPM_PACKAGE}@${local}\` when the account may, and in a public repository sets the Actions policy that lets crew-guard start; otherwise a repo admin runs \`crew github setup --apply\`.` +
     (plan.legacy ? ' Delete the old variable: `gh variable delete HK_HARNESS`.' : ''),
 ].join('\n');
 
@@ -350,12 +350,32 @@ async function commitAndOpen(ctx, base, wt, markBranch, { plan, lines }) {
 }
 
 /** CREW_HARNESS = <package>@<local>, with the request crew github setup --apply makes. → true when GitHub accepted it. */
-function setPin(ctx) {
+/** The project's GitHub repository ("owner/name"), or null when gh cannot name it. */
+function repoOf(ctx) {
   const repo = String(ctx.gh(['repo', 'view', '--json', 'nameWithOwner', '-q', '.nameWithOwner'], { cwd: ctx.root, allowFail: true }).stdout ?? '').trim();
-  if (!REPO_RE.test(repo)) return false;
+  return REPO_RE.test(repo) ? repo : null;
+}
+
+/** The (cmd, args, opts) runner crew github setup's helpers take, with gh going through the context's gh. */
+const shOf = (ctx) => (cmd, args, o) => (cmd === 'gh' ? ctx.gh(args, o) : run(cmd, args, o));
+
+function setPin(ctx, repo) {
+  if (!repo) return false;
   const step = planSetup({ repo, harness: `${NPM_PACKAGE}@${ctx.local}` }).find((s) => s.id === 'variable:CREW_HARNESS');
-  const sh = (cmd, args, o) => (cmd === 'gh' ? ctx.gh(args, o) : run(cmd, args, o));
-  return applyPlan([step], ctx.root, sh)[0]?.ok === true;
+  return applyPlan([step], ctx.root, shOf(ctx))[0]?.ok === true;
+}
+
+/**
+ * #70: in a public repository crew-guard starts from pull_request_target only when an Actions policy allows it. Setup
+ * creates that policy, but a project that follows the unattended upgrade never runs setup again, so the pass that
+ * moves the pin sets the policy as well. → { state, told, warning }: told is added to the line when a policy was
+ * created; warning only when a person has to act (policies of their own are theirs: crew doctor says if the guard starts).
+ */
+function ensureGuardPolicy(ctx, repo) {
+  const policy = guardPolicy({ repo, root: ctx.root, sh: shOf(ctx) });
+  const told = policy.state === 'created' ? `; Actions policy "${GUARD_POLICY_NAME}" created, so crew-guard starts on new PRs of this public repository` : '';
+  const warning = ['unknown', 'unreadable', 'failed'].includes(policy.state) ? policy.warning : null;
+  return { state: policy.state, told, warning };
 }
 
 function fetchOrigin(ctx) {
@@ -449,8 +469,8 @@ async function applyUpgrade(ctx) {
 /** crew upgrade --auto: gather the facts step by step (cheap ones first), let decideAuto choose, act. Never merges. */
 async function autoUpgradePass(ctx) {
   const facts = { local: ctx.local, pinned: readPin(ctx) };
-  const report = (d, extra = {}) => {
-    const needsPerson = ['needs_admin', 'branch_without_pr', 'merged_but_differs'].includes(d.action);
+  const report = (d, extra = {}, warning = null) => {
+    const needsPerson = Boolean(warning) || ['needs_admin', 'branch_without_pr', 'merged_but_differs'].includes(d.action);
     return ok(`crew upgrade --auto: ${d.summary}`, {
       status: needsPerson ? 'warning' : 'success',
       artifacts: { action: d.action, notable: d.notable, version: ctx.local, pinned: facts.pinned, pr: facts.pr ?? null, ...extra },
@@ -489,7 +509,13 @@ async function autoUpgradePass(ctx) {
     return report({ ...d, summary }, { changes: opened.artifacts.changes });
   }
   if (d.action === 'set_pin') {
-    if (setPin(ctx)) return report({ ...d, summary: `CREW_HARNESS set to ${NPM_PACKAGE}@${ctx.local} (was ${facts.pinned}): CI now installs the version the default branch matches` });
+    const repo = repoOf(ctx);
+    if (setPin(ctx, repo)) {
+      const policy = ensureGuardPolicy(ctx, repo);
+      const pinned = `CREW_HARNESS set to ${NPM_PACKAGE}@${ctx.local} (was ${facts.pinned}): CI now installs the version the default branch matches`;
+      // crew task next shows only the summary, so what a person has to do about the policy is part of it
+      return report({ ...d, summary: `${pinned}${policy.told}${policy.warning ? `. Not done: ${policy.warning}` : ''}` }, { policy: policy.state }, policy.warning);
+    }
     d = decideAuto({ ...facts, canSetVariable: false });
   }
   return report(d);
