@@ -58,6 +58,8 @@ A new guard rule ships as advisory. It becomes blocking only by a separate decis
 
 The same evidence can take a block away. The paperwork rules (`not_crew_pr`, `closes`, `agent_trailer`, `outdated_crew`) blocked from the start. In a live project a red status for paperwork was answered with `gh pr merge --admin` at least ten times in three days, and an admin merge skips every rule, the ones about secrets, protected files and the review included. So the four are advisories (#80, the maintainer's decision of 2026-12-05). They stay Detected: the status description, `crew guard` and the digest name them. Two things keep the review honest without them: the task of a PR that has no `Closes #N` is read from its branch, and a review does not count from the GitHub account behind work that names no agent.
 
+The protected-files rule got one reviewed way in (#53, the maintainer's decision of 2026-12-06). It failed every PR, the captain's included, so plan changes, config changes and crew upgrades went in through admin merges (four captain PRs in one project), which agent hosts refuse and which skip every rule. A PR opened by the captain's GitHub account, with every commit from that account, now waits for an approval written from another member's GitHub account instead of failing. It stays Detected as `protected_by_captain`. The accepted cost: the agents of two people can change the rules or CI without a human reading the diff. Solo projects and everyone else's PRs are unchanged.
+
 Advisory rules decided so far, on [experiment 0001](../experiments/0001-discipline-replay.md) (87 merged PRs of one project, agent-judged):
 
 | Rule | Evidence | Decision |

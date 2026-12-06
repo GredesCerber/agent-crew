@@ -25,7 +25,7 @@ export const SUMMARY_SCHEMA = 'crew-replay-summary/v1';
 /** The blocking rules of crew-guard (evaluateGuard().problems), so a rule that flags nothing still gets a row. */
 export const RULES = ['tests_task_scope', 'pending_tests_not_moved', 'protected_paths', 'secret_suspected', 'discovery_phase', 'spike_in_build', 'acceptance_changed', 'changes_requested'];
 /** The advisories of crew-guard (evaluateGuard().advisories): reported, never blocking. The last four are paperwork (#80). */
-export const ADVISORIES = ['no_tests_changed', 'tests_weakened', 'outside_area', 'closes', 'outdated_crew', 'agent_trailer', 'not_crew_pr'];
+export const ADVISORIES = ['no_tests_changed', 'tests_weakened', 'outside_area', 'closes', 'outdated_crew', 'agent_trailer', 'not_crew_pr', 'protected_by_captain'];
 const STATES = ['failure', 'pending', 'success'];
 const GATES = ['red_at_merge', 'pending_at_merge', 'outside_crew'];
 

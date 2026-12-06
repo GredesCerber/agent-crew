@@ -281,7 +281,7 @@ const prBody = (local, plan, lines) => [
   ...lines.map((l) => `- ${l}`),
   '- regenerated agent configs (crew adapters build)',
   '',
-  'This PR changes protected files (AGENTS.md, .github/, agents/), so crew-guard fails it on purpose: a human reviews and merges it.',
+  'This PR changes protected files (AGENTS.md, .github/, agents/), so crew-guard fails it on purpose: a human reviews and merges it. When the captain\'s GitHub account opened it, crew-guard waits instead for an approval from another member\'s GitHub account.',
   'Check the diff of updated and deleted files: local customizations of AGENTS.md, workflows or roles are replaced by the package versions — re-apply the ones you need.',
   `After merging: the next \`crew upgrade --auto\` pass (crew task next and crew tick run it every few hours) moves \`CREW_HARNESS\` to \`${NPM_PACKAGE}@${local}\` when the account may, and in a public repository sets the Actions policy that lets crew-guard start; otherwise a repo admin runs \`crew github setup --apply\`.` +
     (plan.legacy ? ' Delete the old variable: `gh variable delete HK_HARNESS`.' : ''),

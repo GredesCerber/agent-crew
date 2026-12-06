@@ -1,8 +1,9 @@
 // crew-guard: PR rules without a human "approve button". Pure functions, no network (tests run them).
 //
 // A human does not approve every PR. Instead, automatically:
-//   1. Agents never change agent rules and CI (PROTECTED_PATHS): a PR touching them will not pass.
-//      Only the harness developer changes them (harness update), merging past protection as admin.
+//   1. Agents never change agent rules and CI (PROTECTED_PATHS): a PR touching them will not pass. The one way in
+//      without an admin merge (#53): the captain's GitHub account opens the PR, every commit is from that account,
+//      and an approval comes from another member's account. In a solo project a human still merges as admin.
 //   2. Acceptance tests: new ones may be added; changing/deleting existing ones is allowed only if
 //      the PR's task (Closes #N) explicitly lists those files in the "Changes acceptance" section.
 //      Such a task is written by the planner/analyst (usually from human feedback), not by a builder.
@@ -55,6 +56,27 @@ export const GUARD_CONTEXT = 'crew-guard';
 export const PRT_POLICY_URL = 'https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target';
 
 const norm = (p) => String(p).replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\//, '');
+
+const lc = (s) => String(s ?? '').toLowerCase();
+
+/**
+ * #53: how the status description starts while the captain's PR that changes the rules waits for its second look.
+ * The review queue has no file list, so it follows this text (src/core/queue.js): keep the two in step.
+ */
+export const OUTSIDE_REVIEW = 'waiting for a review from another GitHub account';
+
+/**
+ * #53: is this PR the captain's own? The captain's GitHub account opened it and every commit comes from that account;
+ * a commit from another account, or from one GitHub cannot name, makes it anyone's PR. A solo project has nobody to
+ * give the second look, so it is never the case there. → { owns, captain, foreign: [sha] }
+ */
+export function captainOwns({ prLogin = null, commits = [], config = {} } = {}) {
+  const captain = config.captain ? String(config.captain) : null;
+  if (!captain || config.solo || lc(prLogin) !== lc(captain)) return { owns: false, captain: config.solo ? null : captain, foreign: [] };
+  const foreign = commits.filter((c) => lc(c.login) !== lc(captain)).map((c) => String(c.sha ?? ''));
+  // no commit list (the read failed) proves nothing about who wrote the change
+  return { owns: commits.length > 0 && foreign.length === 0, captain, foreign, unread: commits.length === 0 };
+}
 
 export function isProtected(path) {
   const p = norm(path);
@@ -181,7 +203,7 @@ export function reviewState(comments = [], { headSha, author, authors = [], prLo
       const f = Object.fromEntries([...m[1].matchAll(/(\w+)=(\S+)/g)].map((x) => [x[1], x[2]]));
       if (!f.agent || !f.verdict || !f.sha) continue;
       // one principal per reviewer (#4): its sessions (claude@pc#2) and case variants share one slot, the latest verdict wins
-      latest.set(principalOf(f.agent), { agent: f.agent, verdict: f.verdict, sha: f.sha, at: c.createdAt });
+      latest.set(principalOf(f.agent), { agent: f.agent, verdict: f.verdict, sha: f.sha, at: c.createdAt, login: c.author?.login ?? null });
     }
   }
   const onHead = [...latest.values()].filter((r) => headSha && r.sha.length >= 7 && headSha.startsWith(r.sha));
@@ -194,6 +216,8 @@ export function reviewState(comments = [], { headSha, author, authors = [], prLo
   const eligible = policy.require === 'other-agent' || fallback ? notAuthor : otherVendor;
   return {
     approvals: eligible.filter((r) => r.verdict === 'approve').map((r) => r.agent),
+    // the GitHub account each counted approval was written from, in the same order (#53); null when unknown
+    accounts: eligible.filter((r) => r.verdict === 'approve').map((r) => r.login),
     changes: eligible.filter((r) => r.verdict === 'changes').map((r) => r.agent),
     stale: [...latest.values()].filter((r) => !onHead.includes(r)).map((r) => r.agent),
     self: onHead.some(byWriter),
@@ -347,7 +371,7 @@ export function spikeBeforeBuildAdvisory(files = [], { config = {}, createdAt } 
   } : null;
 }
 
-export function evaluateGuard({ files = [], body = '', headRef = null, issueBody = '', issueTrusted = true, issueRisk = null, issueArea = null, prLogin = null, requiredVersion = null, comments = [], commits = [], headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [] }) {
+export function evaluateGuard({ files = [], body = '', headRef = null, issueBody = '', issueTrusted = true, issueRisk = null, issueArea = null, prLogin = null, requiredVersion = null, comments = [], commits = [], commitAccounts = null, headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [] }) {
   const problems = [];
   // #80: paperwork is how the PR was made, not what it changes. It is reported and never fails the status: a red
   // status for paperwork taught teams to merge as admin, which skips every rule below.
@@ -406,10 +430,28 @@ export function evaluateGuard({ files = [], body = '', headRef = null, issueBody
   // The task text can relax the acceptance rule only if the team made it a task (an outsider's issue has no labels).
   const allowedAcceptance = issueTrusted ? allowedAcceptanceChanges(issueBody) : [];
   const { protectedHits, acceptanceHits } = fileViolations(files, { allowedAcceptance });
-  if (protectedHits.length) {
+  // #53: the captain changes the rules through review, not through an admin merge that skips every rule. The captain's
+  // own PR is not failed for it: it waits for an approval from another member's GitHub account (below), and the change
+  // stays reported.
+  // commitAccounts: every commit with its account, merge commits included (a merge can carry a change of its own)
+  const captain = protectedHits.length ? captainOwns({ prLogin, commits: commitAccounts ?? commits, config }) : { owns: false, captain: null, foreign: [] };
+  if (captain.owns) {
+    advisories.push({
+      rule: 'protected_by_captain',
+      message: `the captain (@${captain.captain}) changes agent rules or CI (${protectedHits.join(', ')}): the PR passes only with an approval written from another member's GitHub account`,
+      files: protectedHits,
+    });
+  } else if (protectedHits.length) {
+    const who = !captain.captain
+      ? 'a human changes these and merges as admin'
+      : captain.foreign.length
+        ? `the captain (@${captain.captain}) opened this PR, but ${captain.foreign.map((s) => s.slice(0, 7)).join(', ')} ${captain.foreign.length > 1 ? 'are' : 'is'} not from the captain's GitHub account, so it is treated as anyone's`
+        : captain.unread
+          ? `the captain (@${captain.captain}) opened this PR, but its commits could not be read, so it is treated as anyone's: run crew guard again`
+          : `only the captain (@${captain.captain}) changes these, in a PR the captain's GitHub account opens and another member's account approves`;
     problems.push({
       rule: 'protected_paths',
-      message: `the PR changes agent rules or CI (${protectedHits.join(', ')}): not allowed for agents; only the harness developer changes these`,
+      message: `the PR changes agent rules or CI (${protectedHits.join(', ')}): not allowed for agents; ${who}`,
       files: protectedHits,
     });
   }
@@ -460,17 +502,24 @@ export function evaluateGuard({ files = [], body = '', headRef = null, issueBody
   }
 
   const fail = problems.length > 0;
-  const reviewed = review.approvals.length >= need;
+  // #53: the second look at a rule change is another person's account, not another agent of the captain
+  const outside = captain.owns ? review.accounts.filter((l) => l && lc(l) !== lc(captain.captain)) : null;
+  const needsOutside = !!outside && outside.length === 0;
+  const reviewed = review.approvals.length >= need && !needsOutside;
   const state = fail ? 'failure' : reviewed ? 'success' : 'pending';
   const who = policy.require === 'other-vendor' && !review.fallback ? 'an agent from another vendor' : 'another agent';
   const description = (fail
     ? problems.map((p) => p.rule).join(', ')
     : reviewed
       ? `ok: review ${review.approvals.join(', ') || 'not required'}`
-      : `waiting for review by ${who}: ${review.approvals.length}/${need}`) + (waived.length && !fail ? ` (waived: ${waived.join(', ')})` : '');
+      : needsOutside
+        ? `${OUTSIDE_REVIEW} (the PR changes rules or CI): 0/1`
+        : `waiting for review by ${who}: ${review.approvals.length}/${need}`) + (waived.length && !fail ? ` (waived: ${waived.join(', ')})` : '');
+  const told = advisories.length && !fail ? `advisory: ${advisories.map(a => a.rule).join(', ')}` : '';
   return {
     state,
-    description: (advisories.length && !fail ? `advisory: ${advisories.map(a => a.rule).join(', ')}; ${description}` : description).slice(0, 140),
+    // the queue reads the start of the text that waits for the other account, so that one goes before the advisories
+    description: (!told ? description : needsOutside ? `${description}; ${told}` : `${told}; ${description}`).slice(0, 140),
     problems,
     advisories,
     test_change_exception: testChange.exception,
@@ -478,7 +527,7 @@ export function evaluateGuard({ files = [], body = '', headRef = null, issueBody
     waived,
     issue,
     author,
-    review: { ...review, need, require: policy.require },
+    review: { ...review, need, require: policy.require, ...(outside ? { outside_account: outside.length > 0 } : {}) },
     allowed_acceptance: allowedAcceptance,
   };
 }

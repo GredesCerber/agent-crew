@@ -1,7 +1,7 @@
 // What an agent should do next (pure functions, no network): merge a ready PR, review, take a task.
 // Used by crew task next and crew status. Without it PRs hang without review
 // and the whole queue waits behind the skeleton.
-import { authorAgent, linkedIssue, reviewPolicy, reviewState, vendorOf, commitWriters } from './guard.js';
+import { authorAgent, linkedIssue, reviewPolicy, reviewState, vendorOf, commitWriters, OUTSIDE_REVIEW } from './guard.js';
 import { labelValue, tierAllows } from './issues.js';
 import { sameAgent } from './session.js';
 import { gh as ghReal } from './exec.js';
@@ -97,7 +97,10 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
       out.push({ kind: 'fix', number: pr.number, title: pr.title, issue: linkedIssue(pr.body), risk, age, mine, reason: fixWhy, reviewable: false });
       continue;
     }
-    if (rs.approvals.length >= need) {
+    // #53: the captain's PR that changes the rules needs an approval from another GitHub account, however many it has.
+    // The queue has no file list, so it follows what crew-guard reported.
+    const outside = checks.guard === 'pending' && String(checks.guardText ?? '').startsWith(OUTSIDE_REVIEW);
+    if (rs.approvals.length >= need && !outside) {
       // risk:high is merged manually; low/med if GitHub auto-merge did not turn on (no autoMergeRequest).
       const manual = risk === 'high' || ('autoMergeRequest' in pr && !pr.autoMergeRequest);
       // solo: nobody reviews, so a risk:high PR is the person's call: agents and merge-ready leave it alone (human: true)
@@ -112,7 +115,8 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
     const counts = policy.require === 'other-agent' || rs.fallback || !writers.length || !writers.some((w) => vendorOf(w) === vendorOf(me));
     const authorIsReviewer = reviewers.some((r) => lc(r) === lc(pr.author?.login));
     const turn = isReviewer || !reviewers.length || authorIsReviewer || age >= policy.fallback_minutes;
-    const why_not = own ? 'own PR' : reviewedHead ? 'already reviewed this commit' : !counts ? 'needs a reviewer from another vendor' : !turn ? `the team reviewer goes first (${reviewers.join(', ')})` : null;
+    const sameAccount = outside && !!login && lc(login) === lc(pr.author?.login);
+    const why_not = own ? 'own PR' : reviewedHead ? 'already reviewed this commit' : sameAccount ? 'the PR changes rules or CI: it needs a reviewer on another GitHub account than its author' : !counts ? 'needs a reviewer from another vendor' : !turn ? `the team reviewer goes first (${reviewers.join(', ')})` : null;
     out.push({ kind: 'review', number: pr.number, title: pr.title, risk, age, need, have: rs.approvals.length, reviewable: !why_not, why_not, sha: pr.headRefOid });
   }
   const rank = (x) => ({ fix: 0, merge: 10, review: 20, checks: 30 }[x.kind] ?? 40) + (x.risk === 'high' ? 0 : 1);

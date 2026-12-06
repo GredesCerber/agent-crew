@@ -72,7 +72,7 @@ A task is taken by the **executor** — the agent that ran `crew task claim`. It
 - Touch only files of your area (`area:*` in the task → paths in `crew.config.json` → `areas`). <!-- rule: detected guard:outside_area -->
 - `contracts/` is the source of truth for APIs between areas. Code is fitted to the contract, not the other way round. <!-- rule: advice -->
 - You write your task's acceptance tests in the **first commit**, as new files in `tests/acceptance/` (every Given/When/Then is covered by a test). You never change or delete **existing** acceptance tests — the PR will not pass `crew-guard` unless the task lists them in the "Changes acceptance" section. <!-- rule: enforced guard:acceptance_changed -->
-- You never change `crew.config.json`, `.github/`, `AGENTS.md`, `CLAUDE.md`, `agents/`, `events/` — these are rules, changed only by the harness developer. Need a change → `blocked` with a description. <!-- rule: enforced guard:protected_paths -->
+- You never change `crew.config.json`, `.github/`, `AGENTS.md`, `CLAUDE.md`, `agents/`, `events/` — these are rules. Need a change → `blocked` with a description. The exception is the captain's agent, when the captain asks for the change: `crew-guard` passes that PR only after an approval written from another member's GitHub account. <!-- rule: enforced guard:protected_paths -->
 - One PR = one task. Small PRs are better than big ones. <!-- rule: detected guard:closes -->
 
 ## Forbidden
