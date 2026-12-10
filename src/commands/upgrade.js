@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { ok, warn, fail } from '../core/output.js';
 import { git, gh as ghReal, run } from '../core/exec.js';
-import { HARNESS_ROOT, DEFAULT_CONFIG } from '../core/config.js';
+import { HARNESS_ROOT, DEFAULT_CONFIG, isHarnessSource, harnessRepoRefusal } from '../core/config.js';
 import { LOCAL_VERSION, NPM_PACKAGE, compareVersions, isPublished } from '../core/version.js';
 import { pinnedVersion } from '../core/guard.js';
 import { isoTime } from '../core/discovery.js';
@@ -534,6 +534,7 @@ export default {
     const top = git(['rev-parse', '--show-toplevel'], { cwd, allowFail: true });
     if (top.code !== 0) return fail('not_a_repo', 'Run crew upgrade inside the project repo', { retry: 'cd <project> && crew upgrade' });
     const root = top.stdout.trim();
+    if (isHarnessSource(root)) return harnessRepoRefusal('crew upgrade');
     if (!existsSync(join(root, 'crew.config.json')) && !existsSync(join(root, 'hk.config.json'))) {
       return fail('not_a_crew_project', 'No crew.config.json (or legacy hk.config.json) here', { retry: 'crew init <dir> for a new project' });
     }

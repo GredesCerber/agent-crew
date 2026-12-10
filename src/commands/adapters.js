@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSy
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ok, fail } from '../core/output.js';
-import { loadConfig, HARNESS_ROOT } from '../core/config.js';
+import { loadConfig, HARNESS_ROOT, isHarnessSource, harnessRepoRefusal } from '../core/config.js';
 
 export async function loadAdapter(host) {
   const p = join(HARNESS_ROOT, 'adapters', host, 'adapter.js');
@@ -179,6 +179,7 @@ export default {
   async run({ check, cwd }) {
     const { config, root, path } = loadConfig(cwd);
     if (!path) return fail('no_config', 'crew.config.json not found', { retry: 'crew init <dir> or run from the project root' });
+    if (isHarnessSource(root)) return harnessRepoRefusal('crew adapters build');
     const { files, missing } = await buildFiles(root, config);
     if (missing.length) {
       return fail('unknown_host', `No adapter for: ${missing.join(', ')}`, {

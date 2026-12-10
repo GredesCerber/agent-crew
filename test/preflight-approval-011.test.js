@@ -144,6 +144,9 @@ test('github setup keeps the rules a repo already has: checks, reviews, flags; w
   assert.equal(ours.required_status_checks.checks.length, 2, 'the plan itself is not changed in place');
 });
 
+// #86: the repo running the tests is agent-crew itself, where --apply refuses: run in a plain temporary folder
+const projectDir = () => mkdtempSync(join(tmpdir(), 'crew-prot-'));
+
 test('github setup: an unreadable protection is not "none"; nothing is written then', async () => {
   const st = (r) => currentProtection('a/b', 'main', '.', () => r).state;
   assert.equal(st(NO('gh: Branch not protected (HTTP 404)')), 'none');
@@ -156,7 +159,7 @@ test('github setup: an unreadable protection is not "none"; nothing is written t
     if (args[0] === 'api' && /\/protection$/.test(args[1]) && !args.includes('-X')) return NO('HTTP 502: Bad Gateway');
     return OKR();
   };
-  const r = await github.run({ repo: 'a/b', apply: true }, { run: sh });
+  const r = await github.run({ repo: 'a/b', apply: true, cwd: projectDir() }, { run: sh });
   assert.equal(r.error.code, 'protection_conflict');
   assert.equal(writes.length, 0, 'no settings, labels or protection changed');
   // a private repo on the free plan: the protection step is left out instead of failing after the other writes
@@ -166,7 +169,7 @@ test('github setup: an unreadable protection is not "none"; nothing is written t
     if (args[0] === 'api' && /\/protection$/.test(args[1]) && !args.includes('-X')) return NO('Upgrade to GitHub Pro or make this repository public to enable this feature. (HTTP 403)');
     return OKR();
   };
-  const ok = await github.run({ repo: 'a/b', apply: true }, { run: shFree });
+  const ok = await github.run({ repo: 'a/b', apply: true, cwd: projectDir() }, { run: shFree });
   assert.equal(ok.status, 'warning', JSON.stringify(ok));
   assert.ok(!free.some((p) => /\/protection$/.test(p)), 'no protection PUT');
 });

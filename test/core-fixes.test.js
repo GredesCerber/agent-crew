@@ -128,8 +128,12 @@ test('step 4: a hanging crew check step is stopped by timeout_s -> ci_red', asyn
     join(dir, 'crew.config.json'),
     JSON.stringify({ check: [{ name: 'hang', run: 'node -e "setTimeout(()=>{},5000)"', timeout_s: 1 }] }),
   );
+  // #86: the repo running the tests is a crew project itself, so a cwd elsewhere is out of scope: run from the temp project
+  const home = process.cwd();
+  process.chdir(dir);
   const t0 = Date.now();
-  const res = await callTool('crew_check', { cwd: dir });
+  let res;
+  try { res = await callTool('crew_check', { cwd: dir }); } finally { process.chdir(home); }
   const took = Date.now() - t0;
   assert.equal(res.status, 'error', JSON.stringify(res));
   assert.equal(res.error.code, 'ci_red');

@@ -7,6 +7,26 @@ import { fileURLToPath } from 'node:url';
 
 export const HARNESS_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
+/** Is root the agent-crew source repo itself (its package.json names the harness package)? Never throws. */
+export function isHarnessSource(root) {
+  try {
+    const name = (p) => JSON.parse(readFileSync(join(p, 'package.json'), 'utf8')).name;
+    const own = name(HARNESS_ROOT);
+    return Boolean(own) && name(root) === own;
+  } catch {
+    return false;
+  }
+}
+
+/** The one refusal for commands that write the product templates over a project: not in the agent-crew source repo. */
+export function harnessRepoRefusal(action) {
+  return fail('harness_repo', `${action} is for crew projects, and this is the agent-crew source repo: it would overwrite its own AGENTS.md, .github and agent files`, {
+    cause_hint: 'agent-crew develops itself through its own crew; the product templates must not replace its own rules',
+    retry: 'edit AGENTS.md, .github or adapters in this repo through a normal task PR; to try the product templates use crew init <temp dir>',
+    stop_when: 'always, in the agent-crew source repo',
+  });
+}
+
 export const DEFAULT_CONFIG = {
   // Areas = directories. An agent with --area web only touches web/**.
   // e2e: acceptance and E2E tests, including tests/pending/** (test tasks for risk:high).

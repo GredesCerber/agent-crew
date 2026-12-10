@@ -19,6 +19,13 @@ The rules for a product built with it live in another file: `templates/product/A
 5. Conventional Commits. One PR, one task.
 6. Every user-visible change adds a line to `CHANGELOG.md` under **Unreleased** (Added / Changed / Fixed). A release renames that section to the version and date and uses it as the GitHub release notes.
 
+### The crew loop here
+- A task goes: `crew task claim <n>` → work in its worktree → `crew check` → `crew commit` → `crew pr open`.
+- This repo is solo (`review.approvals` is 0) and the human merges; nothing auto-merges.
+- CI here is the `test (...)` job, not `check`/`crew-guard`, so the queue does not see red CI: look at `gh pr checks`.
+- `crew init`, `crew upgrade`, `crew adapters build` and `crew github setup --apply` refuse here (`harness_repo`): they would overwrite our own AGENTS.md, .github and agent files.
+- Raise `review.approvals` before any branch protection names `check` and `crew-guard`: from then on `crew pr open` turns on auto-merge.
+
 ## Needs human review
 - `templates/product/AGENTS.md`, roles and skills: they change agent behavior for everyone.
 - `templates/product/.github/workflows/`: these are the protective checks.

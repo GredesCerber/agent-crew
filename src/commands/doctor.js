@@ -7,7 +7,7 @@ import { phaseOf, lifecycle } from '../core/discovery.js';
 import { ok, fail } from '../core/output.js';
 import { run, checkRemote, gh as ghReal, warm, dropWarm, identityArgs, repoFromRemote } from '../core/exec.js';
 import { remoteRepairedLine } from '../core/remote.js';
-import { loadConfig, agentId, HARNESS_ROOT } from '../core/config.js';
+import { loadConfig, agentId, HARNESS_ROOT, isHarnessSource } from '../core/config.js';
 import { LOCAL_VERSION, updateHint, compareVersions, latestVersionReads } from '../core/version.js';
 import { pinnedVersion, PRT_POLICY_URL } from '../core/guard.js';
 import { differsFromPackage, compareReads } from './upgrade.js';
@@ -250,7 +250,7 @@ async function checkup() {
   const hint = updateHint();
   const wiring = path ? hostWiring(root, config.hosts ?? []) : [];
   if (wiring.length) items.wiring = wiring;
-  const rules = path ? agentRules(root, config.hosts ?? []) : [];
+  const rules = path && !isHarnessSource(root) ? agentRules(root, config.hosts ?? []) : [];
   if (rules.length) items.rules = rules;
   const paths = path ? pathRisk(root, { config }) : [];
   if (paths.length) items.paths = paths;
