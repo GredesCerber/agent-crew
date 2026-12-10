@@ -126,7 +126,8 @@ test('step 4: a hanging crew check step is stopped by timeout_s -> ci_red', asyn
   const dir = mkdtempSync(join(tmpdir(), 'crew-timeout-'));
   writeFileSync(
     join(dir, 'crew.config.json'),
-    JSON.stringify({ check: [{ name: 'hang', run: 'node -e "setTimeout(()=>{},5000)"', timeout_s: 1 }] }),
+    // #89: the step sleeps far longer than any kill under load takes, so "killed" and "ran to the end" stay apart
+    JSON.stringify({ check: [{ name: 'hang', run: 'node -e "setTimeout(()=>{},60000)"', timeout_s: 1 }] }),
   );
   // #86: the repo running the tests is a crew project itself, so a cwd elsewhere is out of scope: run from the temp project
   const home = process.cwd();
@@ -140,6 +141,6 @@ test('step 4: a hanging crew check step is stopped by timeout_s -> ci_red', asyn
   assert.match(res.error.cause_hint, /timeout/);
   assert.match(res.error.cause_hint, /hang/);
   assert.deepEqual(res.artifacts.timed_out, ['hang']);
-  assert.ok(took < 4500, `step was not killed by the timeout: ${took} ms`);
+  assert.ok(took < 30_000, `step was not killed by the timeout: ${took} ms`);
   assert.equal(DEFAULT_TIMEOUT_S, 600);
 });

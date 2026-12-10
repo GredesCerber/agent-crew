@@ -507,7 +507,11 @@ test('hook script and the real crew together: the person sees the warning once',
   const root = project();
   const dir = mkdtempSync(join(tmpdir(), 'crew-drift-e2e-'));
   const script = join(dir, 'crew-drift-hook.mjs');
-  writeFileSync(script, DRIFT_HOOK);
+  // #89: this test is about the hook and the real crew showing the warning once, not about the hook's time limits
+  // (the "crew hangs" test covers those). Under a loaded machine the real crew can need more than the hook's 5 s.
+  const roomy = DRIFT_HOOK.replace('setTimeout(() => process.exit(0), 8000)', 'setTimeout(() => process.exit(0), 45000)').replace('timeout: 5000,', 'timeout: 40000,');
+  assert.ok(roomy.includes('process.exit(0), 45000)') && roomy.includes('timeout: 40000,'), 'the hook limits this test widens are still there');
+  writeFileSync(script, roomy);
   const bin = join(dir, 'bin');
   mkdirSync(bin);
   writeFileSync(join(bin, 'crew'), `#!/bin/sh\nexec "${process.execPath}" "${BIN}" "$@"\n`);
