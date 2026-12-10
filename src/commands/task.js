@@ -89,6 +89,30 @@ export function lastBranchCommitAt(id, root) {
   return r.code === 0 && r.stdout ? r.stdout.split('\n')[0].trim() : null;
 }
 
+/**
+ * Who holds the lease on task n (#87): { agent, stale } (stale: silent longer than the lease), null (nobody), or
+ * undefined when GitHub cannot be read.
+ */
+export function taskLeaseOwner(n, { view = viewIssue, leaseMinutes = 45, now = Date.now() } = {}) {
+  try {
+    const issue = view(n);
+    if (!issue) return undefined;
+    const st = ownerState(issue.comments ?? [], { now, leaseMinutes });
+    return st.owner ? { agent: st.owner.agent, stale: st.stale } : null;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Issue numbers of this repo's task worktrees pinned to me: the tasks I may hold, read locally (no network). */
+export function myTaskIds(root, me, { list = () => git(['worktree', 'list', '--porcelain'], { cwd: root, allowFail: true }).stdout ?? '', pin = pinnedId } = {}) {
+  try {
+    return taskWorktrees(list()).filter((w) => pin(w.path) === me).map((w) => w.id);
+  } catch {
+    return [];
+  }
+}
+
 const next = {
   name: 'task next',
   summary: 'Hand out the next free task (status:ready) for an area and model tier',
@@ -141,8 +165,19 @@ const next = {
   once(opts = {}, deps = {}) {
     // #69: a failed read of the open PRs does not stop the work, but it is said: "nothing waits" would be a guess
     const seen = {};
-    const r = this.pick(opts, deps, seen);
-    if (!seen.prsError || r.status === 'error' || !r.next_actions) return r;
+    let r = this.pick(opts, deps, seen);
+    if (r.status === 'error' || !r.next_actions) return r;
+    // #87: my PRs that wait for fixes from the agent holding their task: said once, so I do not try to fix them myself
+    if (seen.fixesHeld?.length) {
+      r = {
+        ...r,
+        next_actions: [...r.next_actions, ...seen.fixesHeld.map((h) => (h.stale
+          ? `PR #${h.pr} waits for fixes, but task #${h.issue} is held by ${h.owner}, silent for longer than the lease: tell the human; the captain decides who continues it`
+          : `PR #${h.pr} waits for fixes, but task #${h.issue} is held by ${h.owner}: that agent fixes it, not you`))],
+        artifacts: { ...r.artifacts, fixes_held: seen.fixesHeld },
+      };
+    }
+    if (!seen.prsError) return r;
     return { ...r, next_actions: [...r.next_actions, prsUnreadLine(seen.prsError)], artifacts: { ...r.artifacts, prs_unread: seen.prsError } };
   },
   pick({ area, tier = 'high', tasks_only = false, reviews_only = false } = {}, deps = {}, seen = {}) {
@@ -190,13 +225,30 @@ const next = {
         return rv ? reviewItem(rv) : warn('No PR waits for your review', { artifacts: { idle: true }, next_actions: ['crew task next --wait 20 — wait for work'] });
       }
       // My own PR that is waiting on me (fixes, red check, conflict) comes before everything: other tasks are queued behind it.
-      const fix = q.find((x) => x.kind === 'fix' && x.mine);
+      // #87: only while I hold its task: crew commit and pr open refuse anyone else, and a task in review cannot be claimed.
+      // A lease that cannot be read (no GitHub) does not stop the fix.
+      const readLease = deps.leaseOwner ?? (deps.config ? () => undefined : (n) => taskLeaseOwner(n, { leaseMinutes: config.lease_minutes }));
+      // an injected reader may answer with the agent id alone
+      const leaseOf = (n) => { const o = readLease(n); return typeof o === 'string' ? { agent: o, stale: false } : o; };
+      const held = [];
+      const fixes = q.filter((x) => x.kind === 'fix');
+      const fix = fixes.filter((x) => x.mine).find((x) => {
+        const owner = x.issue ? leaseOf(x.issue) : undefined;
+        if (owner && owner.agent !== me) { held.push({ pr: x.number, issue: x.issue, owner: owner.agent, ...(owner.stale ? { stale: true } : {}) }); return false; }
+        return true;
+      }) ?? (() => {
+        // another author's PR whose task I took over: the fix is mine. Only tasks with a worktree pinned to me here are
+        // read from GitHub, so agents with no such task pay nothing for the others' red PRs.
+        const local = new Set(deps.myTasks ? deps.myTasks() : deps.config ? [] : myTaskIds(root, me));
+        return fixes.filter((x) => !x.mine && local.has(x.issue)).find((x) => leaseOf(x.issue)?.agent === me);
+      })();
+      if (held.length) seen.fixesHeld = held;
       if (fix) {
         const id = fix.issue ?? '<issue>';
         return ok(`Your own PR first: #${fix.number} ${fix.title}: ${fix.reason}`, {
           artifacts: { kind: 'fix', pr: fix.number, issue: fix.issue, reason: fix.reason },
           next_actions: [
-            `go back to the worktree of task #${id} (lease lost — crew task claim ${id})`,
+            `go back to the worktree of task #${id} and renew its lease: crew task heartbeat ${id}`,
             fix.reason === 'conflict with main' ? 'git fetch origin && git merge origin/main — resolve the conflict in your area'
               : /^red check/.test(fix.reason) ? `crew pr logs ${fix.number} — why it is red` : /^crew-guard/.test(fix.reason) ? `crew guard --pr ${fix.number} — which rule is broken` : `gh pr view ${fix.number} --comments — what the reviewer asks for`,
             'crew commit -m "fix: ..." → crew check → crew pr open (pushes to the same PR)',
