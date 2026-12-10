@@ -799,7 +799,11 @@ export const AUTO_UPGRADE_HOURS = 6;
 export function autoUpgrade(root = process.cwd(), { now = Date.now(), pass = () => upgradeCmd.run({ auto: true, cwd: root }) } = {}) {
   const line = (r) => {
     if (!r) return null;
-    if (r.status === 'error') return `crew upgrade --auto failed: ${r.summary}${r.error?.cause_hint ? ` (${r.error.cause_hint})` : ''}`;
+    if (r.status === 'error') {
+      // nothing for a person to fix: not a project, or the agent-crew source repo itself
+      if (['not_a_repo', 'not_a_crew_project', 'harness_repo'].includes(r.error?.code)) return null;
+      return `crew upgrade --auto failed: ${r.summary}${r.error?.cause_hint ? ` (${r.error.cause_hint})` : ''}`;
+    }
     return r.artifacts?.notable ? r.summary : null;
   };
   try {

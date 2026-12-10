@@ -71,9 +71,13 @@ test('#5 worker commands are written to the metrics with the agent id', async ()
   const fake = { name: 'task claim', run: async () => ({ schema: 'crew/v1', status: 'success', summary: 'ok', next_actions: [], artifacts: { issue: 12 }, error: null }) };
   const prev = process.env.CREW_AGENT;
   process.env.CREW_AGENT = 'codex/test';
+  // #86: the tests run inside a claimed task worktree, whose .crew/agent-id pin would name the agent instead
+  const home = process.cwd();
+  process.chdir(root);
   try {
     await recorded(fake)({ id: 12, cwd: root });
   } finally {
+    process.chdir(home);
     if (prev === undefined) delete process.env.CREW_AGENT; else process.env.CREW_AGENT = prev;
   }
   const ev = JSON.parse(readFileSync(join(root, '.crew', 'metrics.jsonl'), 'utf8').trim().split('\n').pop());

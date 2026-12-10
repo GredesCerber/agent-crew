@@ -9,7 +9,7 @@ import { ok, warn, fail } from '../core/output.js';
 import { run } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
 import { allLabels } from './labels.js';
-import { HARNESS_ROOT } from '../core/config.js';
+import { HARNESS_ROOT, isHarnessSource, harnessRepoRefusal } from '../core/config.js';
 import { GUARD_CONTEXT, PRT_POLICY_URL } from '../core/guard.js';
 
 /**
@@ -299,6 +299,8 @@ export default {
     const explicitHarness = harness !== undefined && harness !== null && harness !== '';
     if (!explicitHarness) harness = DEFAULT_HARNESS;
     const { config, root } = loadConfig(cwd);
+    // only --apply writes to GitHub; the dry run makes no calls and stays available
+    if (apply && isHarnessSource(root)) return harnessRepoRefusal('crew github setup --apply');
     if (repo !== undefined && !REPO_RE.test(String(repo))) {
       return fail('bad_input', `repo must be in the form owner/name, not "${repo}"`, { retry: 'crew github setup --repo <owner>/<name>' });
     }

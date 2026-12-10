@@ -5,6 +5,15 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Added
+- agent-crew is developed through its own crew loop: the repo has a root `crew.config.json` (#86).
+
+### Changed
+- `crew upgrade` (every mode), `crew adapters build` (also `--check`) and `crew github setup --apply` refuse in the agent-crew source repo with `harness_repo`: they would overwrite its own AGENTS.md, .github and agent files. `crew doctor` no longer reports that AGENTS.md differs from the product rules there (#86).
+
+### Fixed
+- `crew task next` no longer shows the "crew upgrade --auto failed" line when there is nothing for a human to fix (not a repo, not a crew project, the agent-crew source repo) (#86).
+
 ## [0.20.0] — 2026-12-06
 
 ### Changed

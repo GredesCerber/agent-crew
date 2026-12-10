@@ -1,0 +1,16 @@
+{
+  "solo": true,
+  "hosts": ["claude", "codex"],
+  "review": { "approvals": 0, "approvals_high": 0 },
+  "areas": {
+    "core": ["src/**", "bin/**"],
+    "adapters": ["adapters/**"],
+    "templates": ["templates/**", "roles/**", "skills/**", "ecc/**"],
+    "tests": ["test/**", "evals/**"],
+    "docs": ["docs/**", "README.md", "README.ru.md", "CHANGELOG.md", "AGENTS.md", "CLAUDE.md"],
+    "infra": [".github/**", "package.json"]
+  },
+  "check": [
+    { "name": "test", "run": "npm test", "timeout_s": 900 }
+  ]
+}
