@@ -13,6 +13,7 @@ import { fail, ok } from '../src/core/output.js';
 import upgrade from '../src/commands/upgrade.js';
 import adapters from '../src/commands/adapters.js';
 import setup from '../src/commands/github.js';
+import init from '../src/commands/init.js';
 import { autoUpgrade } from '../src/commands/task.js';
 
 const NAME = '@gredescerber/agent-crew';
@@ -25,6 +26,16 @@ function repo(name = NAME) {
   writeFileSync(join(dir, 'crew.config.json'), JSON.stringify({ hosts: ['claude'] }));
   if (name) writeFileSync(join(dir, 'package.json'), JSON.stringify({ name }));
   return dir;
+}
+
+/** Every file under root except .git, with its content: a refusal must leave all of it as it was. */
+function snapshot(root) {
+  return readdirSync(root, { recursive: true, withFileTypes: true })
+    .filter((e) => e.isFile())
+    .map((e) => join(e.parentPath ?? e.path, e.name))
+    .filter((p) => !/^\.git([\\/]|$)/.test(p.slice(root.length + 1)))
+    .sort()
+    .map((p) => [p, readFileSync(p, 'utf8')]);
 }
 
 function refused(r) {
@@ -48,11 +59,11 @@ test('isHarnessSource: only a package.json with the harness name', () => {
 for (const [label, args] of [['plain', {}], ['apply', { apply: true }], ['auto', { auto: true }]]) {
   test(`upgrade ${label} refuses in the agent-crew source repo and writes nothing`, async () => {
     const root = repo();
-    const before = readdirSync(root).sort();
+    const before = snapshot(root);
     const gh = () => { throw new Error('gh must not be called'); };
     const r = await upgrade.run({ ...args, cwd: root }, { gh, local: '9.9.9', published: () => true });
     refused(r);
-    assert.deepEqual(readdirSync(root).sort(), before);
+    assert.deepEqual(snapshot(root), before);
     assert.equal(existsSync(join(root, 'AGENTS.md')), false);
   });
 }
@@ -66,11 +77,19 @@ test('upgrade still reaches the crew project check in another repo', async () =>
 for (const check of [false, true]) {
   test(`adapters build${check ? ' --check' : ''} refuses in the agent-crew source repo`, async () => {
     const root = repo();
-    const before = readdirSync(root).sort();
+    const before = snapshot(root);
     refused(await adapters.run({ check, cwd: root }));
-    assert.deepEqual(readdirSync(root).sort(), before);
+    assert.deepEqual(snapshot(root), before);
   });
 }
+
+test('init --force refuses in the agent-crew source repo and writes nothing', async () => {
+  const root = repo();
+  writeFileSync(join(root, 'AGENTS.md'), '# our own dev rules\n');
+  const before = snapshot(root);
+  refused(await init.run({ dir: root, force: true }));
+  assert.deepEqual(snapshot(root), before);
+});
 
 test('github setup --apply refuses before any gh call; the dry run still shows the plan', async () => {
   const root = repo();

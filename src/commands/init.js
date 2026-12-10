@@ -4,7 +4,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync
 import { dirname, join, resolve } from 'node:path';
 import { ok, fail } from '../core/output.js';
 import { git } from '../core/exec.js';
-import { HARNESS_ROOT, DEFAULT_CONFIG } from '../core/config.js';
+import { HARNESS_ROOT, DEFAULT_CONFIG, isHarnessSource, harnessRepoRefusal } from '../core/config.js';
 import { buildFiles, ignoreEntries } from './adapters.js';
 
 export const STACKS_DIR = join(HARNESS_ROOT, 'templates', 'stacks');
@@ -22,6 +22,7 @@ export default {
   ],
   async run({ dir, stack = 'web-fastapi', hosts, force, solo = false }) {
     const root = resolve(dir);
+    if (isHarnessSource(root)) return harnessRepoRefusal('crew init');
     if (existsSync(root) && readdirSync(root).length && !force) {
       return fail('dir_not_empty', `${root} is not empty`, { retry: `crew init ${dir} --force (if you really need to)` });
     }
