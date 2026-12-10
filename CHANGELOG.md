@@ -13,6 +13,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ### Fixed
 - `crew task next` no longer shows the "crew upgrade --auto failed" line when there is nothing for a human to fix (not a repo, not a crew project, the agent-crew source repo) (#86).
+- `crew task next` no longer hands the author of a PR a fix when another agent holds the PR's task: it said "crew task claim", which refuses a task in review, and handed out the same fix again. The fix goes to the agent that holds the task, also when it did not open the PR; the author is told who that is and gets other work. The fix hint now says `crew task heartbeat <n>` instead of a claim (#87).
 
 ## [0.20.0] — 2026-12-06
 
