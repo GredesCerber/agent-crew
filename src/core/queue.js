@@ -7,7 +7,7 @@ import { sameAgent } from './session.js';
 import { gh as ghReal } from './exec.js';
 
 /** What the queue needs of each open PR: body (author agent), comments (reviews), checks, commits (who wrote code). */
-export const OPEN_PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
+export const OPEN_PR_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits,headRefName';
 /**
  * How many open PRs one read asks for (#67). GitHub refuses a query that could return more than 500,000 nodes, counted
  * from the page sizes gh asks for and not from the data. With these fields one PR counts as 10,402 nodes (`commits` is

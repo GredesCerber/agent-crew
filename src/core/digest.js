@@ -1,7 +1,8 @@
 // Team digest without an LLM: what waits for a human, stale leases, PRs, idle members. `crew digest` prints it;
 // the sweep job posts it to one pinned issue every 15 minutes, so no agent session has to poll the repo.
+import { reviewWithoutPr } from './stale-review.js';
 import { labelValue, ownerState, decidePromotions, cancelledText } from './issues.js';
-import { prQueue } from './queue.js';
+import { prQueue, OPEN_PRS_LIMIT } from './queue.js';
 import { questionMeta, HUMAN_LABEL, QUESTION_LABEL } from './questions.js';
 import { IDEA_LABEL, ideaMeta } from './ideas.js';
 import { RESEARCH_LABEL, budgetOf, phaseOf } from './discovery.js';
@@ -19,7 +20,7 @@ const names = (xs) => (xs ?? []).map((x) => x.name);
  * -> { sections: [{ key, title, lines }], counts } (pure, no network).
  * waiting, states: the status:waiting tasks and how every issue ended (loadDependencies in core/issues.js).
  */
-export function digestModel({ issues = [], prs = [], prs_error = null, questions = [], ideas = [], team = null, claimComments = {}, lastCommits = {}, acting = null, captainActiveAt, collaborators = [], config = {}, lifecycle = null, pastGates = null, waiting = [], states = [], now = Date.now() } = {}) {
+export function digestModel({ issues = [], prs = [], prs_error = null, questions = [], ideas = [], team = null, claimComments = {}, lastCommits = {}, acting = null, captainActiveAt, collaborators = [], config = {}, lifecycle = null, pastGates = null, waiting = [], states = [], merged = [], now = Date.now() } = {}) {
   const lease = config.lease_minutes ?? 45;
   const reviewWait = config.review?.fallback_minutes ?? 30;
   const st = (i) => labelValue(i, 'status');
@@ -91,10 +92,13 @@ export function digestModel({ issues = [], prs = [], prs_error = null, questions
     ...pastGates.pending_at_merge.map((p) => `#${p.number} still running or missing at merge (${[...(p.late ?? []), ...(p.missing ?? [])].join(', ')})${by(p)}`),
     ...pastGates.outside_crew.map((p) => `#${p.number} not opened by crew pr open${by(p)}`),
   ] : [];
+  // #96: open review tasks no open PR links to; a failed or cut PR read says nothing (the list would be wrong, not empty)
+  const reviewLines = prs_error || prs.length >= OPEN_PRS_LIMIT ? [] : reviewWithoutPr(issues, prs, merged).map((x) => x.line);
   const sections = [
     ...(gateLines.length ? [{ key: 'gates', title: 'Merged past the gates', lines: gateLines }] : []),
     { key: 'human', title: 'Needs a human', lines: [...human, ...blocked, ...cancelledDeps] },
     { key: 'stale', title: 'Stale leases', lines: stale },
+    ...(reviewLines.length ? [{ key: 'review', title: 'In review without an open PR', lines: reviewLines }] : []),
     // #69: a list that could not be read is said, not shown as "none"
     { key: 'prs', title: 'Pull requests', lines: prs_error ? [`could not be read (${prs_error}): reviews and merges that wait are unknown, not none`] : prLines },
     { key: 'ideas', title: 'Ideas waiting for the captain', lines: ideaLines },
@@ -112,7 +116,7 @@ export function digestModel({ issues = [], prs = [], prs_error = null, questions
     lifecycle: lifecycle ?? null,
     sections,
     ...(prs_error ? { prs_unread: prs_error } : {}),
-    counts: { ready: ready.length, claimed: claimed.length, human: human.length + blocked.length + cancelledDeps.length, stale: stale.length, prs: prLines.length, questions: unanswered.length, ideas: ideaLines.length, idle: idle.length, newcomers: newcomers.length },
+    counts: { ready: ready.length, claimed: claimed.length, human: human.length + blocked.length + cancelledDeps.length, stale: stale.length, stale_review: reviewLines.length, prs: prLines.length, questions: unanswered.length, ideas: ideaLines.length, idle: idle.length, newcomers: newcomers.length },
   };
 }
 

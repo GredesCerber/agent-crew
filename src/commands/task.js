@@ -11,6 +11,7 @@ import {
   labelValue, tierAllows, slugify, isStale, pauseIssues, PAUSE_LABEL, STATUS, TIERS,
   afterIssues, decidePromotions, cancelledText, loadDependencies, claimGate, blockedNote,
 } from '../core/issues.js';
+import { staleReviews, linksTo } from '../core/stale-review.js';
 import { prQueue, taskOrder, readOpenPrs, prsUnreadLine } from '../core/queue.js';
 import { updateHint } from '../core/version.js';
 import upgradeCmd from './upgrade.js';
@@ -682,35 +683,83 @@ const heartbeat = {
   },
 };
 
+/** How many PRs one sweep read asks for (#96). */
+const SWEEP_PRS = 100;
+
 const sweep = {
   name: 'task sweep',
   summary: 'Return tasks with an expired lease to the queue (for scheduled GitHub Actions)',
   agent: false,
   args: [{ name: 'dry_run', type: 'boolean', description: 'show only' }],
-  run({ dry_run }) {
-    const { config, root } = loadConfig();
+  // deps (tests): config, now, listIssues, viewIssue, lastCommitAt, fetch, ghJson, setStatus, comment, release, promote
+  run({ dry_run }, deps = {}) {
+    const { config, root } = deps.config ? { config: deps.config, root: '.' } : loadConfig();
     // Pushes to the task branch also count as activity: we fetch only crew/* branches (no noise, no checkout).
-    git(['fetch', '--quiet', 'origin', '+refs/heads/crew/*:refs/remotes/origin/crew/*'], { cwd: root, allowFail: true });
-    const now = Date.now();
+    (deps.fetch ?? (() => git(['fetch', '--quiet', 'origin', '+refs/heads/crew/*:refs/remotes/origin/crew/*'], { cwd: root, allowFail: true })))();
+    const now = deps.now ?? Date.now();
+    const list = deps.listIssues ?? listIssues;
+    const view = deps.viewIssue ?? viewIssue;
+    const lastAt = deps.lastCommitAt ?? ((n) => lastBranchCommitAt(n, root));
+    const gh = deps.ghJson ?? ((args) => ghJson(args, { cwd: root, allowFail: true }));
+    // #96: a PR list, or null when it could not be read (a failed call, or an answer that is not a list)
+    const read = (args) => {
+      try {
+        const r = gh(args);
+        return Array.isArray(r) ? r : null;
+      } catch {
+        return null;
+      }
+    };
+    // #96: the open PRs, read once and only when something needs them
+    let openPrs;
+    const openRead = () => (openPrs === undefined ? (openPrs = read(['pr', 'list', '--state', 'open', '--limit', String(SWEEP_PRS), '--json', 'number,body,headRefName'])) : openPrs);
     const stale = [];
-    for (const i of listIssues({ label: 'status:claimed' })) {
-      const full = viewIssue(i.number);
+    for (const i of list({ label: 'status:claimed' })) {
+      const full = view(i.number);
       // Activity is counted only from owner markers (and pushes to the task branch):
       // the marker of the loser in a claim_conflict does not extend the winner lease.
       // Without a claim marker (label set by hand) — by the issue updatedAt.
-      const st = ownerState(full.comments ?? [], { lastCommitAt: lastBranchCommitAt(i.number, root), now, leaseMinutes: config.lease_minutes });
-      const verdict = st.owner ? st.stale : isStaleNoOwner(full, lastBranchCommitAt(i.number, root), now, config.lease_minutes);
+      const st = ownerState(full.comments ?? [], { lastCommitAt: lastAt(i.number), now, leaseMinutes: config.lease_minutes });
+      const verdict = st.owner ? st.stale : isStaleNoOwner(full, lastAt(i.number), now, config.lease_minutes);
       if (verdict) stale.push(i.number);
     }
-    if (!dry_run) for (const n of stale) release.run({ id: n, force: true, note: `lease expired (> ${config.lease_minutes} min without activity)` });
+    // #96: a task with an open linked PR (reopened after the move below) is not released; an unreadable list releases nothing
+    const notChecked = [];
+    let released = stale;
+    if (stale.length) {
+      const open = openRead();
+      if (open === null) { released = []; notChecked.push('claimed tasks not released: could not read PRs'); }
+      else released = stale.filter((n) => !open.some((p) => linksTo(p, n)));
+    }
+    if (!dry_run) for (const n of released) (deps.release ?? release.run)({ id: n, force: true, note: `lease expired (> ${config.lease_minutes} min without activity)` });
+    // #96: review -> claimed only on positive evidence: the PR was closed unmerged, and nothing else is open or merged
+    const reviewIssues = list({ label: 'status:review' });
+    let back = [];
+    if (reviewIssues.length) {
+      const open = openRead();
+      const closed = read(['pr', 'list', '--state', 'all', '--limit', String(SWEEP_PRS), '--json', 'number,title,body,headRefName,mergedAt,closedAt,state']);
+      // An open list cut at its limit may hide the task's open PR: no move then. A cut list of all PRs leaves out
+      // the oldest tasks only (seenFrom, see staleReviews).
+      if (open === null || closed === null || open.length >= SWEEP_PRS) notChecked.push(`review tasks not checked: could not read ${open?.length >= SWEEP_PRS ? 'all open PRs' : 'PRs'}`);
+      else back = staleReviews(reviewIssues, open, closed, { now, leaseMinutes: config.lease_minutes, seenFrom: closed.length >= SWEEP_PRS ? Math.min(...closed.map((p) => p.number)) : 0 });
+    }
+    if (!dry_run) {
+      for (const b of back) {
+        (deps.setStatus ?? setStatus)(b.number, 'claimed', { from: ['review'] });
+        (deps.comment ?? comment)(b.number, `${marker('status', { agent: agentId(), state: 'claimed', at: new Date(now).toISOString() })}\n↩️ Its PR #${b.pr} was closed without merging more than ${config.lease_minutes} min ago and no other PR is open or merged: back to claimed; the lease rules apply (a silent owner's task returns to the queue).`);
+      }
+    }
     // Also — waiting → ready for tasks whose dependencies are closed (a safety net for the promote job in crew.yml).
-    const pr = promote.run({ dry_run });
+    const pr = (deps.promote ?? promote.run)({ dry_run });
     const promoted = pr.artifacts?.promoted ?? [];
     const summary = [
-      stale.length ? `Expired leases: ${stale.length}${dry_run ? ' (dry run)' : ', returned'}` : 'No expired leases',
+      released.length ? `Expired leases: ${released.length}${dry_run ? ' (dry run)' : ', returned'}` : 'No expired leases',
+      stale.length > released.length && !notChecked.length ? `${stale.length - released.length} expired but has an open PR, kept` : null,
+      back.length ? `review back to claimed: ${back.map((b) => `#${b.number}`).join(', ')}${dry_run ? ' (dry run)' : ''}` : null,
+      ...notChecked,
       promoted.length ? `to ready: ${promoted.map((n) => `#${n}`).join(', ')}` : null,
     ].filter(Boolean).join('; ');
-    return ok(summary, { artifacts: { stale, promoted } });
+    return ok(summary, { artifacts: { stale: released, promoted, back_to_claimed: back.map((b) => b.number) } });
   },
 };
 
