@@ -64,12 +64,29 @@ flowchart LR
 
 The life of one task:
 
+```mermaid
+stateDiagram-v2
+    state "needs-spec" as needs_spec
+    [*] --> needs_spec: crew idea accept
+    [*] --> needs_spec: crew kickoff
+    [*] --> waiting: crew kickoff
+    [*] --> ready: crew kickoff
+    needs_spec --> ready: crew task status ready
+    waiting --> ready: crew task promote
+    ready --> claimed: crew task claim
+    blocked --> claimed: crew task claim, owner silent
+    claimed --> blocked: crew task status blocked
+    claimed --> ready: crew task release
+    blocked --> ready: crew task release
+    claimed --> ready: crew task sweep, lease expired
+    claimed --> review: crew pr open
+    blocked --> review: crew pr open
+    review --> claimed: crew task sweep, PR closed unmerged
+    review --> done: PR merged
+    done --> [*]
 ```
-needs-spec ──(human adds criteria)──► ready ──(crew task claim)──► claimed ──(crew pr open)──► review ──► done
-                                        ▲                             │
-                                        └──── lease expired / ────────┘
-                                              crew task release
-```
+
+Every status is the label `status:<name>` on the issue. `crew task status <id> <state>` can also set any status except `claimed` by hand (a manual override that leaves a handoff note), so the diagram shows only the transitions the commands and jobs make themselves. A task is created as `needs-spec`, `waiting` or `ready`; a merged PR with `Closes #N` closes the issue, and `crew task status <id> done` marks one that was finished another way.
 
 ## Quick start
 
@@ -251,7 +268,7 @@ Whoever runs `crew up` is the captain (`crew.config.json` → `captain`): the on
 When a person suggests something outside the current task, the agent does not build it: `crew idea` records it for the captain, who accepts it as a `needs-spec` task (`crew idea accept`) or rejects it with a reason. When an agent needs something from another area, it asks the owner with `crew ask <area>`; the answer comes back through `crew task next`. Decisions only a human can make go with `--human` to the captain. Nothing is agreed "in chat": everything is an issue the humans can see.
 
 ### Team status without an LLM
-`crew digest` (kept by CI in a pinned issue every 15 minutes) and `crew board` (a local captain's console with a kanban, a task drawer and screens for the team, the inbox, discovery, PRs and activity) show what waits for a human, stale leases, PRs waiting, open questions, ideas, idle members, people with access but no area, the phase and research over budget. Nobody has to keep an agent polling the repo.
+`crew digest` (kept by CI in a pinned issue every 15 minutes) and `crew board` (a local captain's console with a kanban, a task drawer and screens for the team, the inbox, discovery, PRs and activity) show what waits for a human, stale leases, PRs waiting, review tasks without an open PR, open questions, ideas, idle members, people with access but no area, the phase and research over budget. Nobody has to keep an agent polling the repo.
 
 ### Cross-agent review and `crew-guard`
 Claude's code is reviewed by Codex or Antigravity (Gemini), and the other way round: different models catch different mistakes. `crew-guard` is a commit status set on every PR:
@@ -287,8 +304,8 @@ It never merges, never changes branch protection, never installs anything on a m
 | Command | What it does |
 |---|---|
 | `crew task next [--area web] [--tier low] [--wait 20]` | the next item for you: own PR to fix, a question to answer or an answer to read, your unfinished task (`resume`), a PR to merge, a review, or a free task for your area and model tier; with `--wait N` it polls once a minute for up to N minutes when idle (the in-chat loop for Codex) |
-| `crew task claim <id>` | take a task: label, lease, branch `crew/<id>-...`, separate worktree |
-| `crew check` | run lint/types/tests from `crew.config.json`; short error summary, full log in `.crew/logs/`; each step has `timeout_s` (default 600), a hung step is killed and yields `ci_red`. Skipped steps prove nothing: `not_verified` when no step ran and code changed (or the base is unknown) fails like a red check; `not_applicable` when only docs changed; `deferred` when a required tool is missing on this machine (CI runs the step) |
+| `crew task claim <id>` | take a task: label, lease, branch `crew/<id>-...`, separate worktree; when the worktree has no Node dependencies installed, the install command comes right after `cd` in the next steps |
+| `crew check` | run lint/types/tests from `crew.config.json`; short error summary, full log in `.crew/logs/`; each step has `timeout_s` (default 600), a hung step is killed and yields `ci_red`. Skipped steps prove nothing: `not_verified` when no step ran and code changed (or the base is unknown) fails like a red check; `not_applicable` when only docs changed; `deferred` when a required tool is missing on this machine (CI runs the step). In a fresh task worktree whose steps run a Node tool and whose dependencies are not installed, it fails in seconds with `deps_missing` and the exact install command (for example `npm --prefix <dir> ci`) and runs no step; `node_modules` older than the lockfile is only a `deps_stale` warning; nothing is checked in CI |
 | `crew commit -m "feat: ..."` | commit with `Agent` and `Issue` trailers |
 | `crew pr open` | open a PR (only after a green check), task -> `review` |
 | `crew pr review <n> --verdict approve\|changes --note "..."` | a reviewing agent's verdict (counted by `crew-guard`; you cannot review your own work) |
@@ -312,9 +329,9 @@ It never merges, never changes branch protection, never installs anything on a m
 | `crew digest [--post]` | team status without an LLM: what needs a human (questions, blocked tasks, waiting tasks whose dependency was closed as not planned), stale leases, PRs waiting, open questions, ideas, idle members, newcomers without an area, the phase, research over budget, who acts as captain and when the captain was last active (a silent captain with nobody else able to act is listed under "Needs a human"); the scheduled CI job keeps it in a pinned issue |
 | `crew task cleanup [--dry_run]` | remove worktrees of closed tasks (only those with no uncommitted changes and with work already saved in main or on GitHub) |
 | `crew task lint` | validate `docs/prd.md` offline: all errors at once (line, id, rule) |
-| `crew task sweep` / `crew task promote` | return expired leases to the queue / move `waiting` tasks to `ready` when their dependencies are closed as completed; a task whose dependency was closed as not planned stays `waiting` and is named with the captain's next step (run by CI) |
+| `crew task sweep` / `crew task promote` | return expired leases to the queue (never a claimed task that has an open linked PR) and move a `review` task back to `claimed` when its newest linked PR was closed without merging more than `lease_minutes` ago and no linked PR is open or merged / move `waiting` tasks to `ready` when their dependencies are closed as completed; a task whose dependency was closed as not planned stays `waiting` and is named with the captain's next step (run by CI) |
 | `crew kickoff [--apply]` | create issues and epics from the approved PRD (dry run by default) |
-| `crew status` | what is in the queue, who does what, what is blocked, the captain and when they were last active (with a warning when captain-only steps wait for a silent captain) |
+| `crew status` | what is in the queue, who does what (a claimed task names the agent session that holds it, `claude/opus@host (@login)`, and its quiet time by the lease rule), what is blocked, review tasks no open PR links to, the captain and when they were last active (with a warning when captain-only steps wait for a silent captain) |
 | `crew worker --host codex [--station build\|review]` | a headless loop that staffs one station of the line: `build` takes tasks and runs an agent on each, `review` reviews PRs one per session and counts once the verdict is on the PR (humans only) |
 | `crew factory [--days 14]` | the line at a glance: each station (queue → build → review) with its work in progress, median time and skill kit, whether Actions run, the bottleneck and the worker to start for it |
 | `crew flow [--days 14]` | how work flows through the stations (queue → build → review), team-wide from GitHub: throughput, lead time, median time per station, the bottleneck and what to do about it, work in progress, merged PRs that closed no task |

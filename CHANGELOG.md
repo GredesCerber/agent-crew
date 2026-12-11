@@ -10,6 +10,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 - `crew task claim` (and the resume answer of `crew task next`) names the install command when a task worktree has no dependencies or they are older than the lockfile; `crew check` fails fast with the new error code `deps_missing` instead of running into a missing package, and names stale dependencies in `next_actions` and `artifacts.deps_stale` without changing the result. Only folders of check steps that run a Node tool (npm, npx, pnpm, yarn, node, bun) count, and nothing is reported in CI (#92).
 
 ### Changed
+- README (English and Russian), docs/ARCHITECTURE.md and docs/ROADMAP.md describe the changes since 0.16: a diagram of every task status transition and who makes it, `deps_missing` in `crew check`, the review → claimed move in sweep, the agent session in `crew status` (#100).
 - `crew init`, `crew upgrade` (every mode), `crew adapters build` (also `--check`) and `crew github setup --apply` refuse in the agent-crew source repo with `harness_repo`: they would overwrite its own AGENTS.md, .github and agent files. `crew doctor` no longer reports that AGENTS.md differs from the product rules there (#86).
 
 ### Fixed

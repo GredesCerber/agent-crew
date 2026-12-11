@@ -85,8 +85,50 @@ export default {
 ## Coordination without a server
 - **Status** is a `status:*` label on the issue.
 - **Lease** is a set of machine-readable markers in comments: `<!-- crew:claim agent=codex/x at=ISO -->`. The owner is the first `claim` after the last `release`, which protects against a race between two agents.
-- **Expiry**: `crew task sweep`, run on a schedule in Actions, returns tasks with no activity for longer than `lease_minutes`. Activity is the latest crew marker (or the issue's `updatedAt`) or the latest commit on `origin/crew/<id>-*`, whichever is newer; the decision is the pure function `isStale()` in `src/core/issues.js`.
+- **Expiry**: `crew task sweep`, run on a schedule in Actions, returns tasks with no activity for longer than `lease_minutes`. Activity is the latest crew marker (or the issue's `updatedAt`) or the latest commit on `origin/crew/<id>-*`, whichever is newer; the decision is the pure function `isStale()` in `src/core/issues.js`. It never releases a claimed task that has an open linked PR (a PR with `Closes #N` or a `crew/<id>-*` head). It also moves a `review` task back to `claimed` when its newest linked PR was closed without merging more than `lease_minutes` ago and no linked PR is open or merged; the lease rules then apply (`staleReviews()` in `src/core/stale-review.js`). If the PR list cannot be read, sweep moves nothing and says so.
 - **Ownership**: the `crew-team` block of the PRD maps each area to one owner (a GitHub login) and names the reviewers (the `review` role). `crew task next` serves a person their own tasks first, then unowned ones, then other people's areas; PRs awaiting review come before tasks.
+
+### Task states
+
+```mermaid
+stateDiagram-v2
+    state "needs-spec" as needs_spec
+    [*] --> needs_spec: crew idea accept
+    [*] --> needs_spec: crew kickoff
+    [*] --> waiting: crew kickoff
+    [*] --> ready: crew kickoff
+    needs_spec --> ready: crew task status ready
+    waiting --> ready: crew task promote
+    ready --> claimed: crew task claim
+    blocked --> claimed: crew task claim, owner silent
+    claimed --> blocked: crew task status blocked
+    claimed --> ready: crew task release
+    blocked --> ready: crew task release
+    claimed --> ready: crew task sweep, lease expired
+    claimed --> review: crew pr open
+    blocked --> review: crew pr open
+    review --> claimed: crew task sweep, PR closed unmerged
+    review --> done: PR merged
+    done --> [*]
+```
+
+A task is created as `needs-spec` (from `crew idea accept`), `waiting` or `ready` (from `crew kickoff`; `crew discover plan` makes research tasks `ready`). `crew task status <id> <state>` can also set any status except `claimed` by hand, and `crew board` sets `ready`, `blocked`, `needs-spec` or `waiting` on a task no agent holds; the diagram shows only the transitions that commands and jobs make themselves.
+
+| Transition | Made by | Condition |
+|---|---|---|
+| needs-spec to ready | `crew task status <id> ready` | the Definition of Ready holds (an area, testable acceptance criteria), or `--force` |
+| waiting to ready | `crew task promote` (the `promote` job, `crew task sweep`, `crew tick`) | every dependency in `crew:after` is closed as completed; one closed as not planned keeps the task waiting |
+| ready to claimed | `crew task claim` | no live owner holds the task |
+| blocked to claimed | `crew task claim` | the owner has been silent for `lease_minutes`, or has none, or is the caller |
+| claimed to ready or blocked | `crew task claim` | the branch or worktree could not be prepared: the task goes back to the status it had |
+| claimed to blocked | `crew task status <id> blocked --note "..."` | the owner stops and leaves a note |
+| claimed to ready | `crew task release` | the owner, or `--force` for the captain or a human |
+| blocked to ready | `crew task release` | the same |
+| claimed to ready | `crew task sweep` | no activity for `lease_minutes` and no open linked PR |
+| claimed to review | `crew pr open` | a green `crew check` of the current commit |
+| blocked to review | `crew pr open` | a PR for the branch is already open (a push to it) |
+| review to claimed | `crew task sweep` | the newest linked PR was closed without merging more than `lease_minutes` ago, and no linked PR is open or merged |
+| review to done | merge | a PR with `Closes #N` is merged and closes the issue; `crew task status <id> done` marks a task finished another way |
 
 ## Kickoff: PRD -> Issues
 An LLM (the planner) writes only `docs/prd.md` with `crew-team`, `crew-task` and `crew-epic` blocks (format: `skills/crew-kickoff/task-format.md`).
