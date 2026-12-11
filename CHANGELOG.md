@@ -15,6 +15,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ### Fixed
 - `crew task next` no longer shows the "crew upgrade --auto failed" line when there is nothing for a human to fix (not a repo, not a crew project, the agent-crew source repo) (#86).
 - `crew task next` no longer hands the author of a PR a fix when another agent holds the PR's task: it said "crew task claim", which refuses a task in review, and handed out the same fix again. The fix goes to the agent that holds the task, also when it did not open the PR; the author is told who that is and gets other work. The fix hint now says `crew task heartbeat <n>` instead of a claim (#87).
+- A failed external command (`command_failed`) no longer puts the whole command line in its summary: a long text argument, such as a comment or PR body, shows as `<N chars>`, so the cause is no longer buried. A network failure (timeout, refused or reset connection, unresolved host, HTTP 502/503/504) now says to wait a minute and run the same crew command again instead of "stop and report in the issue" (#94).
 
 ## [0.20.0] — 2026-12-06
 

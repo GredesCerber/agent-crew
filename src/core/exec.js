@@ -220,6 +220,29 @@ function takeWarm(cmd, args, cwd, now = Date.now()) {
 }
 
 /**
+ * The command as an error summary names it (#94): a text argument (a newline, or longer than 60 characters, such as a
+ * comment or PR body) shows as <N chars>, a key=value one keeps its key; the whole label stops at 160 characters.
+ */
+export function commandLabel(cmd, args = []) {
+  const short = (a) => {
+    const s = String(a);
+    if (!s.includes('\n') && s.length <= 60) return s;
+    const key = /^[\w.[\]-]{1,30}=/.exec(s)?.[0] ?? '';
+    return `${key}<${s.length - key.length} chars>`;
+  };
+  const chars = Array.from([cmd, ...args.map(short)].join(' '));
+  return chars.length > 160 ? `${chars.slice(0, 159).join('')}…` : chars.join('');
+}
+
+/**
+ * A gh or git failure that is the network or GitHub's front door, not the command (#94): running it again later can
+ * work. Other tools (npm, hooks, scripts) never count: their "timed out" is their own.
+ */
+export const networkFailure = (stderr = '', cmd = 'gh') =>
+  (cmd === 'gh' || cmd === 'git') &&
+  /dial tcp|connectex|could not resolve host|no such host|error connecting to|forcibly closed|connection (?:reset|refused|timed out)|(?:operation|request) timed out|tls handshake timeout|i\/o timeout|failed to connect to|\bHTTP 50[234]\b|\b50[234] (?:bad gateway|service unavailable|gateway time-?out)/i.test(stderr);
+
+/**
  * Run an external command without a shell (cross-platform, no injection).
  * spawn: the process runner (spawnSync; tests pass a fake). gh list queries go to the canonical repo name (#43).
  * An answer warm() fetched for exactly this command is used instead of a new process, once (#64).
@@ -267,10 +290,14 @@ export function run(cmd, args = [], { cwd, allowFail = false, input, spawn = spa
     // gets through. Say so instead of a bare 403, so the agent does not retry it or work around crew.
     const blocked = graphqlBlocked(cmd, args, out.stderr);
     if (blocked) throw blocked;
-    throw new CrewError('command_failed', `${cmd} ${args.join(' ')} exited with code ${out.code}`, {
-      cause_hint: out.stderr.split('\n').slice(0, 5).join(' | '),
-      stop_when: 'the error repeats twice',
-    });
+    const cause_hint = out.stderr.split('\n').slice(0, 5).join(' | ');
+    throw new CrewError('command_failed', `${commandLabel(cmd, args)} exited with code ${out.code}`, networkFailure(out.stderr, cmd)
+      ? {
+          cause_hint,
+          retry: 'the network or GitHub did not answer: wait a minute, check on GitHub that the last attempt did not already go through (a comment, issue or PR), then run the same crew command again',
+          stop_when: 'it fails the same way 3 times in a row: tell the human GitHub is unreachable from here',
+        }
+      : { cause_hint, stop_when: 'the error repeats twice' });
   }
   return out;
 }
