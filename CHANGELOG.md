@@ -5,7 +5,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
-## [0.21.0] — 2026-12-11
+## [0.21.0] — 2026-12-12
 
 ### Added
 - agent-crew is developed through its own crew loop: the repo has a root `crew.config.json` (#86).
