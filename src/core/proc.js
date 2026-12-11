@@ -24,12 +24,12 @@ export function killTree(child, { graceMs = 10_000 } = {}) {
 
 /**
  * Run a command synchronously with a timeout covering the whole process tree.
- * @param {{cmd: string, args?: string[], shell?: boolean, cwd?: string, env?: object, input?: string, timeoutMs?: number}} spec
+ * @param {{cmd: string, args?: string[], shell?: boolean, cwd?: string, env?: object, input?: string, timeoutMs?: number, spawn?: Function}} spec (spawn: tests)
  * @returns {{code: number, stdout: string, stderr: string, timedOut: boolean, error: string|null}}
  */
-export function runSupervised({ cmd, args = [], shell = false, cwd, env, input, timeoutMs }) {
+export function runSupervised({ cmd, args = [], shell = false, cwd, env, input, timeoutMs, spawn = spawnSync }) {
   const job = JSON.stringify({ cmd, args, shell, cwd, input: input ?? null, timeoutMs: timeoutMs ?? null });
-  const r = spawnSync(process.execPath, [SUPERVISOR], {
+  const r = spawn(process.execPath, [SUPERVISOR], {
     input: job,
     env: env ?? process.env,
     encoding: 'utf8',
@@ -41,8 +41,10 @@ export function runSupervised({ cmd, args = [], shell = false, cwd, env, input, 
   try {
     return JSON.parse(r.stdout);
   } catch {
+    // #108: no readable result is a failure. The supervisor's own exit code says nothing about the command (it is 0
+    // after a result that was cut off), so it must never stand in for it.
     return {
-      code: r.status ?? -1,
+      code: r.status ? r.status : -1,
       stdout: '',
       stderr: r.stderr ?? '',
       timedOut: r.error?.code === 'ETIMEDOUT',

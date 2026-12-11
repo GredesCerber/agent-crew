@@ -18,8 +18,10 @@ process.stdin.on('end', () => {
   const finish = (code, error = null) => {
     if (done) return;
     done = true;
-    process.stdout.write(JSON.stringify({ code, stdout: out.stdout, stderr: out.stderr, timedOut, error }));
-    process.exit(0);
+    // #108: exit only once the result is written. On POSIX a write to a pipe is asynchronous: exiting right after it
+    // cut a large result off, and the caller then read the supervisor's exit code (0) as the command's.
+    process.stdout.write(JSON.stringify({ code, stdout: out.stdout, stderr: out.stderr, timedOut, error }), () => process.exit(0));
+    setTimeout(() => process.exit(0), 60_000); // a write that never ends must not hold the caller; it then reads no result
   };
 
   let child;
