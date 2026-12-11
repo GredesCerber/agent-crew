@@ -387,8 +387,8 @@ test('Claude adapter: the SessionStart hook and the cloud setup script are still
     assert.deepEqual(hooks.SessionStart, [{ hooks: [{ type: 'command', command: 'node "$CLAUDE_PROJECT_DIR/.claude/crew-cloud-setup.mjs"' }] }]);
     assert.deepEqual([files['.claude/crew-cloud-setup.mjs'].commit, files['.claude/crew-cloud-setup.mjs'].content], [true, CLOUD_SETUP]);
   }
-  // the script as it was at 58def1e (before #29)
-  assert.equal(createHash('sha256').update(CLOUD_SETUP).digest('hex'), 'aea5db87064f1f04dbbfc1a4a44b6467172394a6ade70f6d6c9f4c9ecc64be68');
+  // the script as #105 left it (it checks the pinned version); any change to it is deliberate and updates this hash
+  assert.equal(createHash('sha256').update(CLOUD_SETUP).digest('hex'), 'dd94439fdb60f73c8be99329a600ab67e47f247514d37b3a68d6b34dd1882b55');
 });
 
 test('Claude adapter: an advisory PostToolUse hook on Bash and PowerShell next to it, with a short timeout and a committed script', () => {

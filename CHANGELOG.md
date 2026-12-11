@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Fixed
+- The cloud setup hook (`.claude/crew-cloud-setup.mjs`) no longer ends a Claude Code cloud session with a crew other than the pinned one without saying so. It installs the pinned version (`CREW_HARNESS`) also when another crew is already on PATH; when the pin cannot be read or is not a plain npm spec, it keeps the installed crew or installs the latest and says in its first line which version that is, that it is not the pinned one and why; a failed install names npm's error. Projects get the new script with `crew upgrade` (#105).
+
 ## [0.21.0] — 2026-12-12
 
 ### Added
