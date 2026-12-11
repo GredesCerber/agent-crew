@@ -21,3 +21,13 @@ test('#108: the same with a big stderr', () => {
   assert.equal(r.code, 1);
   assert.equal(r.stderr.length, BIG);
 });
+
+test('#108: an unreadable supervisor answer is a failure, never the supervisor exit code', () => {
+  const cut = () => ({ status: 0, stdout: '{"code":1,"stdout":"xxxx', stderr: '' });
+  const r = runSupervised({ cmd: 'anything', spawn: cut });
+  assert.notEqual(r.code, 0);
+  assert.equal(r.error, 'supervisor: no result');
+  const empty = runSupervised({ cmd: 'anything', spawn: () => ({ status: 0, stdout: '', stderr: 'boom' }) });
+  assert.notEqual(empty.code, 0);
+  assert.equal(empty.stderr, 'boom');
+});
