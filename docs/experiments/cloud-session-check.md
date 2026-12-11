@@ -26,8 +26,10 @@ How "REST?" was measured: a logging `gh` shim (in a scratch directory, not in th
 | 11 | crew | `crew task next` | ok: "Next task: #104 …", next action `crew task claim 104`; not acted on beyond the claim this task asks for | | | yes (7) |
 | 12 | crew | `crew task claim 104` | ok: branch `crew/104-check-crew-in-a-claude-code-cloud-sessio`, worktree `/home/user/agent-crew.worktrees/104`, no install line | | | yes (14) |
 | 13 | crew | `crew check` (run twice, same result) | **false green**: `status: success`, "All checks green (test)", `outcome: pass`, while the same `npm test` fails (18 tests) | none | none | yes (27) |
-| 14 | crew | `crew commit -m "docs: cloud session check report (#104)"` | COMMIT_RESULT | COMMIT_CODE | COMMIT_HINT | COMMIT_REST |
-| 15 | crew | `crew pr open --draft` | PR_RESULT | PR_CODE | PR_HINT | PR_REST |
+| 14 | crew | `crew commit -m "docs: cloud session check report (#104)"` | ok: commit `542f3da` with trailers `Agent: claude@cloud-5mg4ecrj` and `Issue: #104`, `lease: ok` | | | yes (2) |
+| 15 | crew | `crew pr open --draft` (1st) | **failed** (exit 1): "No green full crew check for the current commit" (expected: the check ran before the commit; retry `crew check`) | `check_required` | `there were changes after the check` (`stop_when` is empty) | no gh calls |
+| 16 | crew | `crew check` (3rd, on `542f3da`) | false green again (`supervisor: no result`) | none | none | yes (28) |
+| 17 | crew | `crew pr open --draft` (2nd) | ok: draft PR #106, `auto_merge: false`, labels `risk:low` and `agent:claude` on the PR, issue moved to `status:review` | | | 12 of 13 via `gh api`; the 13th, `gh variable get CREW_HARNESS`, went to gh as is and the proxy answers 403 (crew allows it to fail) |
 
 ## What did not work
 
@@ -76,4 +78,7 @@ How "REST?" was measured: a logging `gh` shim (in a scratch directory, not in th
    `crew check` reported `lease: ok` and posted no comment.
 - **Agent id.** `claude@cloud-5mg4ecrj`: `claude@cloud-` plus the last 8 characters of the session id. The GitHub actor is still the human's account, so on GitHub the agent's work is told apart only by this id in markers and trailers.
 - **Untracked `package-lock.json`.** The checkout came with an untracked `package-lock.json` (no dependencies, created by the environment's setup). It is not part of this PR.
-- **Fallback.** PR_FALLBACK
+- **Fallback.** Not needed: `crew pr open --draft` opened the PR over REST, and no plain `gh api …/pulls` fallback was used. After the PR was open, this file got its last rows in a second `crew commit` and a plain `git push`. The PR description was then replaced with this report through `gh api -X PATCH …/pulls/106`, keeping crew's `Closes #104`, `Agent` line and `crew:pr` marker.
+- **The false green reaches the PR.** crew's PR body says `[x] crew check passed on 542f3da: ran test`, while that test run failed (finding 1).
+- **Trailers.** I added `Co-Authored-By` and `Claude-Session` lines to the `-m` message. `crew commit` appended `Agent:` and `Issue:` as a separate paragraph, so git parses only crew's two lines as trailers.
+- **Review hint.** `crew pr open` suggests a review by "an agent from another vendor" with "approvals needed: 0". Not acted on, per the brief.
