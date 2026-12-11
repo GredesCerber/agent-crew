@@ -52,7 +52,7 @@ test('stale: node_modules/.package-lock.json older than package-lock.json; newer
   const stale = state(root, cfg(webStep));
   assert.equal(stale[0].state, 'stale');
   assert.equal(stale[0].install, 'npm --prefix web ci');
-  assert.equal(state(root, cfg(webStep), { CI: 'true' })[0].state, 'ok');
+  assert.deepEqual(state(root, cfg(webStep), { CI: 'true' }), [], 'CI: nothing reported');
   at(join(root, 'web/node_modules/.package-lock.json'), 1);
   assert.equal(state(root, cfg(webStep))[0].state, 'ok');
 });
@@ -136,7 +136,44 @@ test('a step skipped by when_exists, tests_dir or a missing tool does not count 
   assert.deepEqual(depsState(root, config, { env: {}, hasTool: () => false }), []);
   put(root, 'web/package.json', '{}');
   assert.deepEqual(depsState(root, config, { env: {}, hasTool: () => false }).map((e) => e.dir), ['web']);
-  assert.deepEqual(depsState(root, config, { env: { CI: 'true' }, hasTool: () => false }).map((e) => e.dir).sort(), ['doc', 'web']);
+  assert.deepEqual(depsState(root, config, { env: {}, hasTool: () => true }).map((e) => e.dir).sort(), ['doc', 'web']);
+});
+
+test('a step that runs no Node tool needs no node_modules, even next to a lockfile', () => {
+  const root = tmp();
+  put(root, 'package-lock.json', LOCK);
+  assert.deepEqual(state(root, cfg({ name: 'py', run: 'uv run pytest -q' }, { name: 'rs', run: 'cargo test' })), []);
+  assert.equal(state(root, cfg({ name: 'n', run: 'node --test' })).length, 1, 'node at the root does');
+});
+
+test("in CI nothing is reported: installing is the workflow's job there", () => {
+  const root = tmp();
+  put(root, 'web/package-lock.json', LOCK);
+  assert.deepEqual(state(root, cfg(webStep), { CI: 'true' }), []);
+});
+
+test('prefix forms: --prefix=web, ./web, quoted, backslash, cwd plus prefix; outside the project is ignored', () => {
+  const root = tmp();
+  put(root, 'web/package-lock.json', LOCK);
+  put(root, 'app/web/package-lock.json', LOCK);
+  put(root, 'web dir/package-lock.json', LOCK);
+  for (const run of ['npm --prefix=web test', 'npm --prefix ./web test', 'npm --prefix "web" test', 'npm --prefix web\\ test']) {
+    assert.deepEqual(state(root, cfg({ name: 's', run })).map((e) => e.dir), ['web'], run);
+  }
+  assert.deepEqual(state(root, cfg({ name: 's', run: 'npm --prefix web test', cwd: 'app' })).map((e) => e.dir), ['app/web']);
+  assert.equal(state(root, cfg({ name: 's', run: 'npm --prefix "web dir" test' }))[0].install, 'npm --prefix "web dir" ci');
+  for (const run of ['npm --prefix ../other/web test', 'npm --prefix /abs/web test', 'npm --prefix C:/x/web test']) {
+    assert.deepEqual(state(root, cfg({ name: 's', run })), [], run);
+  }
+  assert.deepEqual(state(root, cfg({ name: 's', run: 'npm test', cwd: '../elsewhere' })), []);
+});
+
+test('pnpm -C counts only right after pnpm, not as a later command flag', () => {
+  const root = tmp();
+  put(root, 'dist/pnpm-lock.yaml', 'lockfileVersion: 9');
+  put(root, 'pnpm-lock.yaml', 'lockfileVersion: 9');
+  assert.deepEqual(state(root, cfg({ name: 's', run: 'pnpm exec tar -C dist -xf a.tar' })).map((e) => e.dir), ['.']);
+  assert.deepEqual(state(root, cfg({ name: 's', run: 'pnpm -C dist test' })).map((e) => e.dir), ['dist']);
 });
 
 test('no config steps or a missing folder never throws', () => {
@@ -183,7 +220,7 @@ test('crew check: missing dependencies fail with deps_missing and run no step', 
   assert.match(r.out.error.retry, /npm --prefix web ci/);
   assert.match(r.out.error.cause_hint, /node_modules/);
   assert.ok(r.out.error.stop_when);
-  assert.ok(r.out.next_actions?.includes('crew check') || r.out.error.next_actions?.includes('crew check') || JSON.stringify(r.out).includes('"crew check"'));
+  assert.deepEqual(r.out.next_actions, ['npm --prefix web ci', 'crew check']);
   assert.ok(!existsSync(join(dir, 'web', 'marker.txt')), 'no step ran');
   assert.ok(!existsSync(join(dir, '.crew', 'last-check.json')), 'no result written');
 });
