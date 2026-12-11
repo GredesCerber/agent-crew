@@ -7,6 +7,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ### Added
 - agent-crew is developed through its own crew loop: the repo has a root `crew.config.json` (#86).
+- `crew task claim` (and the resume answer of `crew task next`) names the install command when a task worktree has no dependencies or they are older than the lockfile; `crew check` fails fast with the new error code `deps_missing` instead of running into a missing package, and names stale dependencies in `next_actions` and `artifacts.deps_stale` without changing the result (#92).
 
 ### Changed
 - `crew init`, `crew upgrade` (every mode), `crew adapters build` (also `--check`) and `crew github setup --apply` refuse in the agent-crew source repo with `harness_repo`: they would overwrite its own AGENTS.md, .github and agent files. `crew doctor` no longer reports that AGENTS.md differs from the product rules there (#86).

@@ -8,6 +8,7 @@ import { ok, fail } from '../core/output.js';
 import { runShell, run, git, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { checkLease } from '../core/lease.js';
+import { depsState } from '../core/deps.js';
 
 const tail = (s, n = 20) => s.trim().split('\n').slice(-n).join('\n');
 
@@ -157,6 +158,23 @@ export default {
         stop_when: 'you do not own the config — tell a human',
       });
     }
+    // #92: dependencies. Not installed: fail now instead of 10 minutes into a step that cannot find its package.
+    // Installed but older than the lockfile: the steps run, and the answer says so.
+    const depsAll = (deps.depsState ?? depsState)(root, { ...config, check: steps }, { hasTool: deps.hasTool });
+    const depsMissing = depsAll.filter((d) => d.state === 'missing');
+    if (depsMissing.length) {
+      const installs = [...new Set(depsMissing.map((d) => d.install))];
+      return fail('deps_missing', `Dependencies are not installed: ${depsMissing.map((d) => `${d.dir} (${d.lockfile})`).join(', ')}`, {
+        cause_hint: 'a new task worktree starts without node_modules; the check steps would fail on a missing package',
+        retry: installs.join(' && '),
+        stop_when: 'the install itself fails twice: show its error to the human',
+        next_actions: [...installs, 'crew check'],
+        artifacts: { deps: depsMissing },
+      });
+    }
+    const depsStale = depsAll.filter((d) => d.state === 'stale');
+    const staleLines = depsStale.map((d) => `dependencies may be stale (${d.dir}: node_modules older than ${d.lockfile}): ${d.install}`);
+    const staleArtifacts = depsStale.length ? { deps_stale: depsStale } : {};
     const dir = join(root, '.crew', 'logs');
     pruneLogs(dir); // keep the newest logs; old ones of finished work go
     mkdirSync(dir, { recursive: true });
@@ -261,9 +279,10 @@ export default {
       const uncoveredDirs = [...new Set(uncovered.map((p) => posix.dirname(p)))].slice(0, 5);
       return ok(`${headline} (${ran.length ? ran.join(', ') : 'ran: none'}${skipped.length ? `; skipped: ${skipped.join(', ')}` : ''})${notCovered}`, {
         status: partial || outcome === 'deferred' || uncovered.length || leaseNote.length ? 'warning' : 'success',
-        artifacts: { log: logPath, sha, partial, green, outcome, verified: outcome === 'pass', base, ...(uncovered.length ? { uncovered } : {}), ...(lease ? { lease: lease.state } : {}) },
+        artifacts: { log: logPath, sha, partial, green, outcome, verified: outcome === 'pass', base, ...(uncovered.length ? { uncovered } : {}), ...(lease ? { lease: lease.state } : {}), ...staleArtifacts },
         next_actions: [
           ...leaseNote,
+          ...staleLines,
           ...(uncovered.length ? [`changed code that no crew check step looks at (${uncoveredDirs.join(', ')}): a human adds a step for it to crew.config.json → check, e.g. { "name": "...", "run": "...", "cwd": "${uncoveredDirs[0]}" } (agents do not change that file). Reported now; it becomes a failure in a later release (#13)`] : []),
           ...(outcome === 'deferred' ? ['the PR can be opened: CI (or crew tick on a machine with the tool) runs the deferred steps; do not merge before they pass'] : []),
           ...(!base && results.some((r) => r.skipped && /is missing$/.test(r.reason ?? '')) ? ['no base commit to compare with (no origin/main, no CREW_BASE_SHA): crew could not check that this change keeps every check step running; git fetch origin and run crew check again'] : []),
@@ -278,7 +297,8 @@ export default {
       cause_hint: failed[0].excerpt,
       retry: 'fix and run crew check again',
       stop_when: 'the same error 3 times in a row → crew task status <id> blocked --note "..."',
-      artifacts: { log: logPath, failed: failed.map((f) => f.name), ...(timedOut.length ? { timed_out: timedOut } : {}) },
+      next_actions: ['fix and run crew check again', ...staleLines],
+      artifacts: { log: logPath, failed: failed.map((f) => f.name), ...(timedOut.length ? { timed_out: timedOut } : {}), ...staleArtifacts },
     });
   },
 };

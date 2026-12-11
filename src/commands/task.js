@@ -1,5 +1,6 @@
 // crew task next | claim | release | status | heartbeat | sweep | promote
 import { withKit } from '../core/stations.js';
+import { depsState, installLine, needsInstall } from '../core/deps.js';
 import { basename, join, resolve, dirname, win32 } from 'node:path';
 import { cpSync, existsSync, readFileSync, realpathSync, mkdirSync, writeFileSync, readdirSync, rmdirSync } from 'node:fs';
 import { ok, warn, fail, CrewError } from '../core/output.js';
@@ -198,10 +199,11 @@ const next = {
       const u = mineLeft[0];
       // the work of a session of mine that ended under another name: the lease and the worktree pin move to me
       if (u.adopt_from) (deps.adopt ?? adoptTask)(u, me);
+      const toInstall = needsInstall((deps.depsState ?? depsState)(u.path, config));
       return ok(`Finish your own task first: #${u.id} (worktree ${u.path}, ${u.ahead} commit(s), no PR yet)${u.adopt_from ? `, taken over from your ended session ${u.adopt_from}` : ''}`, {
-        artifacts: { kind: 'resume', issue: u.id, worktree: u.path, branch: u.branch, commits: u.ahead, ...(u.adopt_from ? { adopted_from: u.adopt_from } : {}) },
+        artifacts: { kind: 'resume', issue: u.id, worktree: u.path, branch: u.branch, commits: u.ahead, ...(u.adopt_from ? { adopted_from: u.adopt_from } : {}), ...(toInstall.length ? { deps: toInstall } : {}) },
         next_actions: [
-          ...claimNextActions(u.id, u.path).slice(0, 2),
+          ...claimNextActions(u.id, u.path, toInstall).slice(0, 2 + toInstall.length),
           `crew task heartbeat ${u.id} — the lease may be close to expiring`,
           `see what is done: git -C ${JSON.stringify(u.path)} log --oneline origin/main..HEAD, and your last handoff in gh issue view ${u.id}`,
           'finish the task: crew check → crew commit → crew pr open',
@@ -340,10 +342,11 @@ function openPrs(root) {
  * What to do after claim. A CLI user does cd, while the MCP server lives in the project root —
  * so the crew_check / crew_commit / crew_pr_open tools must be passed cwd = worktree explicitly.
  */
-export function claimNextActions(id, worktree) {
+export function claimNextActions(id, worktree, deps = []) {
   const cwdJson = JSON.stringify(worktree);
   return [
     `cd ${worktree}`,
+    ...needsInstall(deps).map(installLine), // #92: right after cd; crew never runs the install itself
     `MCP: pass cwd: ${cwdJson} to every crew_check, crew_commit, crew_pr_open (otherwise they run in the project root, not on the task branch)`,
     `read the task: gh issue view ${id}`,
     'tests from the acceptance criteria first, then the implementation',
@@ -360,7 +363,7 @@ const claim = {
     { name: 'id', type: 'number', positional: true, required: true, description: 'issue number' },
     { name: 'no_worktree', type: 'boolean', description: 'do not create a worktree, just a branch in the current folder' },
   ],
-  run({ id, no_worktree, cwd }) {
+  run({ id, no_worktree, cwd }, deps = {}) {
     const paused = pauseGuard();
     if (paused) return paused;
     const { config, root } = loadConfig(cwd);
@@ -439,7 +442,8 @@ const claim = {
         stop_when: 'the same error twice — tell the human (git worktree list, git branch)',
       });
     }
-    const next_actions = claimNextActions(id, ws.worktree);
+    const toInstall = needsInstall((deps.depsState ?? depsState)(ws.worktree, config));
+    const next_actions = claimNextActions(id, ws.worktree, toInstall);
     if (ws.reused) {
       next_actions.unshift(ws.continued
         ? `this branch continues ${ws.continued}, the work the previous owner pushed — run git log origin/main..HEAD first, continue from what is there`
@@ -454,6 +458,7 @@ const claim = {
       artifacts: {
         issue: id, branch: ws.branch, worktree: ws.worktree, agent: me, reused: ws.reused, local_files: ws.copied ?? [],
         ...(gate.takeover ? { takeover: gate.takeover } : {}), ...(st === 'blocked' ? { was_blocked: true } : {}), ...(ws.continued ? { continued: ws.continued } : {}),
+        ...(toInstall.length ? { deps: toInstall } : {}),
       },
       next_actions,
     });
