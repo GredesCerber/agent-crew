@@ -1,7 +1,7 @@
 // Team digest without an LLM: what waits for a human, stale leases, PRs, idle members. `crew digest` prints it;
 // the sweep job posts it to one pinned issue every 15 minutes, so no agent session has to poll the repo.
 import { reviewWithoutPr } from './stale-review.js';
-import { labelValue, ownerState, decidePromotions, cancelledText } from './issues.js';
+import { labelValue, ownerState, holderText, decidePromotions, cancelledText } from './issues.js';
 import { prQueue, OPEN_PRS_LIMIT } from './queue.js';
 import { questionMeta, HUMAN_LABEL, QUESTION_LABEL } from './questions.js';
 import { IDEA_LABEL, ideaMeta } from './ideas.js';
@@ -53,7 +53,7 @@ export function digestModel({ issues = [], prs = [], prs_error = null, questions
     return { stale: s ? s.stale : min > lease, min };
   };
   const stale = claimed.filter((i) => quiet(i).stale)
-    .map((i) => `#${i.number} ${i.title} (${who(i)}, quiet ${quiet(i).min} min, lease ${lease})`);
+    .map((i) => `#${i.number} ${i.title} (${holderText(i, claimComments[i.number])}, quiet ${quiet(i).min} min, lease ${lease})`);
   const prLines = prQueue(prs, { me: 'crew-digest', login: null, reviewers: [], config, now }).map((x) =>
     x.kind === 'fix' ? `#${x.number} ${x.title}: waits for its author (${x.reason})`
       : x.kind === 'merge' ? `#${x.number} ${x.title}: ready to merge${x.human ? ' (risk:high in solo: a person reads and merges it)' : ''}`

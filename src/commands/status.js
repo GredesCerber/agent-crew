@@ -1,6 +1,6 @@
 // crew status — overview for the captain: queue by status, who is doing what, what is stuck (blocked, PRs without review, PRs ready to merge).
 import { ok } from '../core/output.js';
-import { listIssues, issueListArgs, labelValue } from '../core/issues.js';
+import { listIssues, issueListArgs, labelValue, ownerState, holderText } from '../core/issues.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { remoteCheck, warm, dropWarm } from '../core/exec.js';
 import { loadMerged, mergedLightArgs } from '../core/merged.js';
@@ -9,7 +9,7 @@ import { prQueue, openPrsArgs, readOpenPrs, prsUnreadLine, OPEN_PRS_LIMIT } from
 import { reviewWithoutPr } from '../core/stale-review.js';
 import { pastGates } from '../core/flow.js';
 import { pastGatesLine } from './flow.js';
-import { GATES_DAYS, MERGED_FIELDS } from './digest.js';
+import { GATES_DAYS, MERGED_FIELDS, CLAIMED_ARGS, claimCommentsOf } from './digest.js';
 import { loadActingCaptain, loadCaptainActivity, captainRuleFor, withCaptainRule, captainActivityReads, CAPTAIN_FETCH_ARGS, CAPTAIN_ISSUE_ARGS } from './captain.js';
 import { captainSilence, silenceWarning, activityText, handoverPolicy } from '../core/captain.js';
 
@@ -37,6 +37,7 @@ export const statusReads = (root) => [
   { cmd: 'gh', args: issueListArgs() },
   { cmd: 'gh', args: OPEN_PRS_ARGS, cwd: root },
   { cmd: 'gh', args: mergedLightArgs(), cwd: root },
+  { cmd: 'gh', args: CLAIMED_ARGS, cwd: root },
   { cmd: 'git', args: CAPTAIN_FETCH_ARGS, cwd: root },
   ...captainActivityReads(root),
 ];
@@ -45,7 +46,7 @@ export default {
   name: 'status',
   summary: 'Overview: queue by status, who is doing what, what is stuck (blocked, PRs without review, PRs ready to merge)',
   args: [],
-  // deps (tests): config, issues, prs, merged, acting, captainActiveAt, now, repo, git/rule (see captainRuleFor)
+  // deps (tests): config, issues, prs, merged, claimComments, acting, captainActiveAt, now, repo, git/rule (see captainRuleFor)
   run(_ = {}, deps = {}) {
     const live = !deps.config;
     const { config, root } = live ? loadConfig() : { config: deps.config, root: '.' };
@@ -67,9 +68,15 @@ function statusView({ config, root, live }, deps) {
   const counts = Object.fromEntries(Object.entries(by).map(([k, v]) => [k, v.length]));
   const now = deps.now ?? Date.now();
   const who = (i) => i.assignees.map((a) => a.login).join(',') || '?';
+  // #98: the agent from the claim marker (sessions often share one login) and the quiet time by the owner's last
+  // marker, the rule sweep and digest use; no comments (a failed read, a label set by hand): the login and updatedAt
+  const claimComments = deps.claimComments ?? (live && by.claimed?.length ? claimCommentsOf(root) : {});
   const working = (by.claimed ?? []).map((i) => {
-    const age = Math.round((now - Date.parse(i.updatedAt)) / 60000);
-    return `#${i.number} ${i.title} — ${who(i)}, ${age} min ago${age > config.lease_minutes ? ' ⚠ going stale' : ''}`;
+    const c = claimComments[i.number] ?? [];
+    const s = ownerState(c, { now, leaseMinutes: config.lease_minutes });
+    const quiet = Math.max(0, Math.round((now - Date.parse((s.owner && s.lastActivityAt) || i.updatedAt)) / 60000));
+    const stale = s.owner && s.lastActivityAt ? s.stale : quiet > config.lease_minutes;
+    return `#${i.number} ${i.title} — ${holderText(i, c)}, quiet ${quiet} min${stale ? ' ⚠ going stale' : ''}`;
   });
   const blocked = [...(by.blocked ?? []), ...(by['needs-spec'] ?? [])].map((i) => `#${i.number} ${i.title} (${labelValue(i, 'status')}, area ${labelValue(i, 'area') ?? '?'}, ${who(i)})`);
   // #69: a failed read is said below, never shown as "no PRs wait"

@@ -191,6 +191,17 @@ export function ownerState(comments, { lastCommitAt = null, now = Date.now(), le
 }
 
 /**
+ * Who holds a task, for the views (#98): the agent of the claim marker, then the assignees' logins. Several sessions
+ * often run under one GitHub account, so the login alone does not tell them apart. -> "claude/opus@pc1 (@ami)"
+ */
+export function holderText(issue, comments) {
+  const logins = (issue?.assignees ?? []).map((a) => `@${a.login}`).join(' ');
+  const agent = currentOwner(comments ?? [])?.agent;
+  if (agent) return logins ? `${agent} (${logins})` : agent;
+  return logins || 'no owner';
+}
+
+/**
  * May `me` claim a task with this status label (pure)? prev: ownerState(...) of the issue.
  * A task is held only while its owner works on it (#76): "ready" with a dangling claim, and "blocked" whose owner
  * has been silent for the lease (or has no owner, or is the caller's own), can be taken; an active owner keeps it.
