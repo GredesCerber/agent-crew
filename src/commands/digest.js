@@ -26,7 +26,7 @@ export const MERGED_FIELDS = 'number,mergedAt,mergedBy,author,createdAt,body,hea
 export const GATES_DAYS = 7;
 
 const QUESTIONS_ARGS = ['issue', 'list', '--state', 'open', '--label', QUESTION_LABEL, '--limit', '100', '--json', 'number,title,body,labels,assignees,createdAt'];
-const CLAIMED_ARGS = ['issue', 'list', '--state', 'open', '--label', 'status:claimed', '--limit', '100', '--json', 'number,comments'];
+export const CLAIMED_ARGS = ['issue', 'list', '--state', 'open', '--label', 'status:claimed', '--limit', '100', '--json', 'number,comments'];
 const OPEN_PRS_ARGS = openPrsArgs();
 const COLLABORATORS_ARGS = ['api', 'repos/{owner}/{repo}/collaborators', '--paginate', '--jq', '.[].login'];
 
