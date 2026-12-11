@@ -21,7 +21,7 @@ import { phaseOf } from '../core/discovery.js';
 import { pastGates } from '../core/flow.js';
 
 // author, createdAt: a PR the captain opened counts as their activity (#46)
-export const MERGED_FIELDS = 'number,mergedAt,mergedBy,author,createdAt,body,headRefOid,statusCheckRollup,comments';
+export const MERGED_FIELDS = 'number,mergedAt,mergedBy,author,createdAt,body,headRefOid,statusCheckRollup,comments,title';
 /** How far back the digest looks for merges past the gates (#11). */
 export const GATES_DAYS = 7;
 
@@ -132,8 +132,8 @@ export default {
     // #54: crew repairs it once and says so instead
     const remote = remoteCheck(root, deps, !deps.data);
     const unread = model.prs_unread ?? null;
-    return reportRemote(ok(`${c.human} need a human, ${c.stale} stale, ${unread ? 'PRs could not be read' : `${c.prs} PRs waiting`}, ${c.idle} idle${posted ? `; digest #${posted.issue}${posted.created ? ' created and pinned' : ' updated'}` : ''}`, {
-      status: c.human || c.stale || unread ? 'warning' : 'success',
+    return reportRemote(ok(`${c.human} need a human, ${c.stale} stale, ${c.stale_review ? `${c.stale_review} in review without a PR, ` : ''}${unread ? 'PRs could not be read' : `${c.prs} PRs waiting`}, ${c.idle} idle${posted ? `; digest #${posted.issue}${posted.created ? ' created and pinned' : ' updated'}` : ''}`, {
+      status: c.human || c.stale || c.stale_review || unread ? 'warning' : 'success',
       artifacts: { counts: c, sections: model.sections, markdown, issue: posted?.issue ?? null, ...(unread ? { prs_unread: unread } : {}) },
       ...(unread ? { next_actions: [prsUnreadLine(unread)] } : {}),
     }), remote);

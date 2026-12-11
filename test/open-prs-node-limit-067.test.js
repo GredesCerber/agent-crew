@@ -13,7 +13,7 @@ import { OPEN_PR_FIELDS, OPEN_PRS_LIMIT, openPrsArgs } from '../src/core/queue.j
 // Measured with gh 2.103.3 (GitHub names the count in its refusal): --limit 50 → 520,100 possible nodes,
 // --limit 49 → 509,698. So one PR with these fields costs 10,402 nodes: `commits` alone is 100 commits, each with up
 // to 100 authors.
-const MEASURED_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits';
+const MEASURED_FIELDS = 'number,title,body,headRefOid,createdAt,isDraft,author,labels,comments,statusCheckRollup,mergeable,isCrossRepository,autoMergeRequest,commits,headRefName'; // headRefName (#96) is one string: the node count is unchanged
 const NODES_PER_PR = 10_402;
 const GITHUB_MAX_NODES = 500_000;
 

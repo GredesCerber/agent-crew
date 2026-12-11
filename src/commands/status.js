@@ -5,7 +5,8 @@ import { loadConfig, agentId } from '../core/config.js';
 import { remoteCheck, warm, dropWarm } from '../core/exec.js';
 import { loadMerged, mergedLightArgs } from '../core/merged.js';
 import { reportRemote } from '../core/remote.js';
-import { prQueue, openPrsArgs, readOpenPrs, prsUnreadLine } from '../core/queue.js';
+import { prQueue, openPrsArgs, readOpenPrs, prsUnreadLine, OPEN_PRS_LIMIT } from '../core/queue.js';
+import { reviewWithoutPr } from '../core/stale-review.js';
 import { pastGates } from '../core/flow.js';
 import { pastGatesLine } from './flow.js';
 import { GATES_DAYS, MERGED_FIELDS } from './digest.js';
@@ -92,12 +93,15 @@ function statusView({ config, root, live }, deps) {
   const silent = silenceWarning(silence);
   const actingNote = acting?.login && acting.why !== 'captain' ? `; acting now: @${acting.login} (${acting.why === 'handoff' ? `handed over until ${acting.until}` : 'automatic fallback'})` : '';
   const captainLine = cap ? `@${cap}${silence ? `, ${activityText(silence)}` : ''}${actingNote}${captainConfig.captain_unverified ? ' (unverified)' : ''}` : null;
+  // #96: open review tasks no open PR links to (only when the open PRs were read whole: a failed or cut read is not "no PR")
+  const stale_review = read.error || prs.length >= OPEN_PRS_LIMIT ? [] : reviewWithoutPr(issues, prs, merged).map((x) => x.line);
   const past_gates = { red_at_merge: g.red_at_merge.length, pending_at_merge: g.pending_at_merge.length, outside_crew: g.outside_crew.length };
   const gatesLine = pastGatesLine(g, GATES_DAYS);
   const next_actions = [
     ...(read.error ? [prsUnreadLine(read.error)] : []),
     ...(silent ? [silent] : []),
     ...(gatesLine ? [`${gatesLine} (crew digest lists them)`] : []),
+    ...stale_review,
     ...(blocked.length ? ['captain: triage the stuck ones — gh issue view <id>; answer and return to the queue: crew task release <id> --force --note "answer: ..."; or add a task to the PRD for the right area and run crew kickoff --apply'] : []),
     ...(waiting_prs.length ? ['PRs waiting: reviewer — crew task next (hands out review/merge first)'] : []),
     'crew task next',
@@ -105,7 +109,7 @@ function statusView({ config, root, live }, deps) {
   // #43: a stale remote name is said, so possibly incomplete lists are not read as facts; #54: or repaired and said
   return reportRemote(ok(`Open tasks: ${issues.length} · ${Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(' · ')}${read.error ? ' · PRs: could not be read' : waiting_prs.length ? ` · PRs waiting: ${waiting_prs.length}` : ''}`, {
     status: silent || read.error ? 'warning' : 'success',
-    artifacts: { ...(read.error ? { prs_unread: read.error } : {}),...(captainLine ? { captain: captainLine, ...(silence ? { captain_last_active: silence.at } : {}) } : {}), counts, working, blocked, waiting_prs, past_gates },
+    artifacts: { ...(read.error ? { prs_unread: read.error } : {}),...(captainLine ? { captain: captainLine, ...(silence ? { captain_last_active: silence.at } : {}) } : {}), counts, working, blocked, ...(stale_review.length ? { stale_review } : {}), waiting_prs, past_gates },
     next_actions,
   }), remoteCheck(root, deps));
 }
