@@ -177,6 +177,10 @@ export async function runWorker(opts, deps = {}) {
     return fail('bad_input', `--station must be build or review, not "${station}"`, { retry: 'crew worker --host claude --station review' });
   }
   const reviewing = station === 'review';
+  // 0 used to mean "no budget" silently, and under a minute a task (at least 60 s) outlived the budget (#118)
+  if (budget_min != null && !(Number(budget_min) >= 1)) {
+    return fail('bad_input', `--budget-min must be at least 1 minute, not "${budget_min}"`, { retry: 'crew worker --host claude --budget-min 60, or leave --budget-min out for no time budget' });
+  }
 
   const adapter = await getAdapter(d.adapters, host);
   if (!adapter?.headless) {
@@ -222,7 +226,10 @@ export async function runWorker(opts, deps = {}) {
     while (started < max_tasks) {
       // a task starts only when its full time fits in what is left of the budget: one started at the end is cut off,
       // counts as a failure, and in a cloud session it can outlive the session while still claimed (#116)
-      if (budget_min && minutesLeft() < taskMin) { stopped_reason = 'budget_time'; break; }
+      // A budget no longer than the timeout never holds a full task: the first one starts with a minute left and gets
+      // what is left, or the run could never start (the clock moves before the first check, #118).
+      const need = started === 0 && task_timeout_min >= budget_min ? 1 : taskMin;
+      if (budget_min && minutesLeft() < need) { stopped_reason = 'budget_time'; break; }
       if (budget_usd && spent >= budget_usd) { stopped_reason = 'budget_cost'; break; }
       const nx = await call(d.next, reviewing ? { tier, reviews_only: true } : { area, tier, tasks_only: true });
       if (nx.status === 'error') {
@@ -387,7 +394,7 @@ export async function runWorker(opts, deps = {}) {
     max_tasks: `task limit reached (${max_tasks})`,
     max_failures: `${max_failures} failures in a row`,
     claim_conflicts: '3 claim conflicts in a row',
-    budget_time: `${Math.max(0, Math.floor(minutesLeft()))} min left of the ${budget_min} min time budget, a task may need ${taskMin}`,
+    budget_time: `${Math.max(0, Math.round(minutesLeft()))} min left of the ${budget_min} min time budget, a task may need ${taskMin}`,
     budget_cost: `the cost budget of $${budget_usd} is used up ($${Math.round(spent * 100) / 100})`,
   }[stopped_reason];
   const summary = `Worker ${agent} stopped: ${reasonText}. Delivered: ${done.length}, failures: ${failed.length}, handoffs: ${handed.length}`;

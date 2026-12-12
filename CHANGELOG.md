@@ -6,7 +6,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Changed
-- `crew worker --budget-min` starts a new task only while its full timeout (`--task-timeout-min`, at most the budget) fits in what is left. Before, it started one with a minute left, and that task was cut off and counted as a failure; in a cloud session it could stay claimed after the session ended. The stop message says how many minutes were left and how many a task may need (#116).
+- `crew worker --budget-min` starts a new task only while its full timeout (`--task-timeout-min`, at most the budget) fits in what is left. Before, it started one with a minute left, and that task was cut off and counted as a failure; in a cloud session it could stay claimed after the session ended. The stop message says how many minutes were left and how many a task may need (#116). A budget no longer than the task timeout still runs its first task, with what is left of the budget, and `--budget-min` under 1 minute is `bad_input` (before, `0` silently meant no budget) (#118).
 
 ### Added
 - `crew pr open --summary "..."` writes the "What was done" section of the PR description, one bullet per line; on an open PR it replaces that section. When the section is still the placeholder, `crew pr open` ends with a warning that says how to fill it in (#114).
