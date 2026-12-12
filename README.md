@@ -502,9 +502,9 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). What prior art we studi
 - [x] **0.10**: the captain's console (`crew board`: kanban with drag and drop, task drawer, team, inbox, discovery, PRs, activity)
 - [x] **0.11**: `crew up --check` and a stop before the first write when `main` cannot be protected, `crew github setup` keeps a repo's own rules, [a pilot on one issue](docs/PILOT.md), the PRD approved by the captain for one exact revision (no approval by timeout)
 - [x] **0.12**: Antigravity as an agent host
-- [ ] **Next**: session locks per repo, resume after a renamed session, pre-release versions, live checks of the Codex and Claude headless wiring, `crew worker --budget`; then nightly checks, a review step before each release, adapters for Cursor and Gemini CLI, actions only a person may take
+- [x] **0.13–0.21**: see [`CHANGELOG.md`](CHANGELOG.md)
 
-The details, with why and when each item counts as done: [`docs/ROADMAP.md`](docs/ROADMAP.md).
+What is next, and why and when each item counts as done: [`docs/ROADMAP.md`](docs/ROADMAP.md). The list above stops at the big milestones; the roadmap is the one kept up to date.
 
 ## Developing the tool itself
 
