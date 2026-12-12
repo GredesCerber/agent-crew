@@ -202,6 +202,8 @@ export async function runWorker(opts, deps = {}) {
   let spent = 0;
   let costKnown = false;
   const minutesLeft = () => (budget_min ? budget_min - (d.now() - runStart) / 60_000 : Infinity);
+  // what a task may need: its timeout, or the whole budget when that is shorter (#116)
+  const taskMin = budget_min ? Math.min(task_timeout_min, budget_min) : task_timeout_min;
 
   const prevAgent = process.env.CREW_AGENT;
   const prevAgentId = process.env.CREW_AGENT_ID;
@@ -218,8 +220,9 @@ export async function runWorker(opts, deps = {}) {
 
   try {
     while (started < max_tasks) {
-      // a task is not started when the budget is used up: say how far the run got instead
-      if (budget_min && minutesLeft() < 1) { stopped_reason = 'budget_time'; break; }
+      // a task starts only when its full time fits in what is left of the budget: one started at the end is cut off,
+      // counts as a failure, and in a cloud session it can outlive the session while still claimed (#116)
+      if (budget_min && minutesLeft() < taskMin) { stopped_reason = 'budget_time'; break; }
       if (budget_usd && spent >= budget_usd) { stopped_reason = 'budget_cost'; break; }
       const nx = await call(d.next, reviewing ? { tier, reviews_only: true } : { area, tier, tasks_only: true });
       if (nx.status === 'error') {
@@ -384,7 +387,7 @@ export async function runWorker(opts, deps = {}) {
     max_tasks: `task limit reached (${max_tasks})`,
     max_failures: `${max_failures} failures in a row`,
     claim_conflicts: '3 claim conflicts in a row',
-    budget_time: `the time budget of ${budget_min} min is used up`,
+    budget_time: `${Math.max(0, Math.floor(minutesLeft()))} min left of the ${budget_min} min time budget, a task may need ${taskMin}`,
     budget_cost: `the cost budget of $${budget_usd} is used up ($${Math.round(spent * 100) / 100})`,
   }[stopped_reason];
   const summary = `Worker ${agent} stopped: ${reasonText}. Delivered: ${done.length}, failures: ${failed.length}, handoffs: ${handed.length}`;
@@ -394,7 +397,11 @@ export async function runWorker(opts, deps = {}) {
     max_tasks: [`crew worker --host ${host} — next batch`],
     max_failures: ['read the logs in .crew/logs/worker-*.log and the comments on the tasks', 'crew status'],
     claim_conflicts: ['crew status — who else is claiming tasks', 'tell the human'],
-    budget_time: [`crew worker --host ${host} --budget_min ${budget_min} — another run`, 'crew status'],
+    budget_time: [
+      `crew worker --host ${host} --budget-min ${budget_min} — another run`,
+      `tasks take less than ${taskMin} min? --task-timeout-min <minutes> fits more of them into the budget`,
+      'crew status',
+    ],
     budget_cost: [`crew worker --host ${host} --budget_usd ${budget_usd} — another run, if the spend is fine`, 'crew metrics'],
   }[stopped_reason];
   const bad = stopped_reason === 'max_failures' || stopped_reason === 'claim_conflicts';
@@ -413,7 +420,7 @@ export default {
     { name: 'max_tasks', type: 'number', description: 'maximum number of tasks to take (default 5)' },
     { name: 'max_failures', type: 'number', description: 'stop after N failures in a row (default 3)' },
     { name: 'task_timeout_min', type: 'number', description: 'kill the agent after N minutes on a task (default 60)' },
-    { name: 'budget_min', type: 'number', description: 'time budget for the whole run in minutes: no new task after it, and a task gets at most what is left' },
+    { name: 'budget_min', type: 'number', description: 'time budget for the whole run in minutes: a new task starts only while its full timeout (--task-timeout-min, at most the budget) fits in what is left' },
     { name: 'budget_usd', type: 'number', description: 'cost budget in dollars: stop once the tasks cost this much (only hosts that report a cost, e.g. claude)' },
     { name: 'station', type: 'string', enum: ['build', 'review'], description: 'which factory station this worker staffs: build takes tasks (default), review reviews PRs' },
     { name: 'wait', type: 'boolean', description: 'if the queue is empty — wait for new tasks (polls every 5 min)' },
