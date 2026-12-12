@@ -399,7 +399,7 @@ The loop: `crew task next` -> `crew task claim <id>` -> the agent starts in the 
 | `--max-failures` | 3 | stop after N failures in a row |
 | `--task-timeout-min` | 60 | kill the agent (the whole process tree) on a task |
 | `--wait` | off | empty queue: poll every 5 min instead of exiting |
-| `--budget-min` | none | time budget for the whole run: no new task after it, and a task gets at most what is left |
+| `--budget-min` | none | time budget for the whole run: a new task starts only while its full timeout (`--task-timeout-min`, at most the budget) fits in what is left |
 | `--budget-usd` | none | cost budget: stop once the tasks cost this much (Claude reports a cost; Codex does not) |
 | `--dry-run` | off | only show the task and the launch command |
 

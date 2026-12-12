@@ -239,19 +239,41 @@ test('spawnAgent: the prompt in stdin, output to a log, a kill on timeout', asyn
   assert.ok(missing.error);
 });
 
-test('worker budget: no new task after the time budget, and a task gets at most what is left', async () => {
-  const { deps, calls } = fakeBoard({ queue: [1, 2, 3] });
+/** A fake board whose every task takes `took` minutes on a fake clock. */
+function timedBoard(queue, took) {
+  const board = fakeBoard({ queue });
   let clock = 0;
-  deps.now = () => clock;
-  const spawn = deps.spawn;
-  deps.spawn = async (spec, o) => { const r = await spawn(spec, o); clock += 25 * 60_000; return r; }; // each task takes 25 min
-  const r = await runWorker({ host: 'fake', budget_min: 60 }, deps);
+  board.deps.now = () => clock;
+  const spawn = board.deps.spawn;
+  board.deps.spawn = async (spec, o) => { const r = await spawn(spec, o); clock += took * 60_000; return r; };
+  return board;
+}
+
+test('#116 worker budget: a task starts only while its full timeout fits in what is left', async () => {
+  const { deps, calls } = timedBoard([1, 2, 3, 4, 5], 15);
+  const r = await runWorker({ host: 'fake', budget_min: 60, task_timeout_min: 20 }, deps);
   assert.equal(r.artifacts.stopped_reason, 'budget_time');
-  assert.deepEqual(r.artifacts.done, [1, 2, 3], 'the third task started with 10 min left');
+  assert.deepEqual(r.artifacts.done, [1, 2, 3], 'started with 60, 45 and 30 min left; not with 15');
+  assert.deepEqual(calls.spawn.map((s) => s.timeoutMs), [20, 20, 20].map((m) => m * 60_000), 'every task gets its full timeout');
+  assert.equal(r.artifacts.elapsed_min, 45);
+  assert.match(r.summary, /15 min left of the 60 min time budget, a task may need 20/);
+  assert.ok(r.next_actions.some((a) => /--task-timeout-min/.test(a)), 'says how to fit shorter tasks');
+});
+
+test('#116 worker budget: a budget shorter than the task timeout runs one task with the whole budget', async () => {
+  const { deps, calls } = timedBoard([1, 2], 10);
+  const r = await runWorker({ host: 'fake', budget_min: 30 }, deps);
+  assert.equal(r.artifacts.stopped_reason, 'budget_time');
+  assert.deepEqual(r.artifacts.done, [1], 'no second task with 20 min left: it may need 30');
+  assert.equal(calls.spawn[0].timeoutMs, 30 * 60_000);
+});
+
+test('#116 worker budget: without --budget-min nothing changes', async () => {
+  const { deps, calls } = timedBoard([1, 2, 3], 50);
+  const r = await runWorker({ host: 'fake' }, deps);
+  assert.deepEqual(r.artifacts.done, [1, 2, 3]);
+  assert.equal(r.artifacts.stopped_reason, 'no_tasks');
   assert.equal(calls.spawn[0].timeoutMs, 60 * 60_000);
-  assert.equal(calls.spawn[2].timeoutMs, 10 * 60_000, 'capped by the remaining budget, not the 60 min task timeout');
-  assert.equal(r.artifacts.elapsed_min, 75);
-  assert.match(r.summary, /time budget of 60 min/);
 });
 
 test('worker budget: stop once the reported cost reaches the dollar budget; unknown cost stays null', async () => {
