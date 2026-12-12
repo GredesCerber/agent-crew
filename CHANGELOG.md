@@ -12,6 +12,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 - `crew pr open --summary "..."` writes the "What was done" section of the PR description, one bullet per line; on an open PR it replaces that section. When the section is still the placeholder, `crew pr open` ends with a warning that says how to fill it in (#114).
 
 ### Fixed
+- Onboarding docs that disagreed with each other or with the commands (#122): `docs/PILOT.md` no longer suggests a second session of the same host as the reviewer (it cannot approve) and offers solo mode instead; it lists every repository setting crew changes (merge methods, auto-merge, `CREW_HARNESS`, labels, the Actions policy), how to save them first and how to undo each. `docs/AGENT-SETUP.md` has the agent ask whether the repo is public or private instead of defaulting to public, and the captain's plan steps match what `crew kickoff --apply` requires (discovery, an approval of the exact PRD revision on GitHub, what to do on each refusal). The README roadmap points to `docs/ROADMAP.md` instead of a list that still called 0.13 features next.
 - `crew status` and `crew digest` no longer call a PR "approved, waiting for checks" when the project needs no review (`review.approvals: 0`) and nobody reviewed it: the line says "no review needed, waiting for checks" (#112).
 
 ## [0.21.1] — 2026-12-12
