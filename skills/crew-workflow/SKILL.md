@@ -28,7 +28,7 @@ In Codex (no `/loop`), within one turn: `crew task next --wait 20` (CLI, not MCP
 3. **Tests first.** Write failing tests for every criterion. LLMs and external APIs go through fixtures.
 4. **Implement.** Minimally, within your area and the contract.
 5. **Verify.** `crew check`. Red → read `error.cause_hint`, fix, repeat. Long task → `crew task heartbeat <id>` every ~30 minutes.
-6. **Submit.** UI task: `crew shots after --url <page> [--name <screen>]` for the same screens. Then `crew commit -m "feat: ..."` → `crew check` → `crew pr open` (the PR shows a Before / After table).
+6. **Submit.** UI task: `crew shots after --url <page> [--name <screen>]` for the same screens. Then `crew commit -m "feat: ..."` → `crew check` → `crew pr open --summary "<2–5 lines: what was done>"` (the PR shows a Before / After table).
 7. **Next.** `crew task next`.
 
 ## Captain (the `review` area in crew-team)

@@ -44,6 +44,29 @@ export function mainConflicts(root, sh = (args) => git(args, { cwd: root, allowF
   return r.stdout.split('\n').slice(1).map((s) => s.trim()).filter(Boolean);
 }
 
+/** What crew pr open leaves under "## What was done" until the agent writes a summary (#114). */
+export const SUMMARY_PLACEHOLDER = '_(the agent fills this in: 2–5 bullets)_';
+
+/** --summary as bullets: one per non-empty line, "- " added when missing; HTML comments escaped so it cannot forge crew markers. */
+export function summaryBullets(text) {
+  return String(text ?? '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean)
+    .map((s) => safeText(/^[-*] /.test(s) ? s : `- ${s}`)).join('\n');
+}
+
+/** The body with `bullets` as the whole "## What was done" section (up to the next "## " heading); appended when there is none. */
+export function withSummary(body, bullets) {
+  const text = String(body ?? '');
+  if (!bullets) return text;
+  const section = /^## What was done[ \t]*\r?\n[\s\S]*?(?=^## |(?![\s\S]))/m;
+  if (!section.test(text)) return `${text.trimEnd()}\n\n## What was done\n${bullets}\n`;
+  return text.replace(section, () => `## What was done\n${bullets}\n\n`);
+}
+
+/** The PR body still has the placeholder: nobody wrote what was done. */
+export const summaryMissing = (body) => String(body ?? '').includes(SUMMARY_PLACEHOLDER);
+
+const SUMMARY_HINT = 'write what was done in the PR description: crew pr open --summary "<2–5 lines, one bullet each>" (on an open PR it only replaces that section of the description)';
+
 /** The task of a task branch; one definition with crew-guard, which reads it for a PR made outside crew (#80). */
 export function issueFromBranch(branch) {
   return taskOfBranch(branch);
@@ -127,8 +150,11 @@ export const prOpen = {
   name: 'pr open',
   summary: 'Open a PR for the current task (only after a green crew check)',
   usesCwd: true,
-  args: [{ name: 'draft', type: 'boolean', description: 'draft PR' }],
-  run({ draft, cwd }) {
+  args: [
+    { name: 'draft', type: 'boolean', description: 'draft PR' },
+    { name: 'summary', type: 'string', description: 'what was done, for the PR description: one line per bullet, in English' },
+  ],
+  run({ draft, summary, cwd }) {
     const { root } = loadConfig(cwd);
     const branch = currentBranch(root);
     const id = issueFromBranch(branch);
@@ -202,17 +228,20 @@ export const prOpen = {
       // Re-stamp the crew version (crew guard fails PRs made with a crew older than the repo pins).
       const stamp = `<!-- crew:pr version=${LOCAL_VERSION} -->`;
       const oldBody = String(existing.body ?? '');
-      const newBody = /<!-- crew:pr version=[^>]*-->/.test(oldBody) ? oldBody.replace(/<!-- crew:pr version=[^>]*-->/, stamp) : `${oldBody.trimEnd()}\n${stamp}\n`;
+      const stamped = /<!-- crew:pr version=[^>]*-->/.test(oldBody) ? oldBody.replace(/<!-- crew:pr version=[^>]*-->/, stamp) : `${oldBody.trimEnd()}\n${stamp}\n`;
+      const newBody = withSummary(stamped, summaryBullets(summary));
       const restamp = newBody !== oldBody ? gh(['pr', 'edit', String(existing.number), '--body-file', '-'], { cwd: root, allowFail: true, input: newBody }) : { code: 0 };
       setStatus(id, 'review', { from: ['claimed', 'blocked'] });
       // a failed re-stamp leaves the outdated_crew advisory on the PR although everything else worked: say so
-      const stampNote = restamp.code === 0 ? [] : [`the crew version stamp of PR #${existing.number} was not updated (${(restamp.stderr || restamp.stdout || 'gh pr edit failed').split('\n')[0]}): run crew pr open again; if crew-guard says outdated_crew, tell the human`];
-      return ok(`PR updated: ${existing.url} (commit ${sha.slice(0, 7)}) — a new review of this commit is needed`, {
-        status: stampNote.length ? 'warning' : 'success',
-        artifacts: { pr: existing.url, issue: id, branch, updated: true, sha, stamped: restamp.code === 0 },
-        next_actions: [...stampNote, `reviewer: crew pr review ${existing.number} --verdict approve|changes (old approvals do not apply to the new commit)`, 'crew task next'],
+      const stampNote = restamp.code === 0 ? [] : [`the description of PR #${existing.number} (crew version stamp, summary) was not updated (${(restamp.stderr || restamp.stdout || 'gh pr edit failed').split('\n')[0]}): run crew pr open again; if crew-guard says outdated_crew, tell the human`];
+      const noSummary = summaryMissing(restamp.code === 0 ? newBody : oldBody);
+      return ok(`PR updated: ${existing.url} (commit ${sha.slice(0, 7)}) — a new review of this commit is needed${noSummary ? '; "What was done" is still empty' : ''}`, {
+        status: stampNote.length || noSummary ? 'warning' : 'success',
+        artifacts: { pr: existing.url, issue: id, branch, updated: true, sha, stamped: restamp.code === 0, summary: !noSummary },
+        next_actions: [...(noSummary ? [SUMMARY_HINT] : []), ...stampNote, `reviewer: crew pr review ${existing.number} --verdict approve|changes (old approvals do not apply to the new commit)`, 'crew task next'],
       });
     }
+    const bullets = summaryBullets(summary);
     const body = [
       `Closes #${id}`,
       '',
@@ -220,7 +249,7 @@ export const prOpen = {
       `<!-- crew:pr version=${LOCAL_VERSION} -->`,
       '',
       '## What was done',
-      '_(the agent fills this in: 2–5 bullets)_',
+      bullets || SUMMARY_PLACEHOLDER,
       '',
       '## Checks',
       checkLine({ outcome, results: lc.results, uncovered: lc.uncovered }, sha),
@@ -266,10 +295,11 @@ export const prOpen = {
     const rp = reviewPolicy(config);
     const need = policy.risk === 'high' ? rp.approvals_high : rp.approvals;
     const who = rp.require === 'other-vendor' ? `an agent from another vendor (not ${vendor})` : `another agent (not ${agent})`;
-    return ok(`PR opened: ${url} (${merge})`, {
-      status,
-      artifacts: { pr: url, issue: id, branch, risk: policy.risk, auto_merge: policy.auto && status === 'success', reviews_needed: need },
+    return ok(`PR opened: ${url} (${merge})${bullets ? '' : '; "What was done" is still empty'}`, {
+      status: bullets ? status : 'warning',
+      artifacts: { pr: url, issue: id, branch, risk: policy.risk, auto_merge: policy.auto && status === 'success', reviews_needed: need, summary: Boolean(bullets) },
       next_actions: [
+        ...(bullets ? [] : [SUMMARY_HINT]),
         `review: ${who}, approvals needed — ${need}${policy.risk === 'high' ? ' (one of them is a security review)' : ''}: skill crew-review → crew pr review <n> --verdict approve|changes`,
         ...(noShots ? [`UI files changed (${ui.slice(0, 3).join(', ')}${ui.length > 3 ? ', …' : ''}) but there are no before/after screenshots: crew shots after --url <page>, crew commit, crew pr open (and next time crew shots before at the start of the task)`] : []),
         ...(status === 'warning' ? ['do not merge yourself: crew task next hands out the merge (kind: merge) when review and crew-guard are green; for the human — main protection: a public repo or GitHub Pro, then crew github setup --apply'] : []),

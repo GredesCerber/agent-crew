@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Added
+- `crew pr open --summary "..."` writes the "What was done" section of the PR description, one bullet per line; on an open PR it replaces that section. When the section is still the placeholder, `crew pr open` ends with a warning that says how to fill it in (#114).
+
 ### Fixed
 - `crew status` and `crew digest` no longer call a PR "approved, waiting for checks" when the project needs no review (`review.approvals: 0`) and nobody reviewed it: the line says "no review needed, waiting for checks" (#112).
 
