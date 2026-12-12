@@ -70,7 +70,7 @@ test('unfinished work: my pinned worktree, still claimed by me, no PR yet -> res
 
   // the session came back under a new name (claude@pc#2 -> claude@pc): its own work is found and taken over
   const renamed = { ...io, pin: (p) => ({ '/r-wt-5': 'claude@pc#2' })[p], issue: () => claimedBy('claude@pc#2') };
-  assert.deepEqual(unfinishedWork('/r', 'claude@pc', { ...renamed, live: () => ['claude@pc'] }), [{ path: '/r-wt-5', branch: 'crew/5-form', id: 5, ahead: 3, adopt_from: 'claude@pc#2' }]);
+  assert.deepEqual(unfinishedWork('/r', 'claude@pc', { ...renamed, live: () => ['claude@pc'] }), [{ path: '/r-wt-5', branch: 'crew/5-form', id: 5, ahead: 3, adopt_from: 'claude@pc#2', adopt_at: '2026-11-14T10:00:00Z' }]);
   // but never a sibling that is still running, and never another agent's
   assert.deepEqual(unfinishedWork('/r', 'claude@pc', { ...renamed, live: () => ['claude@pc', 'claude@pc#2'] }), [], 'a live sibling keeps its task');
   assert.deepEqual(unfinishedWork('/r', 'claude@pc', { ...renamed, pin: () => 'codex@pc', issue: () => claimedBy('codex@pc'), live: () => [] }), [], 'another vendor');

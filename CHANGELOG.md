@@ -12,6 +12,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 - `crew pr open --summary "..."` writes the "What was done" section of the PR description, one bullet per line; on an open PR it replaces that section. When the section is still the placeholder, `crew pr open` ends with a warning that says how to fill it in (#114).
 
 ### Fixed
+- Two agents could both win the takeover of a stale lease: the second one's release, written from the same old read, also cleared the first one's new claim. A release crew writes now names the lease it clears (`of=<agent> lease=<claim at>`), and it applies only while that lease holds the task; a release without `lease` (older crew, `crew board`) clears any owner as before. `crew task claim` succeeds only when the re-read shows its own claim as the owner (a claim that does not show up is withdrawn), and `crew task release` / `crew task sweep` leave a task alone, label and assignee included, when someone claimed it after they read it. **Upgrading:** update the crew that runs `crew task sweep` in CI together with the agents' crew; an older crew reads the new markers the old way (#120).
 - `crew status` and `crew digest` no longer call a PR "approved, waiting for checks" when the project needs no review (`review.approvals: 0`) and nobody reviewed it: the line says "no review needed, waiting for checks" (#112).
 
 ## [0.21.1] — 2026-12-12

@@ -153,16 +153,31 @@ export function loadDependencies(j = ghJson, opts) {
   return { waiting, states };
 }
 
-/** Who currently owns the task: the first claim after the last release. */
+/**
+ * The fields that bind a release to one lease (#120): the agent and the `at` of the claim it clears. A lease is
+ * (agent, at) of its claim marker. Without them (no owner was read, or the claim has no `at`) the release is unbound.
+ */
+export const leaseOf = (owner) => (owner?.agent && owner?.at ? { of: owner.agent, lease: owner.at } : {});
+
+/**
+ * Who currently owns the task: the first claim after the last release that applied. A bound release (of + lease)
+ * applies only while the lease it names is the owner, so a release written from an old read cannot clear a claim
+ * made since (#120: two agents both won the takeover of a stale lease). An unbound release (older crew, crew board,
+ * a hand-written marker) clears any owner, as before.
+ */
 export function currentOwner(comments) {
   const ms = parseMarkers(comments);
   let owner = null;
   for (const m of ms) {
-    if (m.kind === 'release') owner = null;
-    else if (m.kind === 'claim' && !owner) owner = m;
+    if (m.kind === 'release') {
+      if (!(m.of && m.lease) || (owner && owner.agent === m.of && owner.at === m.lease)) owner = null;
+    } else if (m.kind === 'claim' && !owner) owner = m;
   }
   return owner;
 }
+
+/** The claim (agent, at) is the current owner. */
+export const ownsLease = (owner, agent, at) => !!owner && owner.agent === agent && owner.at === at;
 
 const markerTime = (m) => m?.createdAt ?? m?.at ?? null;
 
