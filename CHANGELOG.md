@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Fixed
+- `crew status` and `crew digest` no longer call a PR "approved, waiting for checks" when the project needs no review (`review.approvals: 0`) and nobody reviewed it: the line says "no review needed, waiting for checks" (#112).
+
 ## [0.21.1] — 2026-12-12
 
 0.21.0 was staged on npm but never approved, so it cannot be installed: 0.21.1 is the first release with everything listed under 0.21.0, plus the fixes below.
