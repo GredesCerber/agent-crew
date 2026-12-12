@@ -47,7 +47,7 @@ Take the parameters from the human's message. If something is missing, ask once 
 - `--repo <owner>/<name>`: the new product repo.
 - `--stack web-node | web-fastapi`: the stack (React + Node.js or React + FastAPI).
 - `--invite alice,bob`: GitHub logins of the members.
-- `--public`: a public repo. On the free GitHub plan a private repo cannot have branch protection: `crew up` checks the plan first and stops with `preflight` before it writes anything. Unless the human says otherwise, use a public repo (or they need GitHub Pro/Team, or say `--no_protection` knowingly).
+- Public or private: **always ask the human, never assume** (a brief can be confidential). `--public`: anyone can read the code, the issues, the brief and the PRD; `main` can be protected on any plan. Without it the repo is private: only members see it, but on the free GitHub plan `main` cannot be protected, so `crew up` checks the plan first and stops with `preflight` before it writes anything. A private repo then needs GitHub Pro/Team, or `--no_protection`, which the human says knowingly (PR rules and checks then bind nobody).
 - `--hosts claude,codex`: agent hosts (default `claude,codex`).
 - The captain rule: **ask the human (the repo owner) before running `crew up`**, in their language. The captain (whoever runs `crew up`) is the only one who plans, accepts or rejects ideas and gets questions that need a human. Ask: may someone else act as captain when the captain or their agent is away (for example, out of usage)?
   - No → `--handover off` (the default): those things wait for the captain.
@@ -60,7 +60,7 @@ Take the parameters from the human's message. If something is missing, ask once 
 Run from the folder **in which** the project should be created. First the same command with `--check`: it reads the plan, rights and tools and changes nothing. Show its `blockers` to the human if there are any.
 
 ```bash
-crew up <folder> --repo <owner>/<name> --stack web-node --invite alice,bob --public --check
+crew up <folder> --repo <owner>/<name> --stack web-node --invite alice,bob --public --check   # --public only if the human chose it
 crew up <folder> --repo <owner>/<name> --stack web-node --invite alice,bob --public
 ```
 
@@ -83,10 +83,11 @@ Then:
 
 Only the **captain** plans: `crew up` wrote their login to `crew.config.json -> captain`, and `crew kickoff --apply` refuses for anyone else. In a new session in the project folder (branch `main`), send the "Plan" message from the end of this file together with the brief. The agent then:
 1. puts the brief into `docs/brief.md` and analyzes it (skill `crew-brief-analysis`, including the "Stack" section);
-2. writes `docs/prd.md` (skill `crew-kickoff`) with a `crew-team` block: who owns which area, and the captain as `review`;
-3. shows the plan (`crew kickoff`) and waits for "approved";
-4. runs `crew kickoff --apply`: tasks are assigned to the area owners and the plan is pushed to main;
-5. works the loop: `/loop 10m Work the crew-workflow loop`. Reviews and merges reach the captain first.
+2. runs discovery, because a team project made by `crew up` starts in the discovery phase: the open questions of the brief become research tasks (`crew discover plan --apply`, skill `crew-discovery`), and `crew discover status` lists what is left (open research tasks, open questions, unchecked exit criteria in `docs/discovery.md`, no dated entry in `docs/decisions.md`). A solo project (`--solo`) has no discovery phase: skip this step;
+3. writes `docs/prd.md` (skill `crew-kickoff`) with a `crew-team` block: who owns which area, and the captain as `review`; checks it with `crew task lint` and merges it to main through a PR;
+4. shows the plan (`crew kickoff`, a dry run) and asks the captain to **approve this exact revision of the PRD on GitHub**: on `crew board` → Discovery → "Approve the plan", or with the comment `crew kickoff` names. An "approved" in the chat is not enough, the agent never writes the approval itself, and any later edit of the PRD needs a new one;
+5. runs `crew kickoff --apply`: tasks are assigned to the area owners and the phase becomes `build`. If it refuses: `plan_not_approved` → step 4; `discovery_not_done` → finish what `crew discover status` lists, or, only if the captain decides to plan without it, `crew kickoff --apply --skip_discovery` (say so in the plan); `not_main` → switch to `main`;
+6. works the loop: `/loop 10m Work the crew-workflow loop`. Reviews and merges reach the captain first.
 
 ## Member: join the project
 
@@ -139,11 +140,11 @@ Copy into a Claude Code or Codex chat and fill in your values. You can write to 
 
 **Captain:**
 
-> Set up our agent-crew. If the `crew` command is missing, install it with `npm install -g @gredescerber/agent-crew`. Then read the `docs/AGENT-SETUP.md` of that package (or fetch it from github.com/GredesCerber/agent-crew) and do step 0 and the "Captain" section. Parameters: repo `<owner>/<name>`, public, stack `web-node`, members `<alice>,<bob>`. Create the project in the current folder. Do not type passwords: tell me what you need from me as a list.
+> Set up our agent-crew. If the `crew` command is missing, install it with `npm install -g @gredescerber/agent-crew`. Then read the `docs/AGENT-SETUP.md` of that package (or fetch it from github.com/GredesCerber/agent-crew) and do step 0 and the "Captain" section. Parameters: repo `<owner>/<name>`, `<public or private>`, stack `web-node`, members `<alice>,<bob>`. Create the project in the current folder. Do not type passwords: tell me what you need from me as a list.
 
 **Plan (captain, after everyone has joined):**
 
-> You are the captain. Put the brief below into `docs/brief.md`, analyze it with the crew-brief-analysis skill (including the "Stack" section), then use the crew-kickoff skill to write `docs/prd.md` with a crew-team block: take the members from `gh api repos/{owner}/{repo}/collaborators`; roles: `<me>` is backend and review, `<alice>` is frontend, `<bob>` is design and research. Show the plan (`crew kickoff`) and wait for my "approved". After that run `crew kickoff --apply` and work the loop: `/loop 10m Work the crew-workflow loop`. Do not type passwords.
+> You are the captain. Put the brief below into `docs/brief.md`, analyze it with the crew-brief-analysis skill (including the "Stack" section), then use the crew-kickoff skill to write `docs/prd.md` with a crew-team block: take the members from `gh api repos/{owner}/{repo}/collaborators`; roles: `<me>` is backend and review, `<alice>` is frontend, `<bob>` is design and research. Run discovery first if the project is in the discovery phase. Show the plan (`crew kickoff`) and wait until I approve that PRD revision on GitHub (crew board → Discovery → "Approve the plan"); never write the approval yourself. After that run `crew kickoff --apply` and work the loop: `/loop 10m Work the crew-workflow loop`. Do not type passwords.
 >
 > <brief>
 
