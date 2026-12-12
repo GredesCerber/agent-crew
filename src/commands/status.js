@@ -22,7 +22,7 @@ export function prLines(prs, { config, now = Date.now() } = {}) {
       : x.kind === 'merge'
         ? x.human ? `PR #${x.number} ${x.title} — ready (${x.risk}, solo): the person reads and merges it, not an agent` : `PR #${x.number} ${x.title} — ready (${x.risk}): merge it (gh pr merge ${x.number} --merge --delete-branch${x.sha ? ` --match-head-commit ${x.sha}` : ''})`
         : x.kind === 'checks'
-          ? `PR #${x.number} ${x.title} — approved, waiting for checks`
+          ? `PR #${x.number} ${x.title} — ${x.need === 0 ? 'no review needed' : 'approved'}, waiting for checks`
         : `PR #${x.number} ${x.title} — waiting for review ${x.age} min (${x.have}/${x.need})${x.age > 30 ? ' ⚠' : ''}`);
 }
 

@@ -107,7 +107,8 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
       const human = !!config.solo && risk === 'high';
       if (manual && checks.check === 'success' && checks.guard === 'success') out.push({ kind: 'merge', number: pr.number, title: pr.title, risk, age, sha: pr.headRefOid, reviewable: false, ...(human ? { human } : {}) });
       // approved, checks still running (or auto-merge pending): nobody has to act, but humans should see it
-      else if (checks.check !== 'success' || checks.guard !== 'success') out.push({ kind: 'checks', number: pr.number, title: pr.title, risk, age, reviewable: false });
+      // need: 0 means no review was required at all, so the views must not call the PR approved (#112)
+      else if (checks.check !== 'success' || checks.guard !== 'success') out.push({ kind: 'checks', number: pr.number, title: pr.title, risk, age, need, have: rs.approvals.length, reviewable: false });
       continue;
     }
     const sha7 = String(pr.headRefOid ?? '').slice(0, 7);

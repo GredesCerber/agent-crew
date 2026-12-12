@@ -57,7 +57,7 @@ export function digestModel({ issues = [], prs = [], prs_error = null, questions
   const prLines = prQueue(prs, { me: 'crew-digest', login: null, reviewers: [], config, now }).map((x) =>
     x.kind === 'fix' ? `#${x.number} ${x.title}: waits for its author (${x.reason})`
       : x.kind === 'merge' ? `#${x.number} ${x.title}: ready to merge${x.human ? ' (risk:high in solo: a person reads and merges it)' : ''}`
-        : x.kind === 'checks' ? `#${x.number} ${x.title}: approved, waiting for checks`
+        : x.kind === 'checks' ? `#${x.number} ${x.title}: ${x.need === 0 ? 'no review needed' : 'approved'}, waiting for checks`
           : `#${x.number} ${x.title}: waits for review ${x.age} min${x.age > reviewWait ? ' (slow)' : ''}`);
   const unanswered = questions.filter((q) => !names(q.labels).includes(HUMAN_LABEL))
     .map((q) => `#${q.number} ${q.title} (to ${who(q)}, ${minsSince(now, q.createdAt ?? q.updatedAt)} min)`);
