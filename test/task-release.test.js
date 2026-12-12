@@ -22,7 +22,8 @@ function fixture(full, me = 'github-actions') {
     deps: {
       me,
       view: (id) => { assert.equal(id, 12); reads++; return full; },
-      post: (id, body) => writes.push({ kind: 'comment', id, body }),
+      // the posted comment lands on the issue, as on GitHub: the re-read after a bound release sees it (#120)
+      post: (id, body) => { writes.push({ kind: 'comment', id, body }); full.comments = [...(full.comments ?? []), { body }]; },
       updateStatus: (id, state, opts) => writes.push({ kind: 'status', id, state, opts }),
       execute: (cmd, args, opts) => { writes.push({ kind: 'exec', cmd, args, opts }); return { code: 0 }; },
     },
@@ -33,14 +34,14 @@ test('M7: force-release from sweep removes alice, not github-actions/@me', () =>
   const f = fixture(issue());
   const r = releaseTask({ id: 12, force: true, note: 'lease expired' }, f.deps);
   assert.equal(r.status, 'success');
-  assert.equal(f.reads, 1);
+  assert.equal(f.reads, 2, 'one read before, one after the bound release');
   const e = f.writes.find((w) => w.kind === 'exec');
   assert.equal(e.cmd, 'gh');
   assert.deepEqual(e.args, ['issue', 'edit', '12', '--remove-assignee', 'alice']);
   assert.ok(!e.args.includes('@me') && !e.args.includes('github-actions'));
   assert.deepEqual(e.opts, { allowFail: true });
   assert.equal(f.writes.find((w) => w.kind === 'status').state, 'ready');
-  assert.match(f.writes.find((w) => w.kind === 'comment').body, /crew:release agent=github-actions/);
+  assert.match(f.writes.find((w) => w.kind === 'comment').body, /crew:release agent=github-actions at=\S+ of=claude@alice lease=2026-11-08T10:00:00Z/);
   assert.equal(findCommand(['task', 'release']).run, releaseTask);
 });
 

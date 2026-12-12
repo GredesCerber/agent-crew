@@ -9,7 +9,7 @@ import { loadConfig, agentId } from '../core/config.js';
 import {
   listIssues, viewIssue, setStatus, comment, marker, currentOwner, parseMarkers, ownerState, safeText,
   labelValue, tierAllows, slugify, isStale, pauseIssues, PAUSE_LABEL, STATUS, TIERS,
-  afterIssues, decidePromotions, cancelledText, loadDependencies, claimGate, blockedNote,
+  afterIssues, decidePromotions, cancelledText, loadDependencies, claimGate, blockedNote, leaseOf, ownsLease,
 } from '../core/issues.js';
 import { staleReviews, linksTo } from '../core/stale-review.js';
 import { prQueue, taskOrder, readOpenPrs, prsUnreadLine } from '../core/queue.js';
@@ -409,15 +409,22 @@ const claim = {
     }
     if (prev.owner) {
       const why = prev.owner.agent === me ? 'my previous claim' : `the lease of ${prev.owner.agent} went stale`;
-      comment(id, `${marker('release', { agent: me, at: new Date().toISOString(), of: prev.owner.agent })}\n↩️ Cleared a dangling claim (${why}).`);
+      // bound to the lease read above (#120): if another agent took the task over in the meantime, this release is ignored
+      comment(id, `${marker('release', { agent: me, at: new Date().toISOString(), ...leaseOf(prev.owner) })}\n↩️ Cleared a dangling claim (${why}).`);
     }
     const at = new Date().toISOString();
     comment(id, `${marker('claim', { agent: me, at })}\n🤖 Claimed the task: \`${me}\`. Lease ${config.lease_minutes} min — extended by \`crew check\`, \`crew commit\` and \`crew task heartbeat\`.`);
-    // Race protection: the first claim after the last release wins.
-    const owner = currentOwner(viewIssue(id).comments);
-    if (owner && (owner.agent !== me || owner.at !== at)) {
-      return fail('claim_conflict', `#${id} is already claimed by ${owner.agent}`, {
-        cause_hint: 'two agents claimed the task at the same time, the first one won',
+    // Race protection: the first claim after the last release wins, and only a re-read that shows THIS claim as the
+    // owner is a success (#120). GitHub may not list a comment the moment it is posted: one more read before giving up.
+    let owner = currentOwner(viewIssue(id).comments);
+    if (!ownsLease(owner, me, at)) owner = currentOwner(viewIssue(id).comments);
+    if (!ownsLease(owner, me, at)) {
+      // No owner, or still the stale one I released: the read lags, and my claim may show up later and hold the task.
+      // A release bound to my own claim frees it either way and cannot clear anyone else's.
+      const lagging = !owner || (prev.owner && ownsLease(owner, prev.owner.agent, prev.owner.at));
+      if (lagging) comment(id, `${marker('release', { agent: me, at: new Date().toISOString(), of: me, lease: at })}\n↩️ Withdrew my claim: it did not show up as the owner.`);
+      return fail('claim_conflict', lagging ? `#${id}: the claim did not show up as the owner, withdrawn` : `#${id} is already claimed by ${owner.agent}`, {
+        cause_hint: lagging ? 'the claim was not visible on two re-reads, or someone released the task at once' : 'two agents claimed the task at the same time, the first one won',
         retry: 'crew task next',
         stop_when: '3 conflicts in a row',
       });
@@ -434,7 +441,7 @@ const claim = {
     } catch (e) {
       // Rollback: the task must not stay stuck in claimed until sweep (~45 min).
       // a blocked task goes back to blocked, not into the queue: the claim failed, the cause was not looked at
-      comment(id, `${marker('release', { agent: me, at: new Date().toISOString() })}\n↩️ Could not prepare the branch/worktree; the task ${st === 'blocked' ? 'stays blocked' : 'was returned to the queue'}.`);
+      comment(id, `${marker('release', { agent: me, at: new Date().toISOString(), of: me, lease: at })}\n↩️ Could not prepare the branch/worktree; the task ${st === 'blocked' ? 'stays blocked' : 'was returned to the queue'}.`);
       setStatus(id, st, { from: ['claimed'] });
       run('gh', ['issue', 'edit', String(id), '--remove-assignee', '@me'], { allowFail: true });
       return fail('workspace_failed', `Could not prepare a working copy for #${id}`, {
@@ -592,16 +599,35 @@ const samePath = (a, b) => {
   return process.platform === 'win32' ? norm(a).toLowerCase() === norm(b).toLowerCase() : norm(a) === norm(b);
 };
 
-/** Return to the queue; dependencies are injected in tests, with no GitHub calls. */
-export function releaseTask({ id, note = '', force = false }, {
+/**
+ * Return to the queue; dependencies are injected in tests, with no GitHub calls.
+ * expect: the lease { agent, at } the caller saw (sweep): when the task has another owner now, nothing is released.
+ * The release is bound to the owner read here (#120), and the labels change only once the re-read shows it applied:
+ * a claim posted in between keeps the task, its label and its assignee.
+ */
+export function releaseTask({ id, note = '', force = false, expect = null }, {
   me = agentId(), view = viewIssue, post = comment, updateStatus = setStatus, execute = run,
 } = {}) {
   const issue = view(id);
-  if (!force) {
-    const owner = currentOwner(issue?.comments ?? []);
-    if (owner && owner.agent !== me) return notOwner(id, owner.agent, me, `crew task release ${id}`);
+  const owner = currentOwner(issue?.comments ?? []);
+  if (!force && owner && owner.agent !== me) return notOwner(id, owner.agent, me, `crew task release ${id}`);
+  const changed = (now) => warn(`#${id} was not released: ${now.agent} holds it now (claimed ${now.at ?? '?'})`, {
+    artifacts: { issue: id, owner: now.agent, released: false },
+    next_actions: [`crew status — #${id} has a new lease; nothing to do unless that one goes stale too`],
+  });
+  if (expect && !ownsLease(owner, expect.agent, expect.at)) {
+    return owner ? changed(owner) : ok(`#${id}: the lease is already free`, { artifacts: { issue: id, released: false } });
   }
-  post(id, `${marker('release', { agent: me, at: new Date().toISOString() })}\n↩️ The task was returned to the queue. ${safeText(note)}`);
+  const bound = leaseOf(owner);
+  post(id, `${marker('release', { agent: me, at: new Date().toISOString(), ...bound })}\n↩️ The task was returned to the queue. ${safeText(note)}`);
+  if (bound.lease) {
+    // the lease just released still showing is a read that does not list the release yet: read once more; if it still
+    // lags, the release is posted and will apply, so the labels follow it
+    const same = (o) => ownsLease(o, owner.agent, owner.at);
+    let now = currentOwner(view(id)?.comments ?? []);
+    if (same(now)) now = currentOwner(view(id)?.comments ?? []);
+    if (now && !same(now)) return changed(now);
+  }
   updateStatus(id, 'ready', { from: ['claimed', 'blocked'] });
   // @me in sweep is the Actions bot. The task is free again: we remove its actual assignees.
   const assignees = (issue?.assignees ?? []).map((a) => a.login).filter(Boolean);
@@ -714,6 +740,7 @@ const sweep = {
     let openPrs;
     const openRead = () => (openPrs === undefined ? (openPrs = read(['pr', 'list', '--state', 'open', '--limit', String(SWEEP_PRS), '--json', 'number,body,headRefName'])) : openPrs);
     const stale = [];
+    const seenOwner = new Map(); // #120: the lease each stale task had when it was read; only that one is released
     for (const i of list({ label: 'status:claimed' })) {
       const full = view(i.number);
       // Activity is counted only from owner markers (and pushes to the task branch):
@@ -721,7 +748,10 @@ const sweep = {
       // Without a claim marker (label set by hand) — by the issue updatedAt.
       const st = ownerState(full.comments ?? [], { lastCommitAt: lastAt(i.number), now, leaseMinutes: config.lease_minutes });
       const verdict = st.owner ? st.stale : isStaleNoOwner(full, lastAt(i.number), now, config.lease_minutes);
-      if (verdict) stale.push(i.number);
+      if (verdict) {
+        stale.push(i.number);
+        if (st.owner?.at) seenOwner.set(i.number, { agent: st.owner.agent, at: st.owner.at });
+      }
     }
     // #96: a task with an open linked PR (reopened after the move below) is not released; an unreadable list releases nothing
     const notChecked = [];
@@ -731,7 +761,15 @@ const sweep = {
       if (open === null) { released = []; notChecked.push('claimed tasks not released: could not read PRs'); }
       else released = stale.filter((n) => !open.some((p) => linksTo(p, n)));
     }
-    if (!dry_run) for (const n of released) (deps.release ?? release.run)({ id: n, force: true, note: `lease expired (> ${config.lease_minutes} min without activity)` });
+    // #120: a task claimed again after it was read is not released; it is not counted as returned either
+    const kept = [];
+    if (!dry_run) {
+      for (const n of released) {
+        const r = (deps.release ?? release.run)({ id: n, force: true, expect: seenOwner.get(n) ?? null, note: `lease expired (> ${config.lease_minutes} min without activity)` });
+        if (r?.artifacts?.released === false) kept.push(n);
+      }
+      released = released.filter((n) => !kept.includes(n));
+    }
     // #96: review -> claimed only on positive evidence: the PR was closed unmerged, and nothing else is open or merged
     const reviewIssues = list({ label: 'status:review' });
     let back = [];
@@ -754,7 +792,8 @@ const sweep = {
     const promoted = pr.artifacts?.promoted ?? [];
     const summary = [
       released.length ? `Expired leases: ${released.length}${dry_run ? ' (dry run)' : ', returned'}` : 'No expired leases',
-      stale.length > released.length && !notChecked.length ? `${stale.length - released.length} expired but has an open PR, kept` : null,
+      stale.length > released.length + kept.length && !notChecked.length ? `${stale.length - released.length - kept.length} expired but has an open PR, kept` : null,
+      kept.length ? `claimed again since it was read, kept: ${kept.map((n) => `#${n}`).join(', ')}` : null,
       back.length ? `review back to claimed: ${back.map((b) => `#${b.number}`).join(', ')}${dry_run ? ' (dry run)' : ''}` : null,
       ...notChecked,
       promoted.length ? `to ready: ${promoted.map((n) => `#${n}`).join(', ')}` : null,
@@ -826,9 +865,10 @@ export function unfinishedWork(root, me, {
     if (heads.has(w.branch)) continue;
     let i = null;
     try { i = issue(w.id); } catch { continue; } // the issue was deleted or moved, or gh failed: not a reason to break task next
-    if (!i || i.state === 'CLOSED' || labelValue(i, 'status') !== 'claimed' || currentOwner(i.comments ?? [])?.agent !== w.pinned) continue;
+    const owner = i && currentOwner(i.comments ?? []);
+    if (!i || i.state === 'CLOSED' || labelValue(i, 'status') !== 'claimed' || owner?.agent !== w.pinned) continue;
     const { pinned, ...rest } = w;
-    out.push({ ...rest, ahead: ahead(w.path), adopt_from: pinned === me ? null : pinned });
+    out.push({ ...rest, ahead: ahead(w.path), adopt_from: pinned === me ? null : pinned, ...(pinned !== me && owner.at ? { adopt_at: owner.at } : {}) });
   }
   return out;
 }
@@ -839,7 +879,8 @@ export function unfinishedWork(root, me, {
  */
 export function adoptTask(u, me, { post = (id, body) => comment(id, body), pinTo = pinId, now = () => new Date().toISOString() } = {}) {
   const at = now();
-  const body = `${marker('release', { agent: me, at, of: u.adopt_from })}\n${marker('claim', { agent: me, at })}\n🔁 \`${me}\` continues its own task: the session \`${u.adopt_from}\` on this machine ended (same agent, the session got a new name).`;
+  // bound to the adopted lease when it is known (#120): if someone took the task meanwhile, the release is ignored
+  const body = `${marker('release', { agent: me, at, of: u.adopt_from, ...(u.adopt_at ? { lease: u.adopt_at } : {}) })}\n${marker('claim', { agent: me, at })}\n🔁 \`${me}\` continues its own task: the session \`${u.adopt_from}\` on this machine ended (same agent, the session got a new name).`;
   post(u.id, body);
   pinTo(u.path, me);
   return body;
