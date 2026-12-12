@@ -2,7 +2,7 @@
 // the sweep job posts it to one pinned issue every 15 minutes, so no agent session has to poll the repo.
 import { reviewWithoutPr } from './stale-review.js';
 import { labelValue, ownerState, holderText, decidePromotions, cancelledText } from './issues.js';
-import { prQueue, OPEN_PRS_LIMIT } from './queue.js';
+import { prQueue, OPEN_PRS_LIMIT, unlabeledText } from './queue.js';
 import { questionMeta, HUMAN_LABEL, QUESTION_LABEL } from './questions.js';
 import { IDEA_LABEL, ideaMeta } from './ideas.js';
 import { RESEARCH_LABEL, budgetOf, phaseOf } from './discovery.js';
@@ -54,11 +54,11 @@ export function digestModel({ issues = [], prs = [], prs_error = null, questions
   };
   const stale = claimed.filter((i) => quiet(i).stale)
     .map((i) => `#${i.number} ${i.title} (${holderText(i, claimComments[i.number])}, quiet ${quiet(i).min} min, lease ${lease})`);
-  const prLines = prQueue(prs, { me: 'crew-digest', login: null, reviewers: [], config, now }).map((x) =>
+  const prLines = prQueue(prs, { me: 'crew-digest', login: null, reviewers: [], config, now }).map((x) => (
     x.kind === 'fix' ? `#${x.number} ${x.title}: waits for its author (${x.reason})`
       : x.kind === 'merge' ? `#${x.number} ${x.title}: ready to merge${x.human ? ' (risk:high in solo: a person reads and merges it)' : ''}`
         : x.kind === 'checks' ? `#${x.number} ${x.title}: ${x.need === 0 ? 'no review needed' : 'approved'}, waiting for checks`
-          : `#${x.number} ${x.title}: waits for review ${x.age} min${x.age > reviewWait ? ' (slow)' : ''}`);
+          : `#${x.number} ${x.title}: waits for review ${x.age} min${x.age > reviewWait ? ' (slow)' : ''}`) + unlabeledText(x));
   const unanswered = questions.filter((q) => !names(q.labels).includes(HUMAN_LABEL))
     .map((q) => `#${q.number} ${q.title} (to ${who(q)}, ${minsSince(now, q.createdAt ?? q.updatedAt)} min)`);
   // Research taken longer ago than its budget ([Nh] in the title): one research task must not eat the whole discovery.

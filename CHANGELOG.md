@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Fixed
+- `crew pr open` no longer ignores a failed `risk:` label write. Each label is its own call, so a missing `agent:` label cannot take the risk label with it. A failed risk label is a warning that says what to run, and running `crew pr open` again on the open PR adds the labels it lacks without replacing any. The work queue treats a crew PR without a risk label as `risk:high` rather than `med`. Before, in solo mode, an agent could be handed a `risk:high` PR to merge, which is the person's call. `crew status`, the digest and the board say when the label is missing (#129).
+
 ## [0.22.0] — 2026-12-12
 
 **Upgrading:** update the crew that runs `crew task sweep` in CI together with the agents' crew (the lease change in #120 below).
