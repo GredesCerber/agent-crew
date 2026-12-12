@@ -239,15 +239,26 @@ test('spawnAgent: the prompt in stdin, output to a log, a kill on timeout', asyn
   assert.ok(missing.error);
 });
 
-/** A fake board whose every task takes `took` minutes on a fake clock. */
-function timedBoard(queue, took) {
+/**
+ * A fake board on a fake clock (#118: the clock moves outside tasks too, as a real one does). Every task takes `took` min,
+ * every queue read and claim `tickMs` ms, a --wait sleep its real length; the first `emptyReads` reads find no task and
+ * the first `conflicts` claims lose to another agent.
+ */
+function timedBoard(queue, took, { tickMs = 1, emptyReads = 0, conflicts = 0 } = {}) {
   const board = fakeBoard({ queue });
   let clock = 0;
+  let reads = 0;
+  let refused = 0;
   board.deps.now = () => clock;
-  const spawn = board.deps.spawn;
+  const { spawn, next, claim } = board.deps;
   board.deps.spawn = async (spec, o) => { const r = await spawn(spec, o); clock += took * 60_000; return r; };
+  board.deps.next = (a) => { clock += tickMs; return ++reads <= emptyReads ? warn('No free tasks') : next(a); };
+  board.deps.claim = (a) => { clock += tickMs; return refused++ < conflicts ? fail('claim_conflict', 'taken by another agent') : claim(a); };
+  board.deps.sleep = async (ms) => { clock += ms; };
   return board;
 }
+
+const minutes = (ms) => ms / 60_000;
 
 test('#116 worker budget: a task starts only while its full timeout fits in what is left', async () => {
   const { deps, calls } = timedBoard([1, 2, 3, 4, 5], 15);
@@ -265,7 +276,38 @@ test('#116 worker budget: a budget shorter than the task timeout runs one task w
   const r = await runWorker({ host: 'fake', budget_min: 30 }, deps);
   assert.equal(r.artifacts.stopped_reason, 'budget_time');
   assert.deepEqual(r.artifacts.done, [1], 'no second task with 20 min left: it may need 30');
-  assert.equal(calls.spawn[0].timeoutMs, 30 * 60_000);
+  assert.ok(minutes(calls.spawn[0].timeoutMs) > 29.9 && minutes(calls.spawn[0].timeoutMs) <= 30, 'the rest of the budget');
+});
+
+test('#118 worker budget: the first task starts although the clock moved before it (budget not longer than the timeout)', async () => {
+  const { deps, calls } = timedBoard([1, 2], 10, { conflicts: 1 });
+  const r = await runWorker({ host: 'fake', budget_min: 60 }, deps);
+  assert.deepEqual(r.artifacts.done, [1], 'a claim conflict and a few ms do not stop the run before its first task');
+  assert.ok(minutes(calls.spawn[0].timeoutMs) > 59.9);
+  assert.equal(r.artifacts.stopped_reason, 'budget_time');
+});
+
+test('#118 worker budget: --wait on an empty queue; the first task gets the rest only when a full timeout never fit', async () => {
+  const short = timedBoard([1], 10, { emptyReads: 2 });
+  const r = await runWorker({ host: 'fake', budget_min: 60, wait: true }, short.deps);
+  assert.deepEqual(r.artifacts.done, [1], 'started after 10 min of waiting');
+  assert.ok(Math.abs(minutes(short.calls.spawn[0].timeoutMs) - 50) < 0.1, 'with the 50 min that were left');
+
+  const long = timedBoard([1], 10, { emptyReads: 18 });
+  const l = await runWorker({ host: 'fake', budget_min: 120, wait: true }, long.deps);
+  assert.deepEqual(l.artifacts.done, [], 'after 90 min of waiting 30 are left: a 60 min task does not fit');
+  assert.equal(long.calls.spawn.length, 0);
+  assert.equal(l.artifacts.stopped_reason, 'budget_time');
+});
+
+test('#118 worker budget: a budget under one minute is bad input, not "no budget"', async () => {
+  for (const budget_min of [0, 0.5, -5, Number.NaN]) {
+    const { deps, calls } = timedBoard([1], 1);
+    const r = await runWorker({ host: 'fake', budget_min }, deps);
+    assert.equal(r.status, 'error', String(budget_min));
+    assert.equal(r.error.code, 'bad_input');
+    assert.equal(calls.spawn.length, 0);
+  }
 });
 
 test('#116 worker budget: without --budget-min nothing changes', async () => {
