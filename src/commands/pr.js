@@ -34,6 +34,37 @@ export function mainProtected(root, sh = (args) => gh(args, { cwd: root, allowFa
 }
 
 /**
+ * #129: the labels a crew PR should carry and does not yet: risk first, then agent. A label of the same kind that is
+ * already there stays (crew-guard reads the PR's risk label before the task's, so it is never replaced).
+ */
+export function missingPrLabels(have = [], { risk, vendor } = {}) {
+  const names = (have ?? []).map((l) => String(l?.name ?? l));
+  const out = [];
+  if (risk && !names.some((n) => n.startsWith('risk:'))) out.push(`risk:${risk}`);
+  if (vendor && !names.some((n) => n.startsWith('agent:'))) out.push(`agent:${vendor}`);
+  return out;
+}
+
+/** #129: what to tell the agent when the risk label did not get onto the PR. */
+export function riskLabelNote(label, r = {}) {
+  const said = String(r.stderr || r.stdout || 'gh pr edit failed').split('\n').map((l) => l.trim()).find(Boolean) ?? 'gh pr edit failed';
+  return `the PR did not get the ${label} label (${said}): until it has one, the queue treats it as risk:high; run crew pr open again (it adds missing labels), and if the label does not exist in the repo, crew labels sync first`;
+}
+
+/**
+ * #129: add each label in its own call, so one label the repo lacks does not take the others down with it.
+ * → the note for a failed risk label, or null (a missing agent: label is cosmetic).
+ */
+export function addPrLabels(target, labels = [], sh = (args) => gh(args, { allowFail: true })) {
+  let note = null;
+  for (const label of labels) {
+    const r = sh(['pr', 'edit', String(target), '--add-label', label]);
+    if (r?.code !== 0 && label.startsWith('risk:')) note = riskLabelNote(label, r);
+  }
+  return note;
+}
+
+/**
  * Files that would conflict when merging origin/main into HEAD (git merge-tree, the working tree is untouched).
  * Empty when there are no conflicts or git cannot tell (old git, no origin/main): then CI and crew-guard decide.
  */
@@ -222,7 +253,7 @@ export const prOpen = {
     }
 
     // A PR for this branch is already open (rework after review) — we only push and do not create a second PR.
-    const existing = ghJson(['pr', 'view', branch, '--json', 'url,state,number,body'], { cwd: root, allowFail: true });
+    const existing = ghJson(['pr', 'view', branch, '--json', 'url,state,number,body,labels'], { cwd: root, allowFail: true });
     git(['push', '-u', 'origin', branch], { cwd: root });
     if (existing?.state === 'OPEN') {
       // Re-stamp the crew version (crew guard fails PRs made with a crew older than the repo pins).
@@ -235,10 +266,16 @@ export const prOpen = {
       // a failed re-stamp leaves the outdated_crew advisory on the PR although everything else worked: say so
       const stampNote = restamp.code === 0 ? [] : [`the description of PR #${existing.number} (crew version stamp, summary) was not updated (${(restamp.stderr || restamp.stdout || 'gh pr edit failed').split('\n')[0]}): run crew pr open again; if crew-guard says outdated_crew, tell the human`];
       const noSummary = summaryMissing(restamp.code === 0 ? newBody : oldBody);
+      // #129: a label write that failed when the PR was opened is repaired here; labels already on the PR stay.
+      // Only when the labels could be read: adding blind could put a second risk label next to the one there.
+      const risk = mergePolicy(labelValue(issue, 'risk') ?? 'med').risk;
+      const labelNote = Array.isArray(existing.labels)
+        ? addPrLabels(existing.number, missingPrLabels(existing.labels, { risk, vendor }), (a) => gh(a, { cwd: root, allowFail: true }))
+        : null;
       return ok(`PR updated: ${existing.url} (commit ${sha.slice(0, 7)}) — a new review of this commit is needed${noSummary ? '; "What was done" is still empty' : ''}`, {
-        status: stampNote.length || noSummary ? 'warning' : 'success',
-        artifacts: { pr: existing.url, issue: id, branch, updated: true, sha, stamped: restamp.code === 0, summary: !noSummary },
-        next_actions: [...(noSummary ? [SUMMARY_HINT] : []), ...stampNote, `reviewer: crew pr review ${existing.number} --verdict approve|changes (old approvals do not apply to the new commit)`, 'crew task next'],
+        status: stampNote.length || noSummary || labelNote ? 'warning' : 'success',
+        artifacts: { pr: existing.url, issue: id, branch, updated: true, sha, stamped: restamp.code === 0, summary: !noSummary, risk_labeled: Array.isArray(existing.labels) ? !labelNote : null },
+        next_actions: [...(labelNote ? [labelNote] : []), ...(noSummary ? [SUMMARY_HINT] : []), ...stampNote, `reviewer: crew pr review ${existing.number} --verdict approve|changes (old approvals do not apply to the new commit)`, 'crew task next'],
       });
     }
     const bullets = summaryBullets(summary);
@@ -273,7 +310,7 @@ export const prOpen = {
     if (draft) args.push('--draft');
     const url = gh(args, { cwd: root }).stdout.split('\n').pop();
     const policy = mergePolicy(labelValue(issue, 'risk') ?? 'med', { draft });
-    gh(['pr', 'edit', url, '--add-label', `agent:${vendor}`, '--add-label', `risk:${policy.risk}`], { cwd: root, allowFail: true });
+    const labelNote = addPrLabels(url, missingPrLabels([], { risk: policy.risk, vendor }), (a) => gh(a, { cwd: root, allowFail: true }));
     setStatus(id, 'review', { from: ['claimed'] });
     let merge = policy.note;
     let status = 'success';
@@ -296,9 +333,10 @@ export const prOpen = {
     const need = policy.risk === 'high' ? rp.approvals_high : rp.approvals;
     const who = rp.require === 'other-vendor' ? `an agent from another vendor (not ${vendor})` : `another agent (not ${agent})`;
     return ok(`PR opened: ${url} (${merge})${bullets ? '' : '; "What was done" is still empty'}`, {
-      status: bullets ? status : 'warning',
-      artifacts: { pr: url, issue: id, branch, risk: policy.risk, auto_merge: policy.auto && status === 'success', reviews_needed: need, summary: Boolean(bullets) },
+      status: bullets && !labelNote ? status : 'warning',
+      artifacts: { pr: url, issue: id, branch, risk: policy.risk, auto_merge: policy.auto && status === 'success', reviews_needed: need, summary: Boolean(bullets), risk_labeled: !labelNote },
       next_actions: [
+        ...(labelNote ? [labelNote] : []),
         ...(bullets ? [] : [SUMMARY_HINT]),
         `review: ${who}, approvals needed — ${need}${policy.risk === 'high' ? ' (one of them is a security review)' : ''}: skill crew-review → crew pr review <n> --verdict approve|changes`,
         ...(noShots ? [`UI files changed (${ui.slice(0, 3).join(', ')}${ui.length > 3 ? ', …' : ''}) but there are no before/after screenshots: crew shots after --url <page>, crew commit, crew pr open (and next time crew shots before at the start of the task)`] : []),

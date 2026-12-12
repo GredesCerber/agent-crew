@@ -36,7 +36,22 @@ export function readOpenPrs({ cwd, gh = ghReal } = {}) {
 /** One line for an agent or a person: the list is unknown, not empty. */
 export const prsUnreadLine = (error) => `the open PRs could not be read (${error}): reviews, merges and PRs that wait for a fix are unknown, this is not an empty queue; crew doctor checks gh`;
 
-export const riskOfPr = (pr) => (pr.labels ?? []).map((l) => l.name ?? l).find((n) => n.startsWith('risk:'))?.slice(5) ?? 'med';
+/**
+ * #129: the risk the queue acts on. → { risk, unlabeled }. The PR's risk:* label wins. crew pr open always adds one, so
+ * a crew PR (its **Agent:** line or version stamp) without it means the label write failed: treated as high, the safe
+ * side (in solo a person merges it, not an agent), and flagged so the views can say so. A PR a person opened by hand
+ * stays med, as crew-guard reads it when its task has no label either.
+ */
+export function prRiskOf(pr = {}) {
+  const label = (pr.labels ?? []).map((l) => String(l?.name ?? l)).find((n) => n.startsWith('risk:'))?.slice(5);
+  if (['low', 'med', 'high'].includes(label)) return { risk: label, unlabeled: false };
+  const body = String(pr.body ?? '');
+  const crew = !!authorAgent(body) || /<!-- crew:pr version=/.test(body);
+  return crew ? { risk: 'high', unlabeled: true } : { risk: 'med', unlabeled: false };
+}
+export const riskOfPr = (pr) => prRiskOf(pr).risk;
+/** #129: the words the views add to a PR whose risk label is missing. */
+export const unlabeledText = (x) => (x?.risk_unlabeled ? ` [risk label missing, treated as high: gh pr edit ${x.number} --add-label risk:<the task's risk>]` : '');
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
@@ -83,7 +98,8 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
     // mine (exact name) decides who gets the fix; own (any session of any writer) decides who may not review it
     const mine = !!author && author === me;
     const own = writers.some((w) => sameAgent(w, me));
-    const risk = riskOfPr(pr);
+    const { risk, unlabeled } = prRiskOf(pr);
+    const flag = unlabeled ? { risk_unlabeled: true } : {};
     const need = risk === 'high' ? policy.approvals_high : policy.approvals;
     const rs = reviewState(pr.comments ?? [], { headSha: pr.headRefOid, author, authors, prLogin: pr.author?.login ?? null, policy, prCreatedAt: pr.createdAt, now });
     const age = Math.max(0, Math.round((now - Date.parse(pr.createdAt ?? '')) / 60000)) || 0;
@@ -94,7 +110,7 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
     const fixWhy = rs.changes.length ? `reviewer requests changes (${rs.changes.join(', ')})` : conflict ? 'conflict with main'
       : checks.check === 'failure' ? 'red check' : checks.guard === 'failure' ? `crew-guard: ${checks.guardText || `a rule is broken (crew guard --pr ${pr.number} shows which)`}` : null;
     if (fixWhy) {
-      out.push({ kind: 'fix', number: pr.number, title: pr.title, issue: linkedIssue(pr.body), risk, age, mine, reason: fixWhy, reviewable: false });
+      out.push({ kind: 'fix', number: pr.number, title: pr.title, issue: linkedIssue(pr.body), risk, ...flag, age, mine, reason: fixWhy, reviewable: false });
       continue;
     }
     // #53: the captain's PR that changes the rules needs an approval from another GitHub account, however many it has.
@@ -105,10 +121,10 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
       const manual = risk === 'high' || ('autoMergeRequest' in pr && !pr.autoMergeRequest);
       // solo: nobody reviews, so a risk:high PR is the person's call: agents and merge-ready leave it alone (human: true)
       const human = !!config.solo && risk === 'high';
-      if (manual && checks.check === 'success' && checks.guard === 'success') out.push({ kind: 'merge', number: pr.number, title: pr.title, risk, age, sha: pr.headRefOid, reviewable: false, ...(human ? { human } : {}) });
+      if (manual && checks.check === 'success' && checks.guard === 'success') out.push({ kind: 'merge', number: pr.number, title: pr.title, risk, ...flag, age, sha: pr.headRefOid, reviewable: false, ...(human ? { human } : {}) });
       // approved, checks still running (or auto-merge pending): nobody has to act, but humans should see it
       // need: 0 means no review was required at all, so the views must not call the PR approved (#112)
-      else if (checks.check !== 'success' || checks.guard !== 'success') out.push({ kind: 'checks', number: pr.number, title: pr.title, risk, age, need, have: rs.approvals.length, reviewable: false });
+      else if (checks.check !== 'success' || checks.guard !== 'success') out.push({ kind: 'checks', number: pr.number, title: pr.title, risk, ...flag, age, need, have: rs.approvals.length, reviewable: false });
       continue;
     }
     const sha7 = String(pr.headRefOid ?? '').slice(0, 7);
@@ -118,7 +134,7 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
     const turn = isReviewer || !reviewers.length || authorIsReviewer || age >= policy.fallback_minutes;
     const sameAccount = outside && !!login && lc(login) === lc(pr.author?.login);
     const why_not = own ? 'own PR' : reviewedHead ? 'already reviewed this commit' : sameAccount ? 'the PR changes rules or CI: it needs a reviewer on another GitHub account than its author' : !counts ? 'needs a reviewer from another vendor' : !turn ? `the team reviewer goes first (${reviewers.join(', ')})` : null;
-    out.push({ kind: 'review', number: pr.number, title: pr.title, risk, age, need, have: rs.approvals.length, reviewable: !why_not, why_not, sha: pr.headRefOid });
+    out.push({ kind: 'review', number: pr.number, title: pr.title, risk, ...flag, age, need, have: rs.approvals.length, reviewable: !why_not, why_not, sha: pr.headRefOid });
   }
   const rank = (x) => ({ fix: 0, merge: 10, review: 20, checks: 30 }[x.kind] ?? 40) + (x.risk === 'high' ? 0 : 1);
   return out.sort((a, b) => rank(a) - rank(b) || a.number - b.number);

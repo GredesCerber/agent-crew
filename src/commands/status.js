@@ -5,7 +5,7 @@ import { loadConfig, agentId } from '../core/config.js';
 import { remoteCheck, warm, dropWarm } from '../core/exec.js';
 import { loadMerged, mergedLightArgs } from '../core/merged.js';
 import { reportRemote } from '../core/remote.js';
-import { prQueue, openPrsArgs, readOpenPrs, prsUnreadLine, OPEN_PRS_LIMIT } from '../core/queue.js';
+import { prQueue, openPrsArgs, readOpenPrs, prsUnreadLine, OPEN_PRS_LIMIT, unlabeledText } from '../core/queue.js';
 import { reviewWithoutPr } from '../core/stale-review.js';
 import { pastGates } from '../core/flow.js';
 import { pastGatesLine } from './flow.js';
@@ -16,14 +16,14 @@ import { captainSilence, silenceWarning, activityText, handoverPolicy } from '..
 /** PRs waiting on humans/agents: ready to merge and without review (pure function for tests). */
 export function prLines(prs, { config, now = Date.now() } = {}) {
   // me/login are empty: we look through the captain view — whoever reviews, the PR is waiting.
-  return prQueue(prs, { me: agentId(), login: null, reviewers: [], config, now }).map((x) =>
+  return prQueue(prs, { me: agentId(), login: null, reviewers: [], config, now }).map((x) => (
     x.kind === 'fix'
       ? `PR #${x.number} ${x.title} — waiting on the author: ${x.reason}${x.age > 30 ? ' ⚠' : ''}`
       : x.kind === 'merge'
         ? x.human ? `PR #${x.number} ${x.title} — ready (${x.risk}, solo): the person reads and merges it, not an agent` : `PR #${x.number} ${x.title} — ready (${x.risk}): merge it (gh pr merge ${x.number} --merge --delete-branch${x.sha ? ` --match-head-commit ${x.sha}` : ''})`
         : x.kind === 'checks'
           ? `PR #${x.number} ${x.title} — ${x.need === 0 ? 'no review needed' : 'approved'}, waiting for checks`
-        : `PR #${x.number} ${x.title} — waiting for review ${x.age} min (${x.have}/${x.need})${x.age > 30 ? ' ⚠' : ''}`);
+        : `PR #${x.number} ${x.title} — waiting for review ${x.age} min (${x.have}/${x.need})${x.age > 30 ? ' ⚠' : ''}`) + unlabeledText(x));
 }
 
 /** The open PRs crew status reads. */

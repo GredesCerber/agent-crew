@@ -10,7 +10,7 @@ import { digestModel } from '../src/core/digest.js';
 const SHA = 'abcdef1234567890';
 const now = Date.parse('2026-12-11T12:00:00Z');
 const pending = [{ name: 'check', status: 'IN_PROGRESS' }, { context: 'crew-guard', state: 'SUCCESS' }];
-const pr = (comments = []) => ({ number: 531, title: 'README', body: 'Closes #529\n**Agent:** `claude@cloud-1`', headRefOid: SHA, createdAt: '2026-12-11T11:00:00Z', isDraft: false, author: { login: 'a' }, labels: [], comments, statusCheckRollup: pending });
+const pr = (comments = []) => ({ number: 531, title: 'README', body: 'Closes #529\n**Agent:** `claude@cloud-1`', headRefOid: SHA, createdAt: '2026-12-11T11:00:00Z', isDraft: false, author: { login: 'a' }, labels: [{ name: 'risk:low' }], comments, statusCheckRollup: pending });
 const approve = { body: `<!-- crew:review verdict=approve agent=codex@pc sha=${SHA.slice(0, 7)} -->`, authorAssociation: 'MEMBER', author: { login: 'b' } };
 const none = { review: { approvals: 0, approvals_high: 0 } };
 const one = { review: { require: 'other-vendor', approvals: 1, approvals_high: 1, fallback_minutes: 30 } };

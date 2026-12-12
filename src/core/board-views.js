@@ -2,7 +2,7 @@
 // Task drawer, Team & roles, Inbox, Discovery, Pull requests, Activity. Each view says what a number means
 // and what the person can do next, so the page itself stays a thin renderer.
 import { labelValue, parseMarkers, currentOwner, ownerActivityAt } from './issues.js';
-import { prChecks, prQueue, riskOfPr } from './queue.js';
+import { prChecks, prQueue, riskOfPr, prRiskOf } from './queue.js';
 import { linkedIssue, authorAgent } from './guard.js';
 import { QUESTION_LABEL, HUMAN_LABEL, questionMeta } from './questions.js';
 import { IDEA_LABEL, ideaMeta } from './ideas.js';
@@ -260,6 +260,7 @@ export function prsView(prs = [], { config = {}, now = Date.now() } = {}) {
       guard: c.guard,
       guard_text: c.guardText ?? null,
       risk: riskOfPr(p),
+      risk_unlabeled: prRiskOf(p).unlabeled,
       age_min: minutesSince(p.createdAt, now),
       conflict: String(p.mergeable ?? '').toUpperCase() === 'CONFLICTING',
       draft: !!p.isDraft,
