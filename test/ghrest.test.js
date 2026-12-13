@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 
 import { ghViaRest, parseGhArgs, REST_COMMANDS } from '../src/core/ghrest.js';
 import { restMode } from '../src/core/exec.js';
+import { pastGates } from '../src/core/flow.js';
 
 /** A fake GitHub REST API: routes by "METHOD path" (query string stripped), records every call. */
 function fakeApi(routes) {
@@ -84,6 +85,41 @@ test('issue create, edit, comment, close: the REST writes crew needs', () => {
   const said = run(['issue', 'comment', '7', '--body', '<!-- crew:heartbeat agent=a -->'], { 'POST repos/{owner}/{repo}/issues/7/comments': { html_url: 'x' } });
   assert.equal(said.r.code, 0);
   assert.equal(run(['issue', 'pin', '3'], {}).r.code, 0, 'pinning is GraphQL-only: skipped, not a failure');
+});
+
+const started = '2026-11-26T10:00:00Z';
+const completed = '2026-11-26T10:01:00Z';
+const reported = '2026-11-26T10:02:00Z';
+const merged = '2026-11-26T10:03:00Z';
+const mergedPr = { number: 12, state: 'closed', head: { sha: 'abc' }, closed_at: merged, merged_at: merged };
+const gateRoutes = {
+  'GET search/issues': { items: [{ number: 12 }] },
+  'GET repos/{owner}/{repo}/pulls': [mergedPr],
+  'GET repos/{owner}/{repo}/pulls/12': mergedPr,
+  'GET repos/{owner}/{repo}/commits/abc/check-runs': { check_runs: [
+    { name: 'check', status: 'completed', conclusion: 'success', started_at: started, completed_at: completed },
+  ] },
+  'GET repos/{owner}/{repo}/commits/abc/statuses': [{ context: 'crew-guard', state: 'success', created_at: reported }],
+};
+
+test('pr list and view expose closure, check run and status timestamps', () => {
+  const fields = ['--json', 'closedAt,statusCheckRollup'];
+  const [listed] = json(run(['pr', 'list', '--state', 'closed', ...fields], gateRoutes).r);
+  const viewed = json(run(['pr', 'view', '12', ...fields], gateRoutes).r);
+  assert.deepEqual(listed, viewed);
+  assert.equal(viewed.closedAt, merged);
+  const [check, status] = viewed.statusCheckRollup;
+  assert.equal(check.startedAt, started);
+  assert.equal(check.completedAt, completed);
+  assert.equal(status.createdAt, reported);
+});
+
+test('pastGates accepts REST checks and statuses that succeeded before merge', () => {
+  const prs = json(run(['pr', 'list', '--state', 'merged', '--json', 'number,mergedAt,statusCheckRollup'], gateRoutes).r);
+  const gates = pastGates(prs);
+  assert.deepEqual(gates.outside_crew.map((p) => p.number), [12]);
+  assert.deepEqual(gates.red_at_merge, []);
+  assert.deepEqual(gates.pending_at_merge, []);
 });
 
 test('pr list: checks from check runs (latest per name) and statuses, mergeable, the author', () => {

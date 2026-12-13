@@ -205,12 +205,15 @@ function rollup(ctx, sha) {
     const had = latest.get(c.name);
     if (!had || t > had.t) latest.set(c.name, { t, c });
   }
-  const out = [...latest.values()].map(({ c }) => ({ name: c.name, status: up(c.status), conclusion: up(c.conclusion) ?? '', detailsUrl: c.details_url ?? c.html_url }));
+  const out = [...latest.values()].map(({ c }) => ({
+    name: c.name, status: up(c.status), conclusion: up(c.conclusion) ?? '', detailsUrl: c.details_url ?? c.html_url,
+    startedAt: c.started_at ?? null, completedAt: c.completed_at ?? null,
+  }));
   const seen = new Set();
   for (const s of Array.isArray(statuses.data) ? statuses.data : []) {
     if (seen.has(s.context)) continue; // newest first: the latest state of each context
     seen.add(s.context);
-    out.push({ context: s.context, state: up(s.state), description: s.description ?? '', targetUrl: s.target_url ?? null });
+    out.push({ context: s.context, state: up(s.state), description: s.description ?? '', targetUrl: s.target_url ?? null, createdAt: s.created_at ?? null });
   }
   return out;
 }
@@ -229,6 +232,7 @@ function prShape(pr, fields, ctx) {
     baseRefOid: pr.base?.sha ?? null,
     createdAt: pr.created_at,
     mergedAt: pr.merged_at ?? null,
+    closedAt: pr.closed_at ?? null,
     isDraft: !!pr.draft,
     author: { login: pr.user?.login ?? null },
     labels: (pr.labels ?? []).map((l) => ({ name: l.name })),
