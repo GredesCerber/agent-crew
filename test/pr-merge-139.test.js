@@ -1,0 +1,159 @@
+// #139: crew pr merge merges exactly the checked commit and finishes the task. No network: gh and git are stubbed.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+
+import prMerge, { checksVerdict } from '../src/commands/pr-merge.js';
+import { agentCommands, findCommand } from '../src/core/registry.js';
+
+const SHA = 'abc1234def5678900000000000000000000000ff';
+const green = [
+  { name: 'test (ubuntu-latest)', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2026-12-13T10:00:00Z' },
+  { context: 'crew-guard', state: 'SUCCESS', createdAt: '2026-12-13T10:01:00Z' },
+];
+const prView = (over = {}) => ({
+  number: 7, title: 'Fix', state: 'OPEN', isDraft: false, mergeable: 'MERGEABLE', headRefOid: SHA,
+  headRefName: 'crew/42-fix', baseRefName: 'main', body: 'Closes #42', labels: [{ name: 'risk:med' }],
+  statusCheckRollup: green, mergeCommit: null, ...over,
+});
+
+/** A fake gh/git: pr view answers before and after the merge, every call is recorded. */
+function world({ pr = prView(), merge = { code: 0 }, mergedAfter = true, issueState = 'OPEN', close = { code: 0 }, branch = 'main', dirty = '', pull = { code: 0 } } = {}) {
+  const calls = [];
+  let merged = false;
+  const gh = (args) => {
+    calls.push(['gh', ...args]);
+    if (args[0] === 'pr' && args[1] === 'view') {
+      const v = merged && mergedAfter ? { ...pr, state: 'MERGED', mergeCommit: { oid: 'feedbeef00' } } : pr;
+      return { code: 0, stdout: JSON.stringify(v) };
+    }
+    if (args[0] === 'pr' && args[1] === 'merge') { merged = true; return merge; }
+    if (args[0] === 'issue' && args[1] === 'view') return { code: 0, stdout: JSON.stringify({ state: issueState }) };
+    if (args[0] === 'issue' && args[1] === 'close') return close;
+    return { code: 1, stderr: `unexpected gh ${args.join(' ')}` };
+  };
+  const git = (args) => {
+    calls.push(['git', ...args]);
+    if (args[0] === 'symbolic-ref') return { code: 0, stdout: branch };
+    if (args[0] === 'status') return { code: 0, stdout: dirty };
+    if (args[0] === 'pull') return pull;
+    return { code: 0, stdout: '' };
+  };
+  const done = [];
+  const deps = {
+    root: '/repo', gh, git,
+    setDone: (id) => { done.push(id); return { status: 'success', summary: `#${id} → done` }; },
+    cleanup: () => ({ status: 'success', artifacts: { removed: ['/repo.worktrees/42'], kept: [] } }),
+  };
+  return { deps, calls, done, mergeCall: () => calls.find((c) => c[1] === 'pr' && c[2] === 'merge') };
+}
+
+test('checksVerdict: the latest entry per name wins; running, red and none are not ok', () => {
+  assert.equal(checksVerdict(green).ok, true);
+  assert.equal(checksVerdict([]).ok, false);
+  const rerun = [
+    { name: 'test', status: 'COMPLETED', conclusion: 'FAILURE', completedAt: '2026-12-13T09:00:00Z' },
+    { name: 'test', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: '2026-12-13T09:30:00Z' },
+  ];
+  assert.equal(checksVerdict(rerun).ok, true);
+  assert.deepEqual(checksVerdict([{ name: 'test', status: 'IN_PROGRESS', conclusion: '' }]).pending, ['test']);
+  assert.deepEqual(checksVerdict([{ context: 'ci', state: 'PENDING' }]).pending, ['ci']);
+  assert.deepEqual(checksVerdict([{ name: 'lint', status: 'COMPLETED', conclusion: 'SKIPPED' }, { name: 'x', status: 'COMPLETED', conclusion: 'CANCELLED' }]).red, ['x']);
+});
+
+test('happy path: merges the head it checked, marks done, closes, cleans, pulls', async () => {
+  const w = world();
+  const r = await prMerge.run({ pr: 7 }, w.deps);
+  assert.equal(r.status, 'success', r.summary);
+  assert.deepEqual(w.mergeCall().slice(1), ['pr', 'merge', '7', '--merge', '--delete-branch', '--match-head-commit', SHA]);
+  assert.deepEqual(w.done, [42]);
+  assert.ok(w.calls.some((c) => c[1] === 'issue' && c[2] === 'close' && c[3] === '42'));
+  assert.ok(w.calls.some((c) => c[0] === 'git' && c[1] === 'pull'));
+  assert.equal(r.artifacts.merge_commit, 'feedbeef00');
+  assert.match(r.summary, /Merged PR #7 at abc1234 .*task #42 done, main updated/);
+});
+
+for (const [name, over, code] of [
+  ['red checks', { statusCheckRollup: [{ name: 'test', status: 'COMPLETED', conclusion: 'FAILURE' }] }, 'checks_not_green'],
+  ['running checks', { statusCheckRollup: [{ name: 'test', status: 'IN_PROGRESS' }] }, 'checks_not_green'],
+  ['no checks', { statusCheckRollup: [] }, 'checks_not_green'],
+  ['not open', { state: 'CLOSED' }, 'pr_not_open'],
+  ['a draft', { isDraft: true }, 'pr_draft'],
+  ['a conflict', { mergeable: 'CONFLICTING' }, 'conflict'],
+]) {
+  test(`refuses without merging: ${name}`, async () => {
+    const w = world({ pr: prView(over) });
+    const r = await prMerge.run({ pr: 7 }, w.deps);
+    assert.equal(r.error?.code, code, r.summary);
+    assert.equal(w.mergeCall(), undefined);
+  });
+}
+
+test('refuses when the head moved past the commit the human checked', async () => {
+  const w = world();
+  const r = await prMerge.run({ pr: 7, expected_head: '1111111' }, w.deps);
+  assert.equal(r.error.code, 'head_moved');
+  assert.equal(w.mergeCall(), undefined);
+  assert.equal((await prMerge.run({ pr: 7, expected_head: 'ABC1234' }, world().deps)).status, 'success');
+});
+
+test('the merge is judged by GitHub state, not by the exit code of gh', async () => {
+  const refused = world({ merge: { code: 1, stderr: 'Required status check "check" is expected' }, mergedAfter: false });
+  const r = await prMerge.run({ pr: 7 }, refused.deps);
+  assert.equal(r.error.code, 'merge_failed');
+  assert.match(r.summary, /Required status check/);
+  assert.deepEqual(refused.done, [], 'no follow-up after a refused merge');
+
+  const branchStuck = world({ merge: { code: 1, stderr: 'failed to delete local branch crew/42-fix: checked out at worktree' } });
+  const b = await prMerge.run({ pr: 7 }, branchStuck.deps);
+  assert.equal(b.status, 'warning');
+  assert.match(b.summary, /^Merged PR #7/);
+  assert.ok(b.next_actions.some((a) => /git push origin --delete crew\/42-fix/.test(a)));
+  assert.deepEqual(branchStuck.done, [42], 'the task is still finished');
+});
+
+test('a follow-up step that fails is a warning that names the command; the merge stands', async () => {
+  const w = world({ close: { code: 1, stderr: 'HTTP 502' } });
+  w.deps.setDone = () => ({ status: 'error', summary: 'not_owner' });
+  w.deps.cleanup = () => { throw new Error('disk'); };
+  const r = await prMerge.run({ pr: 7 }, w.deps);
+  assert.equal(r.status, 'warning');
+  assert.match(r.summary, /^Merged PR #7/);
+  for (const cmd of [/crew task status 42 done --force/, /gh issue close 42/, /crew task cleanup/]) assert.ok(r.next_actions.some((a) => cmd.test(a)), String(cmd));
+});
+
+test('an issue GitHub already closed is not closed again', async () => {
+  const w = world({ issueState: 'CLOSED' });
+  const r = await prMerge.run({ pr: 7 }, w.deps);
+  assert.equal(r.status, 'success');
+  assert.equal(w.calls.some((c) => c[2] === 'close'), false);
+});
+
+test('the task comes from the branch when the body has no Closes; none at all is a warning', async () => {
+  const fromBranch = world({ pr: prView({ body: 'no link' }) });
+  await prMerge.run({ pr: 7 }, fromBranch.deps);
+  assert.deepEqual(fromBranch.done, [42]);
+  const none = world({ pr: prView({ body: '', headRefName: 'feature/x' }) });
+  const r = await prMerge.run({ pr: 7 }, none.deps);
+  assert.equal(r.status, 'warning');
+  assert.ok(r.next_actions.some((a) => /no linked task/.test(a)));
+  assert.deepEqual(none.done, []);
+});
+
+test('the main folder is fast-forwarded only on the base branch and clean', async () => {
+  for (const [opts, why] of [[{ branch: 'crew/9-x' }, /on crew\/9-x, not main: not pulled/], [{ dirty: ' M a.js' }, /uncommitted changes: not pulled/]]) {
+    const w = world(opts);
+    const r = await prMerge.run({ pr: 7 }, w.deps);
+    assert.equal(r.status, 'warning');
+    assert.ok(r.next_actions.some((a) => why.test(a)), String(why));
+    assert.equal(w.calls.some((c) => c[1] === 'pull'), false);
+  }
+});
+
+test('dry run merges nothing; the command is human only (not over MCP)', async () => {
+  const w = world();
+  const r = await prMerge.run({ pr: 7, dry_run: true }, w.deps);
+  assert.match(r.summary, /^Would merge PR #7 at abc1234 \(risk:med, checks green: .*\), then finish task #42/);
+  assert.equal(w.mergeCall(), undefined);
+  assert.equal(findCommand(['pr', 'merge', '7']).name, 'pr merge');
+  assert.equal(agentCommands.some((c) => c.name === 'pr merge'), false);
+});
