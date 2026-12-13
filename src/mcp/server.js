@@ -7,16 +7,17 @@ import { LOCAL_VERSION } from '../core/version.js';
 import { createInterface } from 'node:readline';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { agentCommands, toolName, inputSchema, validate } from '../core/registry.js';
+import { agentCommands, toolName, inputSchema, validate, coerceArgs } from '../core/registry.js';
 import { CrewError, fail } from '../core/output.js';
 import { recordCommand } from '../core/metrics.js';
 
 const SUPPORTED = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
-export async function callTool(name, args = {}) {
+export async function callTool(name, raw = {}) {
   const cmd = agentCommands.find((c) => toolName(c) === name);
   if (!cmd) return fail('unknown_tool', `No such tool: ${name}`, { retry: 'tools/list' });
   const started = Date.now();
+  const args = coerceArgs(cmd, raw); // "false" -> false, "5" -> 5 (#131)
   const err = validate(cmd, args);
   let result;
   if (err) result = fail('bad_input', err, { retry: `fix the arguments of ${name}` });

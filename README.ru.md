@@ -231,7 +231,7 @@ crew kickoff --apply      # создать issues, когда PRD одобрен
 
 **Antigravity** (агентное приложение Google): добавьте `antigravity` в `hosts` (`crew.config.json`) и выполните `crew adapters build`. Команда создаст локальный плагин `.agents/plugins/crew/` (MCP-сервер crew для этого проекта под именем `gemini@<машина>` и правило о том, как называть себя в терминале); `AGENTS.md` и skills в `.agents/skills/` Antigravity читает сам. Откройте папку проекта в Antigravity (Projects → New Project) и начните новый разговор; если инструментов crew ещё нет, один раз перезапустите Antigravity. Дальше попросите его работать по циклу crew-workflow, как Codex. Его PR считаются другим вендором (`gemini`) при ревью: их проверяет Claude или Codex, а он проверяет их PR.
 
-**Codex**: запустите `codex` в корне проекта и подтвердите доверие проекту (иначе он не прочитает `.codex/config.toml`, который заодно даёт его командам в терминале `CREW_AGENT=codex`). В Codex нет `/loop`, поэтому цикл крутится в чате поверх `crew task next --wait`:
+**Codex**: запустите `codex` в корне проекта и подтвердите доверие проекту (иначе он не прочитает `.codex/config.toml`, который заодно даёт его командам в терминале `CREW_AGENT=codex`). В Codex нет `/loop`, поэтому цикл крутится в чате поверх `crew task next --wait <минуты>`:
 
 > Work the crew-workflow loop without stopping: run `crew task next --wait 20`, do what its next_actions say, then run it again. Stop after three "no free tasks" answers in a row.
 

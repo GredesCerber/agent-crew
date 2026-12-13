@@ -231,7 +231,7 @@ Details in [crew kickoff](#crew-kickoff).
 
 **Antigravity** (Google's agent app): put `antigravity` in `hosts` (`crew.config.json`) and run `crew adapters build`. It writes a local plugin, `.agents/plugins/crew/` (the crew MCP server for this project, as `gemini@<machine>`, plus a rule on naming itself in the terminal); Antigravity reads `AGENTS.md` and the skills in `.agents/skills/` by itself. Open the project folder in Antigravity (Projects → New Project) and start a new conversation; if the crew tools are not there yet, restart Antigravity once. Then ask it to work the crew-workflow loop, as for Codex. Its PRs count as a different vendor (`gemini`) for review, so Claude or Codex reviews them and it reviews theirs.
 
-**Codex**: run `codex` in the project root and confirm you trust the project (otherwise it will not read `.codex/config.toml`, which also gives its terminal commands `CREW_AGENT=codex`). Codex has no `/loop`, so the loop runs in the chat on top of `crew task next --wait`:
+**Codex**: run `codex` in the project root and confirm you trust the project (otherwise it will not read `.codex/config.toml`, which also gives its terminal commands `CREW_AGENT=codex`). Codex has no `/loop`, so the loop runs in the chat on top of `crew task next --wait <minutes>`:
 
 > Work the crew-workflow loop without stopping: run `crew task next --wait 20`, do what its next_actions say, then run it again. Stop after three "no free tasks" answers in a row.
 

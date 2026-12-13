@@ -117,21 +117,40 @@ export function inputSchema(cmd) {
   return { type: 'object', properties, required, additionalProperties: false };
 }
 
+// A flag that needs a value but got none (#131). parseArgs records it here, validate reports it.
+// A symbol key: it never reaches a command, JSON or metrics.
+const NO_VALUE = Symbol('crew.no_value');
+const BOOL = { true: true, false: false, 1: true, 0: false, yes: true, no: false };
+const toBool = (v) => (v === 1 || v === 0 ? v === 1 : typeof v === 'string' && v.toLowerCase() in BOOL ? BOOL[v.toLowerCase()] : v);
+// '' and '  ' are not 0: Number('') would turn a missing value into a number.
+const toNumber = (v) => (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v)) ? Number(v) : v);
+
 /** argv words -> options object per the args spec. */
 export function parseArgs(cmd, rest) {
   const opts = {};
+  const missing = [];
   const specs = argsOf(cmd);
   const positionals = specs.filter((a) => a.positional);
   let pi = 0;
   for (let i = 0; i < rest.length; i++) {
     const w = rest[i];
-    const isShort = /^-[a-zA-Z]$/.test(w); // -m "msg", as in git
+    const isShort = /^-[a-zA-Z](=|$)/.test(w); // -m "msg", as in git
     if (w.startsWith('--') || isShort) {
-      const [k, v] = w.slice(isShort ? 1 : 2).split('=');
+      const body = w.slice(isShort ? 1 : 2);
+      const eq = body.indexOf('='); // --body=a=b keeps "a=b"
+      const k = eq < 0 ? body : body.slice(0, eq);
+      const v = eq < 0 ? undefined : body.slice(eq + 1);
       const spec = specs.find((a) => a.name === k.replace(/-/g, '_'));
       const key = spec?.name ?? k.replace(/-/g, '_');
-      if (spec?.type === 'boolean' || (v === undefined && (rest[i + 1] === undefined || rest[i + 1].startsWith('--')))) {
-        opts[key] = v === undefined ? true : v !== 'false';
+      const next = rest[i + 1];
+      const noNext = next === undefined || next.startsWith('--');
+      if (spec?.type === 'boolean') {
+        opts[key] = v === undefined ? true : toBool(v);
+      } else if (spec) {
+        if (v === undefined && noNext) missing.push(key);
+        else opts[key] = v ?? rest[++i];
+      } else if (v === undefined && noNext) {
+        opts[key] = true; // an unknown flag: keep the old reading
       } else {
         opts[key] = v ?? rest[++i];
       }
@@ -140,9 +159,29 @@ export function parseArgs(cmd, rest) {
     }
   }
   for (const a of specs) {
-    if (a.type === 'number' && opts[a.name] !== undefined) opts[a.name] = Number(opts[a.name]);
+    if (a.type !== 'number' || opts[a.name] === undefined) continue;
+    if (String(opts[a.name]).trim() === '') missing.push(a.name);
+    else opts[a.name] = Number(opts[a.name]);
   }
+  if (missing.length) Object.defineProperty(opts, NO_VALUE, { value: missing });
   return opts;
+}
+
+/**
+ * MCP arguments -> the types of the spec (#131). Clients send "false" for false or "5" for 5;
+ * without this a "false" string is truthy. A value it cannot read stays as it is, so validate reports it.
+ */
+export function coerceArgs(cmd, args = {}) {
+  const out = { ...args };
+  for (const a of argsOf(cmd)) {
+    const v = out[a.name];
+    if (v === null) delete out[a.name]; // a client's "not set"
+    if (v === undefined || v === null) continue;
+    if (a.type === 'boolean') out[a.name] = toBool(v);
+    else if (a.type === 'number') out[a.name] = toNumber(v);
+    else if (typeof v === 'number') out[a.name] = String(v);
+  }
+  return out;
 }
 
 /**
@@ -167,6 +206,12 @@ export function cwdScopeError(cwd, home = process.cwd()) {
 }
 
 export function validate(cmd, opts) {
+  const missing = opts[NO_VALUE];
+  if (missing?.length) {
+    const name = missing[0];
+    const flag = !argsOf(cmd).find((a) => a.name === name)?.positional;
+    return `${name} needs a value${flag ? ` (a value that starts with -- goes after =: --${name.replace(/_/g, '-')}=<value>)` : ''}`;
+  }
   if (cmd.usesCwd && opts.cwd !== undefined) {
     if (typeof opts.cwd !== 'string' || !isAbsolute(opts.cwd)) return 'cwd must be an absolute path';
     if (!existsSync(opts.cwd)) return `cwd does not exist: ${opts.cwd}`;
@@ -174,8 +219,12 @@ export function validate(cmd, opts) {
     if (scope) return scope;
   }
   for (const a of argsOf(cmd)) {
-    if (a.required && (opts[a.name] === undefined || opts[a.name] === '')) return `missing argument: ${a.name}`;
-    if (a.type === 'number' && opts[a.name] !== undefined && !Number.isFinite(opts[a.name])) return `${a.name} must be a number`;
+    const v = opts[a.name];
+    if (a.required && (v === undefined || v === '')) return `missing argument: ${a.name}`;
+    if (v === undefined) continue;
+    if (a.type === 'number' && (typeof v !== 'number' || !Number.isFinite(v))) return `${a.name} must be a number`;
+    if (a.type === 'boolean' && typeof v !== 'boolean') return `${a.name} must be true or false`;
+    if ((a.type ?? 'string') === 'string' && typeof v !== 'string') return `${a.name} must be a string`;
     if (a.enum && opts[a.name] !== undefined && !a.enum.includes(opts[a.name])) return `${a.name}: one of ${a.enum.join(', ')}`;
   }
   return null;
