@@ -21,7 +21,7 @@ The rules for a product built with it live in another file: `templates/product/A
 
 ### The crew loop here
 - A task goes: `crew task claim <n>` → work in its worktree → `crew check` → `crew commit` → `crew pr open`.
-- This repo is solo (`review.approvals` is 0) and the human merges; nothing auto-merges.
+- This repo is solo (`review.approvals` is 0) and the human merges; nothing auto-merges. After the human's "yes", `crew pr merge <n> --expected-head <sha>` merges the checked commit, marks the task done, closes it, removes its folder and fast-forwards main.
 - CI here is the `test (...)` job, not `check`/`crew-guard`, so the queue does not see red CI: look at `gh pr checks`.
 - `crew init`, `crew upgrade`, `crew adapters build` and `crew github setup --apply` refuse here (`harness_repo`): they would overwrite our own AGENTS.md, .github and agent files.
 - Raise `review.approvals` before any branch protection names `check` and `crew-guard`: from then on `crew pr open` turns on auto-merge.
