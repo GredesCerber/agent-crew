@@ -445,7 +445,7 @@ crew eval --agents claude:opus,claude:sonnet --task fix-off-by-one
 
 ## ECC и необязательные MCP-серверы
 
-- **[ECC](https://github.com/affaan-m/ECC)** включается для Claude Code автоматически (`.claude/settings.json`). Какие навыки ECC брать по ролям, описано в [`ecc/profile.json`](ecc/profile.json). ECC это ускоритель, а не зависимость: протокол `crew` работает и без него, поэтому Codex работает наравне.
+- **[ECC](https://github.com/affaan-m/ECC)** включается для Claude Code автоматически (`.claude/settings.json`). Какие навыки ECC брать по ролям, описано в [`ecc/profile.json`](ecc/profile.json). ECC это ускоритель, а не зависимость: протокол `crew` работает и без него, поэтому Codex работает наравне. Хуки ECC работают в профиле `minimal` (`ECC_HOOK_PROFILE`): ECC не добавляет своих блокировок (например, GateGuard), которых нет у других хостов. Если проекту они нужны, задайте `ecc.hook_profile` = `standard` или `strict` в `crew.config.json`.
 - **Необязательные MCP-серверы** лежат в `crew.config.json -> mcp` и по умолчанию выключены. Ключи только из переменных окружения, никогда из файлов:
   - `context7`: свежая документация библиотек и API (включать первым);
   - `perplexity`: глубокий веб-поиск для kickoff и питчей (`PERPLEXITY_API_KEY`; имя пакета проверить перед включением);

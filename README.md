@@ -451,7 +451,7 @@ Tasks are `evals/tasks/*.json` in a format close to [agent-eval](https://github.
 
 ## ECC and optional MCP servers
 
-- **[ECC](https://github.com/affaan-m/ECC)** is enabled for Claude Code automatically (`.claude/settings.json`). Which ECC skills to use per role is in [`ecc/profile.json`](ecc/profile.json). ECC is an accelerator, not a dependency: the `crew` protocol works without it, so Codex works as an equal.
+- **[ECC](https://github.com/affaan-m/ECC)** is enabled for Claude Code automatically (`.claude/settings.json`). Which ECC skills to use per role is in [`ecc/profile.json`](ecc/profile.json). ECC is an accelerator, not a dependency: the `crew` protocol works without it, so Codex works as an equal. Its hooks run the `minimal` profile (`ECC_HOOK_PROFILE`), so ECC adds no blocking gates of its own (such as GateGuard) that other hosts do not have; a project that wants them sets `ecc.hook_profile` to `standard` or `strict` in `crew.config.json`.
 - **Optional MCP servers** live in `crew.config.json -> mcp` and are off by default. Keys come only from environment variables, never from files:
   - `context7`: fresh library and API documentation (enable this first);
   - `perplexity`: deep web search for kickoff and pitches (`PERPLEXITY_API_KEY`; verify the package name before enabling);
