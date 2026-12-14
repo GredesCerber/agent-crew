@@ -11,6 +11,9 @@ import { aggregate, recordEvent, readEvents, metricsRoot, branchIssue, parseSinc
 import { ok, fail } from '../src/core/output.js';
 
 const CREW = join(import.meta.dirname, '..', 'bin', 'crew.js');
+// #149: npm test turns metrics off (test/setup-env.js); this file tests them, in its own process
+delete process.env.CREW_METRICS;
+
 const crew = (args, cwd, env = {}) => {
   const r = spawnSync(process.execPath, [CREW, ...args, '--json'], { cwd, encoding: 'utf8', env: { ...process.env, CREW_METRICS: '', ...env } });
   return { code: r.status, out: JSON.parse(r.stdout) };

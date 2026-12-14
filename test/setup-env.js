@@ -21,3 +21,8 @@ export function clearSessionEnv(env = process.env) {
 }
 
 clearSessionEnv();
+
+// crew appends every command to <project root>/.crew/metrics.jsonl, and the root of a worktree is the main checkout.
+// Tests spawn crew from inside this repository, so without this they fill the developer's real metrics log with
+// fixture refusals (#149). A test that checks metrics sets CREW_METRICS itself.
+process.env.CREW_METRICS = 'off';
