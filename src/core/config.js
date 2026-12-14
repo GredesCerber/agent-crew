@@ -131,8 +131,10 @@ export function agentId(env = process.env) {
 /** vendor[/model]@machine from CREW_AGENT, without any session number: what a new session claims a slot for. */
 export function baseAgentId(env = process.env) {
   // A shell inside Claude Code (CLAUDECODE=1, also in cloud sessions) is the Claude agent, not a person, even where
-  // no crew config set CREW_AGENT (a cloud session that only has the repo)
-  const raw = env.CREW_AGENT || (env.CLAUDE_CODE_REMOTE === 'true' || env.CLAUDECODE === '1' ? 'claude' : 'human');
+  // no crew config set CREW_AGENT (a cloud session that only has the repo). The same for the terminal of Antigravity's
+  // agent (ANTIGRAVITY_AGENT=1, #155): its name there is the adapter's, gemini.
+  const raw = env.CREW_AGENT || (env.CLAUDE_CODE_REMOTE === 'true' || env.CLAUDECODE === '1' ? 'claude'
+    : env.ANTIGRAVITY_AGENT === '1' ? 'gemini' : 'human');
   return raw.includes('@') ? raw : `${raw}@${machineName(env)}`;
 }
 
