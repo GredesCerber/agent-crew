@@ -101,8 +101,9 @@ export function spawnAgent(spec, { cwd, env, timeoutMs, logFile }) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      if (out !== 'ignore') out.end();
-      done(r);
+      // #151: resolve once the log is on disk; a caller reads it right after the await
+      if (out !== 'ignore') out.end(() => done(r));
+      else done(r);
     };
     child.on('error', (e) => finish({ code: -1, timedOut, error: e.message }));
     child.on('close', (code, signal) => finish({ code: code ?? -1, signal, timedOut }));
