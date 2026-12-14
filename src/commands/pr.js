@@ -222,6 +222,7 @@ export const prOpen = {
           : !lc.green || !full ? 'the last check was red or did not run all crew.config.json steps'
           : 'there were changes after the check',
         retry: 'crew check',
+        stop_when: 'crew check stays red on the same commit after a fix: stop and report in the issue',
       });
     }
     const issue = viewIssue(id);
