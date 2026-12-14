@@ -167,6 +167,8 @@ export function costFromLog(text = '') {
 }
 
 /** The worker loop. deps are stubbed in tests: { next, claim, release, viewIssue, spawn, adapters, ... }. */
+export const EXPERIMENTAL_NOTE = 'experimental: crew worker can still stall or requeue a task with uncommitted work (#134, #135); the supported path is an agent session working crew task next';
+
 export async function runWorker(opts, deps = {}) {
   const d = { ...defaultDeps(), ...deps };
   const {
@@ -191,6 +193,8 @@ export async function runWorker(opts, deps = {}) {
       stop_when: 'the required host is not among the adapters',
     });
   }
+  // #160: experimental until its open bugs (#134, #135) are fixed; the interactive loop is the supported path
+  d.log(EXPERIMENTAL_NOTE);
   const { config, root } = d.loadConfig();
   const model = opts.model || config.tiers?.[tier]?.[host] || undefined;
   const agent = `${host}/${model || 'default'}`;
@@ -418,7 +422,7 @@ export async function runWorker(opts, deps = {}) {
 
 export default {
   name: 'worker',
-  summary: 'Run an agent (claude/codex) without a UI: it takes tasks one at a time, a new session per task',
+  summary: 'Experimental: run an agent (claude/codex) without a UI: it takes tasks one at a time, a new session per task',
   agent: false,
   args: [
     { name: 'host', type: 'string', required: true, description: 'which agent: claude, codex' },

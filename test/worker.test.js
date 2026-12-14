@@ -72,7 +72,8 @@ test('worker: the happy path - handed in all tasks, the queue is empty', async (
   assert.deepEqual(s.spec.writableDirs, ['/repo/.git']);
   assert.match(s.spec.input, /issue #1/);
   assert.equal(calls.release.length, 0);
-  assert.equal(calls.logs.length, 4); // start + result for each task
+  assert.equal(calls.logs.length, 5); // the experimental note, then start + result for each task
+  assert.match(calls.logs[0], /^experimental: crew worker/); // #160
 });
 
 test('worker: pause from task next - an immediate stop, takes nothing', async () => {
