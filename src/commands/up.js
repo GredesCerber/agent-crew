@@ -19,7 +19,7 @@ import { mainProtected } from './pr.js';
 import { policyFrom } from './captain.js';
 import { explainPolicy } from '../core/captain.js';
 import { LOCAL_VERSION, compareVersions } from '../core/version.js';
-import { pinnedVersion } from '../core/guard.js';
+import { pinnedVersion, readPinVar, pinUnreadableNote } from '../core/guard.js';
 
 const LOGIN_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/;
 export const EVENT_PATH = 'events/event.json';
@@ -434,10 +434,13 @@ async function member(o, sh) {
   if (hosts.includes('codex')) j.human.push('Codex: on the first run in the project folder confirm trust (otherwise it will not read .codex/config.toml)');
 
   // 5. The crew version this repo pins: crew pr open refuses to run with an older one, and crew-guard reports its PRs (outdated_crew).
-  const pinSpec = (sh('gh', ['variable', 'get', 'CREW_HARNESS', '-R', repo], { allowFail: true }).stdout || '').trim();
+  // #128: an unreadable pin (a cloud session's proxy answers 403) is not "the repo pins nothing"
+  const pinRead = readPinVar((a, o) => sh('gh', a, o), { args: ['variable', 'get', 'CREW_HARNESS', '-R', repo] });
+  const pinSpec = pinRead.state === 'set' ? pinRead.pin : '';
   const pinned = pinnedVersion(pinSpec);
   const versionCmp = pinned ? compareVersions(LOCAL_VERSION, pinned) : 0;
-  if (!pinned) j.add('version', 'skipped', 'the repo pins no crew version (CREW_HARNESS)');
+  if (pinRead.state === 'unreadable') j.add('version', 'skipped', pinUnreadableNote(pinRead.reason, `whether crew ${LOCAL_VERSION} is older than the repo's pin was not checked: crew pr open and CI check it`));
+  else if (!pinned) j.add('version', 'skipped', 'the repo pins no crew version (CREW_HARNESS)');
   else if (versionCmp < 0) {
     j.add('version', 'failed', `your crew is ${LOCAL_VERSION}, the repo pins ${pinned}`);
     j.human.push(`update crew to the version this repo uses: npm install -g ${pinSpec} (then crew up --join ${repo} again)`);
