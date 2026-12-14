@@ -16,3 +16,16 @@ test('#126: npm test loads the setup before any test file', () => {
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
   assert.match(pkg.scripts.test, /--import \.\/test\/setup-env\.js/);
 });
+
+test('#149: npm test turns metrics off, so a spawned crew does not write to the checkout\'s metrics log', async () => {
+  assert.equal(process.env.CREW_METRICS, 'off');
+  const { mkdtempSync, writeFileSync, existsSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const { spawnSync } = await import('node:child_process');
+  const root = mkdtempSync(join(tmpdir(), 'crew-149-'));
+  writeFileSync(join(root, 'crew.config.json'), '{}');
+  const crew = new URL('../bin/crew.js', import.meta.url);
+  spawnSync(process.execPath, [crew.pathname.replace(/^\/([A-Za-z]:)/, '$1'), 'task', 'claim', 'not-a-number', '--json'], { cwd: root, encoding: 'utf8', env: process.env });
+  assert.ok(!existsSync(join(root, '.crew', 'metrics.jsonl')), 'a crew run under npm test must not write metrics');
+});

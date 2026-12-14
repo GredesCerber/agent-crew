@@ -70,7 +70,9 @@ test('#5 worker commands are written to the metrics with the agent id', async ()
   writeFileSync(join(root, 'crew.config.json'), '{}');
   const fake = { name: 'task claim', run: async () => ({ schema: 'crew/v1', status: 'success', summary: 'ok', next_actions: [], artifacts: { issue: 12 }, error: null }) };
   const prev = process.env.CREW_AGENT;
+  const prevMetrics = process.env.CREW_METRICS;
   process.env.CREW_AGENT = 'codex/test';
+  delete process.env.CREW_METRICS; // #149: npm test turns metrics off; this test checks them
   // #86: the tests run inside a claimed task worktree, whose .crew/agent-id pin would name the agent instead
   const home = process.cwd();
   process.chdir(root);
@@ -79,6 +81,7 @@ test('#5 worker commands are written to the metrics with the agent id', async ()
   } finally {
     process.chdir(home);
     if (prev === undefined) delete process.env.CREW_AGENT; else process.env.CREW_AGENT = prev;
+    if (prevMetrics === undefined) delete process.env.CREW_METRICS; else process.env.CREW_METRICS = prevMetrics;
   }
   const ev = JSON.parse(readFileSync(join(root, '.crew', 'metrics.jsonl'), 'utf8').trim().split('\n').pop());
   assert.equal(ev.command, 'task claim');
