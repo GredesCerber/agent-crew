@@ -5,6 +5,8 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+## [0.23.0] — 2026-12-14
+
 ### Added
 - `crew pr merge <n>` lands a PR in one step after a human says yes (#139). It merges only the commit every reported check passed on (the latest run per check; `--expected-head` refuses if the head moved), judges the merge by GitHub's answer rather than gh's exit code, then marks the task done, closes it, removes its folder and fast-forwards the main folder. A step after the merge that fails is a warning naming the command to run by hand. Human only: not exposed over MCP.
 
