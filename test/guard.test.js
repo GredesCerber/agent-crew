@@ -36,9 +36,13 @@ test('PR parsing: Closes #N and the author agent', () => {
 });
 
 test('protected paths: agent rules and CI', () => {
-  for (const p of ['crew.config.json', '.github/workflows/crew.yml', 'AGENTS.md', 'CLAUDE.md', 'agents/roles/builder.md', 'events/e.json', './AGENTS.md']) {
+  for (const p of ['crew.config.json', '.github/workflows/crew.yml', 'AGENTS.md', 'CLAUDE.md', 'agents/roles/builder.md', 'agents/skills/x/SKILL.md', './AGENTS.md', '.github/actions/x', '.github/CODEOWNERS']) {
     assert.ok(isProtected(p), p);
   }
+  for (const p of ['events/e.json', '.github/ISSUE_TEMPLATE/bug.yml', '.github/pull_request_template.md']) assert.ok(!isProtected(p), p);
+  assert.ok(isProtected('events/active.json', { event: 'events/active.json' }));
+  assert.ok(isProtected('.claude/settings.json', { generated: ['.claude/settings.json'] }));
+  assert.ok(!isProtected('.claude/settings.json'));
   for (const p of ['web/AGENTS.md', 'api/crew.config.json.bak', 'docs/x.md', 'github/x']) assert.ok(!isProtected(p), p);
 });
 
@@ -202,8 +206,8 @@ test('a tests task touches only tests/pending/<T>/', () => {
     comments: ok,
     files: [{ filename: 'tests/pending/T4/test_register.py', status: 'added' }, { filename: 'web/src/register.tsx', status: 'added' }],
   });
-  assert.equal(bad.state, 'failure');
-  assert.deepEqual(bad.problems.find((p) => p.rule === 'tests_task_scope').files, ['web/src/register.tsx']);
+  assert.ok(!bad.problems.some((p) => p.rule === 'tests_task_scope'), 'an advisory since #158');
+  assert.deepEqual(bad.advisories.find((p) => p.rule === 'tests_task_scope').files, ['web/src/register.tsx']);
 });
 
 test('a code task moves the tests unchanged; an edit or a forgotten file -> failure', () => {

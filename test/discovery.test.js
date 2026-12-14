@@ -28,7 +28,9 @@ test('phase: discovery allows only docs/ and spikes/; build refuses changes to s
   assert.equal(phaseProblems([f('spikes/x/a.js')], { phase: 'build' })[0].rule, 'spike_in_build');
   assert.deepEqual(phaseProblems([f('spikes/x/a.js', 'removed'), f('web/a.ts')], {}), []);
   const g = evaluateGuard({ body: 'Closes #1\n**Agent:** `claude@pc`', headSha: 'abcdef1234567', files: [f('api/main.py')], commits: [{ sha: 'abcdef1234567', agent: 'claude@pc' }], config: { phase: 'discovery' } });
-  assert.ok(g.problems.some((x) => x.rule === 'discovery_phase'), 'crew-guard enforces it');
+  assert.ok(!g.problems.some((x) => x.rule === 'discovery_phase'), 'reported, not blocking (#158)');
+  assert.ok(g.advisories.some((x) => x.rule === 'discovery_phase'));
+  assert.notEqual(g.state, 'failure');
 });
 
 test('research blocks: parsed with defaults; bad ids and duplicates are reported; the template parses', () => {

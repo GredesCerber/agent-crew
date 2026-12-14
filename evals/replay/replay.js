@@ -12,7 +12,7 @@ import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
-import { evaluateGuard, linkedIssue, taskOfBranch, authorAgent, prCrewVersion, reviewPolicy, GUARD_CONTEXT } from '../../src/core/guard.js';
+import { evaluateGuard, BLOCKING_RULES, linkedIssue, taskOfBranch, authorAgent, prCrewVersion, reviewPolicy, GUARD_CONTEXT } from '../../src/core/guard.js';
 import { pastGates } from '../../src/core/flow.js';
 import { uncoveredFiles } from '../../src/commands/check.js';
 import { DEFAULT_CONFIG } from '../../src/core/config.js';
@@ -23,9 +23,9 @@ import { defaultOut } from './fetch.js';
 export const SUMMARY_SCHEMA = 'crew-replay-summary/v1';
 
 /** The blocking rules of crew-guard (evaluateGuard().problems), so a rule that flags nothing still gets a row. */
-export const RULES = ['tests_task_scope', 'pending_tests_not_moved', 'protected_paths', 'secret_suspected', 'discovery_phase', 'spike_in_build', 'acceptance_changed', 'changes_requested'];
-/** The advisories of crew-guard (evaluateGuard().advisories): reported, never blocking. The last four are paperwork (#80). */
-export const ADVISORIES = ['no_tests_changed', 'tests_weakened', 'outside_area', 'closes', 'outdated_crew', 'agent_trailer', 'not_crew_pr', 'protected_by_captain'];
+export const RULES = BLOCKING_RULES;
+/** The advisories of crew-guard (evaluateGuard().advisories): reported, never blocking (#158 moved tests_task_scope and discovery_phase here). The paperwork ones are #80. */
+export const ADVISORIES = ['no_tests_changed', 'tests_weakened', 'outside_area', 'closes', 'outdated_crew', 'agent_trailer', 'not_crew_pr', 'protected_by_captain', 'protected_soft', 'generated_files_unread', 'tests_task_scope', 'discovery_phase', 'spike_before_build'];
 const STATES = ['failure', 'pending', 'success'];
 const GATES = ['red_at_merge', 'pending_at_merge', 'outside_crew'];
 

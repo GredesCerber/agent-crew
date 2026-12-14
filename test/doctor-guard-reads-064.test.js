@@ -144,7 +144,7 @@ test('crew guard names its reads with the arguments its readers use', () => {
   assert.ok(readsOnly([...first, ...second]), 'reads only: the status is still written by its own call');
 });
 
-test('crew guard decides from the answers fetched together, and asks GitHub nothing a second time', () => {
+test('crew guard decides from the answers fetched together, and asks GitHub nothing a second time', async () => {
   dropWarm();
   const sha = 'a'.repeat(40);
   const view = { number: 7, body: 'Closes #12\n\ncrew: 0.0.0', headRefOid: sha, baseRefOid: 'b'.repeat(40), labels: [{ name: 'risk:low' }], createdAt: '2026-12-04T10:00:00Z', comments: [], state: 'OPEN', author: { login: 'dev' } };
@@ -160,7 +160,7 @@ test('crew guard decides from the answers fetched together, and asks GitHub noth
   const batches = [];
   const warmUp = (calls) => { batches.push(calls.map((c) => c.args.slice(0, 2).join(' '))); return warm(calls, { many: (cs) => cs.map(github) }); };
 
-  const r = guard.run({ pr: 7 }, { warm: warmUp });
+  const r = await guard.run({ pr: 7 }, { warm: warmUp, buildFiles: async () => ({ files: [] }) });
   assert.equal(r.schema, 'crew/v1');
   assert.equal(r.artifacts.pr, 7);
   assert.equal(r.artifacts.sha, sha);
@@ -174,7 +174,7 @@ test('crew guard decides from the answers fetched together, and asks GitHub noth
   dropWarm();
   batches.length = 0;
   view.body = 'no task';
-  guard.run({ pr: 7 }, { warm: warmUp });
+  await guard.run({ pr: 7 }, { warm: warmUp, buildFiles: async () => ({ files: [] }) });
   assert.equal(batches.length, 1);
   dropWarm();
 });

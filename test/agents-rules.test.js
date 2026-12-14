@@ -13,7 +13,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { evaluateGuard, WAIVABLE } from '../src/core/guard.js';
+import { evaluateGuard, WAIVABLE, BLOCKING_RULES } from '../src/core/guard.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const read = (...parts) => readFileSync(join(ROOT, ...parts), 'utf8');
@@ -72,10 +72,10 @@ let scanned = null;
 function ruleSources() {
   if (scanned) return scanned;
   const guard = read('src', 'core', 'guard.js');
-  // blocking: pushed to crew-guard's problems, plus the phase rules (core/discovery.js) that evaluateGuard spreads into them
-  const blocking = [...names(guard, /problems\.push\(\{\s*rule: '(\w+)'/g), ...names(read('src', 'core', 'discovery.js'), /\brule: '(\w+)'/g)];
-  // advisory: every other rule crew-guard names; it is reported and the status does not change
-  const advisory = names(guard, /\brule: '(\w+)'/g).filter((r) => !blocking.includes(r));
+  // blocking: the one list evaluateGuard splits by (#158); a rule it finds that is not on it is an advisory
+  const blocking = BLOCKING_RULES;
+  // advisory: every other rule crew-guard (and the phase rules of core/discovery.js) names; reported, the status does not change
+  const advisory = [...names(guard, /\brule: '(\w+)'/g), ...names(read('src', 'core', 'discovery.js'), /\brule: '(\w+)'/g)].filter((r) => !blocking.includes(r));
   const src = join(ROOT, 'src');
   const code = readdirSync(src, { recursive: true }).filter((f) => f.endsWith('.js')).map((f) => readFileSync(join(src, f), 'utf8')).join('\n');
   scanned = {
