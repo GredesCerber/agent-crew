@@ -69,7 +69,7 @@ export default {
     const view = read();
     if (view.error) return fail('pr_unread', `Could not read PR #${pr}: ${view.error}`, { retry: `gh pr view ${pr}`, stop_when: 'the PR does not exist in this repository' });
     if (view.state !== 'OPEN') return fail('pr_not_open', `PR #${pr} is ${String(view.state).toLowerCase()}, not open`, { retry: 'gh pr list' });
-    if (view.isDraft) return fail('pr_draft', `PR #${pr} is a draft`, { retry: `gh pr ready ${pr}, then crew pr merge ${pr}` });
+    if (view.isDraft) return fail('pr_draft', `PR #${pr} is a draft`, { cause_hint: 'a draft was opened without a green crew check, so crew does not merge it', retry: `the author: crew check (green), then crew pr open without --draft (marks it ready); then crew pr merge ${pr}`, stop_when: 'the author cannot get a green crew check: stop and report in the issue' });
     if (String(view.mergeable).toUpperCase() === 'CONFLICTING') {
       return fail('conflict', `PR #${pr} conflicts with ${view.baseRefName}`, { cause_hint: 'the author resolves it: rebase or merge the base into the branch, then push', retry: `crew pr merge ${pr} after the fix is pushed and checked` });
     }

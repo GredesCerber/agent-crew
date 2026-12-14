@@ -190,178 +190,242 @@ export function pinGate(sh, root) {
   };
 }
 
-export const prOpen = {
-  name: 'pr open',
-  summary: 'Open a PR for the current task (only after a green crew check)',
-  usesCwd: true,
-  args: [
-    { name: 'draft', type: 'boolean', description: 'draft PR' },
-    { name: 'summary', type: 'string', description: 'what was done, for the PR description: one line per bullet, in English' },
-  ],
-  run({ draft, summary, cwd }) {
-    const { root } = loadConfig(cwd);
-    const branch = currentBranch(root);
-    const id = issueFromBranch(branch);
-    if (!id) {
-      return fail('not_task_branch', `Branch ${branch} does not look like crew/<number>-...`, {
-        cause_hint: 'work must start from a claimed task',
-        retry: 'crew task next → crew task claim <id>',
-      });
-    }
-    if (git(['status', '--porcelain'], { cwd: root }).stdout) {
-      return fail('dirty_tree', 'There are uncommitted changes', { retry: 'crew commit -m "..." and run crew check again' });
-    }
-    const lcPath = join(root, '.crew', 'last-check.json');
-    const sha = git(['rev-parse', 'HEAD'], { cwd: root }).stdout;
-    const lc = existsSync(lcPath) ? JSON.parse(readFileSync(lcPath, 'utf8')) : null;
-    const { config: cfg } = loadConfig(cwd);
-    // Compared against the FULL list of config steps: a partial run (--only) or an old config does not count.
-    const full = lc && isFullRun(lc.results ?? [], cfg.check ?? []);
-    // What the run proved (#10). An older crew wrote no outcome and green:true for a run where every step was skipped.
-    const outcome = lc && (lc.outcome ?? ((lc.results ?? []).some((r) => !r.ok) ? 'fail' : (lc.results ?? []).some((r) => !r.skipped) ? 'pass' : 'not_verified'));
-    // "Nothing to verify" rests on the base the check compared with, which the agent being checked could have set
-    // (CREW_BASE_SHA). Compare with main again here, ignoring it: code changed means the check proved nothing.
-    let unverifiedCode = [];
-    if (outcome === 'not_applicable') {
-      const changed = changedFiles(root, resolveBase(root, { env: {} }));
-      unverifiedCode = changed === null ? ['(no origin/main to compare with: git fetch origin)'] : changed.filter((p) => !isNonCode(p));
-    }
-    if (!lc || !lc.green || lc.partial || !full || !SUBMITTABLE.includes(outcome) || unverifiedCode.length || lc.sha !== sha || lc.dirty) {
-      return fail('check_required', 'No green full crew check for the current commit', {
-        cause_hint: !lc ? 'crew check has not been run yet'
-          : lc.partial ? 'the last run was partial (--only)'
-          : outcome === 'not_verified' ? 'the last crew check verified nothing: no check step ran on this change (crew check says what to do)'
-          : unverifiedCode.length ? `the last crew check found nothing to verify, but compared with origin/main this change touches code: ${unverifiedCode.slice(0, 5).join(', ')}; run crew check without CREW_BASE_SHA`
-          : !lc.green || !full ? 'the last check was red or did not run all crew.config.json steps'
-          : 'there were changes after the check',
-        retry: 'crew check',
-        stop_when: 'crew check stays red on the same commit after a fix: stop and report in the issue',
-      });
-    }
-    const issue = viewIssue(id);
-    const agent = agentId();
-    const vendor = vendorOf(agent);
-    // Is the task still mine? Otherwise (the lease was taken away, someone else claimed it) — two PRs for one task.
-    const lease = checkLease({ id, me: agent, view: () => issue });
-    if (lease.state === 'lost') return leaseLostError(fail, id, lease, agent);
-    // An outdated local crew opened PRs that bypassed review at the hackathon: refuse when the repo pins a newer one.
-    // #128: a pin that cannot be read (a cloud session's proxy answers 403) is not "no pin": say so and leave the check to CI.
-    // Not a refusal: that would block every cloud PR, and crew-guard in CI reads the variable from vars.
-    const { requiredVersion, pinNote } = pinGate(gh, root);
-    if (requiredVersion && compareVersions(LOCAL_VERSION, requiredVersion) === -1) {
-      return fail('outdated_crew', `This repo uses agent-crew ${requiredVersion}, your crew is ${LOCAL_VERSION}`, {
-        cause_hint: 'fixes and rules of the newer version would not apply to your PR',
-        retry: `tell the human: npm i -g @gredescerber/agent-crew@${requiredVersion}, restart the agent session, then crew pr open`,
-        stop_when: 'you cannot update — ask the human',
-      });
-    }
-    // A PR that conflicts with main sits silently (CI does not even start). Shared files (translations, contracts)
-    // conflicted all the time at the hackathon: catch it here, before pushing, with the exact files.
-    const conflicts = mainConflicts(root);
-    if (conflicts.length) {
-      return fail('conflicts_with_main', `The branch conflicts with main in ${conflicts.length} file(s): ${conflicts.slice(0, 5).join(', ')}`, {
-        cause_hint: 'someone merged changes to the same lines; shared append-only files (translations, lists) conflict most often',
-        retry: 'git merge origin/main → resolve the conflicts (keep both sides where they just add) → crew commit -m "merge main" → crew check → crew pr open',
-        stop_when: 'you cannot tell which side is right — crew ask <area of the file> --text "..."',
-        artifacts: { conflicts },
-      });
-    }
+/** The "## Checks" section of a PR body replaced by `line` (up to the next "## " heading); appended when there is none. */
+export function withChecks(body, line) {
+  const text = String(body ?? '');
+  const section = /^## Checks[ \t]*\r?\n[\s\S]*?(?=^## |(?![\s\S]))/m;
+  if (!section.test(text)) return `${text.trimEnd()}\n\n## Checks\n${line}\n`;
+  return text.replace(section, () => `## Checks\n${line}\n\n`);
+}
 
-    // A PR for this branch is already open (rework after review) — we only push and do not create a second PR.
-    const existing = ghJson(['pr', 'view', branch, '--json', 'url,state,number,body,labels'], { cwd: root, allowFail: true });
-    git(['push', '-u', 'origin', branch], { cwd: root });
-    if (existing?.state === 'OPEN') {
-      // Re-stamp the crew version (crew guard fails PRs made with a crew older than the repo pins).
-      const stamp = `<!-- crew:pr version=${LOCAL_VERSION} -->`;
-      const oldBody = String(existing.body ?? '');
-      const stamped = /<!-- crew:pr version=[^>]*-->/.test(oldBody) ? oldBody.replace(/<!-- crew:pr version=[^>]*-->/, stamp) : `${oldBody.trimEnd()}\n${stamp}\n`;
-      const newBody = withSummary(stamped, summaryBullets(summary));
-      const restamp = newBody !== oldBody ? gh(['pr', 'edit', String(existing.number), '--body-file', '-'], { cwd: root, allowFail: true, input: newBody }) : { code: 0 };
-      setStatus(id, 'review', { from: ['claimed', 'blocked'] });
-      // a failed re-stamp leaves the outdated_crew advisory on the PR although everything else worked: say so
-      const stampNote = restamp.code === 0 ? [] : [`the description of PR #${existing.number} (crew version stamp, summary) was not updated (${(restamp.stderr || restamp.stdout || 'gh pr edit failed').split('\n')[0]}): run crew pr open again; if crew-guard says outdated_crew, tell the human`];
-      const noSummary = summaryMissing(restamp.code === 0 ? newBody : oldBody);
-      // #129: a label write that failed when the PR was opened is repaired here; labels already on the PR stay.
-      // Only when the labels could be read: adding blind could put a second risk label next to the one there.
-      const risk = mergePolicy(labelValue(issue, 'risk') ?? 'med').risk;
-      const labelNote = Array.isArray(existing.labels)
-        ? addPrLabels(existing.number, missingPrLabels(existing.labels, { risk, vendor }), (a) => gh(a, { cwd: root, allowFail: true }))
-        : null;
-      return ok(`PR updated: ${existing.url} (commit ${sha.slice(0, 7)}) — a new review of this commit is needed${noSummary ? '; "What was done" is still empty' : ''}`, {
-        status: stampNote.length || noSummary || labelNote ? 'warning' : 'success',
-        artifacts: { pr: existing.url, issue: id, branch, updated: true, sha, stamped: restamp.code === 0, summary: !noSummary, risk_labeled: Array.isArray(existing.labels) ? !labelNote : null, pin_read: !pinNote },
-        next_actions: [...(labelNote ? [labelNote] : []), ...(pinNote ? [pinNote] : []), ...(noSummary ? [SUMMARY_HINT] : []), ...stampNote, `reviewer: crew pr review ${existing.number} --verdict approve|changes (old approvals do not apply to the new commit)`, 'crew task next'],
-      });
+/**
+ * Why `lc` (the last crew check receipt) does not allow a READY PR for commit `sha`; null when it does.
+ * A draft does not need it, but its description says what this returns (the verification state).
+ */
+export function receiptProblem({ lc, sha, full, outcome, unverifiedCode = [] }) {
+  if (lc && lc.green && !lc.partial && full && SUBMITTABLE.includes(outcome) && !unverifiedCode.length && lc.sha === sha && !lc.dirty) return null;
+  return !lc ? 'crew check has not been run yet'
+    : lc.partial ? 'the last run was partial (--only)'
+    : outcome === 'not_verified' ? 'the last crew check verified nothing: no check step ran on this change (crew check says what to do)'
+    : unverifiedCode.length ? `the last crew check found nothing to verify, but compared with origin/main this change touches code: ${unverifiedCode.slice(0, 5).join(', ')}; run crew check without CREW_BASE_SHA`
+    : !lc.green || !full ? 'the last check was red or did not run all crew.config.json steps'
+    : lc.sha !== sha ? `the last crew check was for commit ${String(lc.sha ?? '').slice(0, 7) || '(unknown)'}, this is ${String(sha).slice(0, 7)}`
+    : 'the last crew check ran with uncommitted changes in the tree, so it does not describe a commit: commit them, then run crew check again';
+}
+
+/** The "## Checks" line of a PR that has no usable receipt (a draft). */
+export const unverifiedLine = (sha, problem) => `- [ ] crew check on ${String(sha).slice(0, 7)}: not verified (${problem})`;
+
+/** Why main has no protection crew-guard needs, from the repo's visibility ("PUBLIC"/"PRIVATE"/…; null when unknown). */
+export function protectionNote(visibility) {
+  const v = String(visibility ?? '').toLowerCase();
+  if (v === 'private') return { why: 'private repo: main protection needs a paid GitHub plan or a public repo', human: 'main protection: a public repo or GitHub Pro/Team, then crew github setup --apply' };
+  if (v === 'public') return { why: 'protection that waits for check and crew-guard is not set up on main', human: 'main protection: crew github setup --apply' };
+  return { why: 'protection that waits for check and crew-guard is not set up on main (or could not be read)', human: 'main protection: crew github setup --apply (a private repo on the free plan needs a public repo or GitHub Pro/Team first)' };
+}
+
+const real = { loadConfig, git, gh, ghJson, currentBranch, viewIssue, setStatus, agentId, checkLease, pinGate, mainConflicts, mainProtected };
+
+/** crew pr open. `deps` replaces the outside world in tests (CLI and MCP calls cannot fill it). */
+function openPr({ draft, summary, cwd }, deps = {}) {
+  const { loadConfig, git, gh, ghJson, currentBranch, viewIssue, setStatus, agentId, checkLease, pinGate, mainConflicts, mainProtected } = { ...real, ...deps };
+  const { root, config: cfg } = loadConfig(cwd);
+  const branch = currentBranch(root);
+  const id = issueFromBranch(branch);
+  if (!id) {
+    return fail('not_task_branch', `Branch ${branch} does not look like crew/<number>-...`, {
+      cause_hint: 'work must start from a claimed task',
+      retry: 'crew task next → crew task claim <id>',
+    });
+  }
+  const warnings = []; // what the agent must do next although the PR was opened/updated
+  const dirtyTree = Boolean(git(['status', '--porcelain'], { cwd: root }).stdout);
+  const lcPath = join(root, '.crew', 'last-check.json');
+  const sha = git(['rev-parse', 'HEAD'], { cwd: root }).stdout;
+  const lc = existsSync(lcPath) ? JSON.parse(readFileSync(lcPath, 'utf8')) : null;
+  // A PR for this branch may already be open (rework after review). Whether it is a draft is read from the PR,
+  // not from the flag: --draft on a ready PR must not skip the receipt.
+  const existing = ghJson(['pr', 'view', branch, '--json', 'url,state,number,body,labels,isDraft'], { cwd: root, allowFail: true });
+  const open = existing?.state === 'OPEN';
+  const isDraftNow = open && existing.isDraft === true;
+  const staysDraft = open ? isDraftNow && Boolean(draft) : Boolean(draft);
+  // Compared against the FULL list of config steps: a partial run (--only) or an old config does not count.
+  const full = Boolean(lc) && isFullRun(lc.results ?? [], cfg.check ?? []);
+  // What the run proved (#10). An older crew wrote no outcome and green:true for a run where every step was skipped.
+  const outcome = lc ? (lc.outcome ?? ((lc.results ?? []).some((r) => !r.ok) ? 'fail' : (lc.results ?? []).some((r) => !r.skipped) ? 'pass' : 'not_verified')) : null;
+  // "Nothing to verify" rests on the base the check compared with, which the agent being checked could have set
+  // (CREW_BASE_SHA). Compare with main again here, ignoring it: code changed means the check proved nothing.
+  let unverifiedCode = [];
+  if (outcome === 'not_applicable') {
+    const changed = changedFiles(root, resolveBase(root, { env: {} }));
+    unverifiedCode = changed === null ? ['(no origin/main to compare with: git fetch origin)'] : changed.filter((p) => !isNonCode(p));
+  }
+  const problem = receiptProblem({ lc, sha, full, outcome, unverifiedCode });
+  // A ready PR needs the receipt; a draft (new, or already one and staying one) may be pushed without it.
+  if (problem && !staysDraft) {
+    return fail('check_required', 'No green full crew check for the current commit', {
+      cause_hint: problem,
+      retry: 'crew check',
+      stop_when: 'crew check stays red on the same commit after a fix: stop and report in the issue',
+    });
+  }
+  const checksLine = problem ? unverifiedLine(sha, problem) : checkLine({ outcome, results: lc?.results ?? [], uncovered: lc?.uncovered ?? [] }, sha);
+  if (dirtyTree) {
+    warnings.push(`there are uncommitted changes: they are not in the PR (only commit ${sha.slice(0, 7)} is pushed); if they belong in it: crew commit -m "...", crew check, crew pr open`);
+  }
+  const issue = viewIssue(id);
+  const agent = agentId();
+  const vendor = vendorOf(agent);
+  // Is the task still mine? Otherwise (the lease was taken away, someone else claimed it) — two PRs for one task.
+  const lease = checkLease({ id, me: agent, view: () => issue });
+  if (lease.state === 'lost') return leaseLostError(fail, id, lease, agent);
+  // An outdated local crew opened PRs that bypassed review at the hackathon. Now a warning (crew-guard in CI reports it
+  // too), and auto-merge stays off until the PR is made with the pinned version.
+  // #128: a pin that cannot be read (a cloud session's proxy answers 403) is not "no pin": say so and leave the check to CI.
+  const { requiredVersion, pinNote } = pinGate(gh, root);
+  const outdated = Boolean(requiredVersion) && compareVersions(LOCAL_VERSION, requiredVersion) === -1;
+  if (outdated) {
+    warnings.push(`this repo uses agent-crew ${requiredVersion}, your crew is ${LOCAL_VERSION}: auto-merge stays off; tell the human: npm i -g @gredescerber/agent-crew@${requiredVersion}, restart the agent session, then crew pr open again`);
+  }
+  // A PR that conflicts with main sits silently (CI does not even start): say it here, with the exact files; auto-merge stays off.
+  const conflicts = mainConflicts(root);
+  if (conflicts.length) {
+    warnings.push(`the branch conflicts with main in ${conflicts.length} file(s): ${conflicts.slice(0, 5).join(', ')}: auto-merge stays off; git merge origin/main → resolve the conflicts (keep both sides where they just add) → crew commit -m "merge main" → crew check → crew pr open; if you cannot tell which side is right: crew ask <area of the file> --text "..."`);
+  }
+  const holdAuto = outdated || conflicts.length > 0;
+  const withHold = (p) => (holdAuto && p.auto ? { ...p, auto: false, note: `${outdated ? 'outdated crew' : 'conflicts with main'} — auto-merge is not enabled` } : p);
+  const risk = labelValue(issue, 'risk') ?? 'med';
+  // GitHub auto-merge on a branch without protection merges the PR at once, skipping review and crew-guard: only enable it when main waits for both.
+  const autoMerge = (target, policy) => {
+    if (!policy.auto) return { merge: policy.note, warn: null };
+    if (!mainProtected(root)) {
+      const prot = protectionNote(visibilityOf(gh, root));
+      warnings.push(`do not merge yourself: crew task next hands out the merge (kind: merge) when review and crew-guard are green; for the human — ${prot.human}`);
+      return { merge: `main is not protected (${prot.why}) — auto-merge not enabled; the agent that crew task next hands the merge to will merge after review`, warn: true };
     }
-    const bullets = summaryBullets(summary);
-    const body = [
-      `Closes #${id}`,
-      '',
-      `**Agent:** \`${agent}\``,
-      `<!-- crew:pr version=${LOCAL_VERSION} -->`,
-      '',
-      '## What was done',
-      bullets || SUMMARY_PLACEHOLDER,
-      '',
-      '## Checks',
-      checkLine({ outcome, results: lc.results, uncovered: lc.uncovered }, sha),
-      '',
-      '## Review checklist (filled in by a reviewer from another vendor)',
-      '- [ ] No behavioural regressions / demo path not broken',
-      '- [ ] Security assumptions (secrets, auth, input, prompt injection)',
-      '- [ ] Data integrity and conformance to contracts/',
-      '- [ ] Error handling (no swallowed exceptions, fallbacks exist)',
-      '- [ ] Rollout safety (rollback possible, does not break main)',
-    ].join('\n');
-    // Visual change: show the human and the reviewer what it looked like before and after (crew shots).
-    const changed = git(['diff', '--name-only', 'origin/main...HEAD'], { cwd: root, allowFail: true }).stdout.split('\n').filter(Boolean);
-    const ui = uiFiles(changed);
-    const shots = listShots(root, id);
-    const repoSlug = /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(git(['remote', 'get-url', 'origin'], { cwd: root, allowFail: true }).stdout)?.[1];
-    const visual = repoSlug ? shotsSection({ repo: repoSlug, sha, shots }) : '';
-    const fullBody = visual ? `${body}\n\n${visual}` : body;
-    const noShots = ui.length > 0 && !Object.keys(shots).length;
-    const args = ['pr', 'create', '--head', branch, '--title', `${issue.title} (#${id})`, '--body', fullBody];
-    if (draft) args.push('--draft');
-    const url = gh(args, { cwd: root }).stdout.split('\n').pop();
-    const policy = mergePolicy(labelValue(issue, 'risk') ?? 'med', { draft });
-    const labelNote = addPrLabels(url, missingPrLabels([], { risk: policy.risk, vendor }), (a) => gh(a, { cwd: root, allowFail: true }));
-    setStatus(id, 'review', { from: ['claimed'] });
-    let merge = policy.note;
-    let status = 'success';
-    // A private repo on the free plan: there is no main protection, and GitHub "auto-merge" merges the PR immediately, without review or crew-guard
-    //. So we do not enable auto-merge: crew task next will hand out the merge after a green crew-guard.
-    const guarded = policy.auto ? mainProtected(root) : true;
-    if (policy.auto && !guarded) {
-      status = 'warning';
-      merge = 'main is not protected (private repo on the free plan) — auto-merge not enabled; the agent that crew task next hands the merge to will merge after review';
-    } else if (policy.auto) {
-      const r = gh(['pr', 'merge', url, ...policy.args], { cwd: root, allowFail: true });
-      if (r.code !== 0) {
-        // Without main protection GitHub auto-merge is unavailable. We do NOT merge directly — review is mandatory.
-        status = 'warning';
-        merge = `auto-merge did not enable: ${(r.stderr || r.stdout).split('\n')[0]}`;
-      }
+    const r = gh(['pr', 'merge', String(target), ...policy.args], { cwd: root, allowFail: true });
+    if (r.code !== 0) return { merge: `auto-merge did not enable: ${(r.stderr || r.stdout).split('\n')[0]}`, warn: true };
+    return { merge: policy.note, warn: null, enabled: true };
+  };
+
+  git(['push', '-u', 'origin', branch], { cwd: root });
+  if (open) {
+    // Re-stamp the crew version (crew guard fails PRs made with a crew older than the repo pins) and the checks line.
+    const stamp = `<!-- crew:pr version=${LOCAL_VERSION} -->`;
+    const oldBody = String(existing.body ?? '');
+    const stamped = /<!-- crew:pr version=[^>]*-->/.test(oldBody) ? oldBody.replace(/<!-- crew:pr version=[^>]*-->/, stamp) : `${oldBody.trimEnd()}\n${stamp}\n`;
+    const newBody = withChecks(withSummary(stamped, summaryBullets(summary)), checksLine);
+    const restamp = newBody !== oldBody ? gh(['pr', 'edit', String(existing.number), '--body-file', '-'], { cwd: root, allowFail: true, input: newBody }) : { code: 0 };
+    setStatus(id, 'review', { from: ['claimed', 'blocked'] });
+    // a failed re-stamp leaves the outdated_crew advisory on the PR although everything else worked: say so
+    if (restamp.code !== 0) warnings.push(`the description of PR #${existing.number} (crew version stamp, summary, checks) was not updated (${(restamp.stderr || restamp.stdout || 'gh pr edit failed').split('\n')[0]}): run crew pr open again; if crew-guard says outdated_crew, tell the human`);
+    const noSummary = summaryMissing(restamp.code === 0 ? newBody : oldBody);
+    // #129: a label write that failed when the PR was opened is repaired here; labels already on the PR stay.
+    // Only when the labels could be read: adding blind could put a second risk label next to the one there.
+    const policyRisk = mergePolicy(risk).risk;
+    const labelNote = Array.isArray(existing.labels)
+      ? addPrLabels(existing.number, missingPrLabels(existing.labels, { risk: policyRisk, vendor }), (a) => gh(a, { cwd: root, allowFail: true }))
+      : null;
+    let ready = false;
+    let merge = null;
+    if (isDraftNow && !draft) {
+      // draft → ready goes through here, not through a bare gh pr ready: the receipt was required above.
+      const r = gh(['pr', 'ready', String(existing.number)], { cwd: root, allowFail: true });
+      ready = r.code === 0;
+      if (!ready) warnings.push(`PR #${existing.number} was not marked ready (${(r.stderr || r.stdout || 'gh pr ready failed').split('\n')[0]}): run crew pr open again`);
+      else merge = autoMerge(existing.url, withHold(mergePolicy(risk))).merge;
+    } else if (!isDraftNow && draft) {
+      warnings.push(`PR #${existing.number} is not a draft: --draft was ignored and it stays ready (its receipt was required)`);
     }
-    const { config } = loadConfig(cwd);
-    const rp = reviewPolicy(config);
-    const need = policy.risk === 'high' ? rp.approvals_high : rp.approvals;
-    const who = rp.require === 'other-vendor' ? `an agent from another vendor (not ${vendor})` : `another agent (not ${agent})`;
-    return ok(`PR opened: ${url} (${merge})${bullets ? '' : '; "What was done" is still empty'}`, {
-      status: bullets && !labelNote ? status : 'warning',
-      artifacts: { pr: url, issue: id, branch, risk: policy.risk, auto_merge: policy.auto && status === 'success', reviews_needed: need, summary: Boolean(bullets), risk_labeled: !labelNote, pin_read: !pinNote },
+    if (noSummary) warnings.push(SUMMARY_HINT);
+    const verb = ready ? 'PR updated and marked ready' : 'PR updated';
+    return ok(`${verb}: ${existing.url} (commit ${sha.slice(0, 7)})${merge ? ` (${merge})` : ''}${problem ? ' — NOT verified: a draft' : ''} — a new review of this commit is needed${noSummary ? '; "What was done" is still empty' : ''}`, {
+      status: warnings.length || labelNote ? 'warning' : 'success',
+      artifacts: { pr: existing.url, issue: id, branch, updated: true, sha, stamped: restamp.code === 0, summary: !noSummary, risk_labeled: Array.isArray(existing.labels) ? !labelNote : null, pin_read: !pinNote, draft: staysDraft || (isDraftNow && !ready), verified: !problem, ready },
       next_actions: [
         ...(labelNote ? [labelNote] : []),
         ...(pinNote ? [pinNote] : []),
-        ...(bullets ? [] : [SUMMARY_HINT]),
-        `review: ${who}, approvals needed — ${need}${policy.risk === 'high' ? ' (one of them is a security review)' : ''}: skill crew-review → crew pr review <n> --verdict approve|changes`,
-        ...(noShots ? [`UI files changed (${ui.slice(0, 3).join(', ')}${ui.length > 3 ? ', …' : ''}) but there are no before/after screenshots: crew shots after --url <page>, crew commit, crew pr open (and next time crew shots before at the start of the task)`] : []),
-        ...(status === 'warning' ? ['do not merge yourself: crew task next hands out the merge (kind: merge) when review and crew-guard are green; for the human — main protection: a public repo or GitHub Pro, then crew github setup --apply'] : []),
+        ...warnings,
+        ...(staysDraft ? ['still a draft: crew check (green), then crew pr open without --draft marks it ready'] : []),
+        `reviewer: crew pr review ${existing.number} --verdict approve|changes (old approvals do not apply to the new commit)`,
         'crew task next',
       ],
     });
+  }
+  const bullets = summaryBullets(summary);
+  const body = [
+    `Closes #${id}`,
+    '',
+    `**Agent:** \`${agent}\``,
+    `<!-- crew:pr version=${LOCAL_VERSION} -->`,
+    '',
+    '## What was done',
+    bullets || SUMMARY_PLACEHOLDER,
+    '',
+    '## Checks',
+    checksLine,
+    '',
+    '## Review checklist (filled in by a reviewer from another vendor)',
+    '- [ ] No behavioural regressions / demo path not broken',
+    '- [ ] Security assumptions (secrets, auth, input, prompt injection)',
+    '- [ ] Data integrity and conformance to contracts/',
+    '- [ ] Error handling (no swallowed exceptions, fallbacks exist)',
+    '- [ ] Rollout safety (rollback possible, does not break main)',
+  ].join('\n');
+  // Visual change: show the human and the reviewer what it looked like before and after (crew shots).
+  const changed = git(['diff', '--name-only', 'origin/main...HEAD'], { cwd: root, allowFail: true }).stdout.split('\n').filter(Boolean);
+  const ui = uiFiles(changed);
+  const shots = listShots(root, id);
+  const repoSlug = /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(git(['remote', 'get-url', 'origin'], { cwd: root, allowFail: true }).stdout)?.[1];
+  const visual = repoSlug ? shotsSection({ repo: repoSlug, sha, shots }) : '';
+  const fullBody = visual ? `${body}\n\n${visual}` : body;
+  const noShots = ui.length > 0 && !Object.keys(shots).length;
+  const args = ['pr', 'create', '--head', branch, '--title', `${issue.title} (#${id})`, '--body', fullBody];
+  if (draft) args.push('--draft');
+  const url = gh(args, { cwd: root }).stdout.split('\n').pop();
+  const policy = withHold(mergePolicy(risk, { draft: Boolean(draft) }));
+  const labelNote = addPrLabels(url, missingPrLabels([], { risk: policy.risk, vendor }), (a) => gh(a, { cwd: root, allowFail: true }));
+  setStatus(id, 'review', { from: ['claimed'] });
+  const am = autoMerge(url, policy);
+  const merge = am.merge;
+  const mergeWarn = Boolean(am.warn);
+  const rp = reviewPolicy(cfg);
+  const need = policy.risk === 'high' ? rp.approvals_high : rp.approvals;
+  const who = rp.require === 'other-vendor' ? `an agent from another vendor (not ${vendor})` : `another agent (not ${agent})`;
+  return ok(`PR opened: ${url} (${merge})${bullets ? '' : '; "What was done" is still empty'}${problem ? ' — NOT verified: a draft' : ''}`, {
+    status: bullets && !labelNote && !warnings.length && !mergeWarn ? 'success' : 'warning',
+    artifacts: { pr: url, issue: id, branch, risk: policy.risk, auto_merge: Boolean(am.enabled), reviews_needed: need, summary: Boolean(bullets), risk_labeled: !labelNote, pin_read: !pinNote, draft: Boolean(draft), verified: !problem },
+    next_actions: [
+      ...(labelNote ? [labelNote] : []),
+      ...(pinNote ? [pinNote] : []),
+      ...warnings,
+      ...(bullets ? [] : [SUMMARY_HINT]),
+      ...(draft ? [problem ? 'a draft without a receipt: crew check (green), then crew pr open without --draft marks it ready' : 'a draft: crew pr open without --draft marks it ready'] : []),
+      `review: ${who}, approvals needed — ${need}${policy.risk === 'high' ? ' (one of them is a security review)' : ''}: skill crew-review → crew pr review <n> --verdict approve|changes`,
+      ...(noShots ? [`UI files changed (${ui.slice(0, 3).join(', ')}${ui.length > 3 ? ', …' : ''}) but there are no before/after screenshots: crew shots after --url <page>, crew commit, crew pr open (and next time crew shots before at the start of the task)`] : []),
+      'crew task next',
+    ],
+  });
+}
+
+export const prOpen = {
+  name: 'pr open',
+  summary: 'Open a PR for the current task (a ready PR only after a green crew check; --draft or an existing draft needs none)',
+  usesCwd: true,
+  args: [
+    { name: 'draft', type: 'boolean', description: 'draft PR: may be opened or pushed without a green crew check; its description says it is not verified. Run again without --draft after a green check to mark it ready' },
+    { name: 'summary', type: 'string', description: 'what was done, for the PR description: one line per bullet, in English' },
+  ],
+  run({ draft, summary, cwd }, deps = {}) {
+    return openPr({ draft, summary, cwd }, deps);
   },
 };
+
+/** The repo's visibility from gh ("PUBLIC"/"PRIVATE"/…), or null when it cannot be read. */
+function visibilityOf(sh, root) {
+  const r = sh(['repo', 'view', '--json', 'visibility'], { cwd: root, allowFail: true });
+  try { return r.code === 0 ? JSON.parse(r.stdout || '{}').visibility ?? null : null; } catch { return null; }
+}
 
 
 /**
