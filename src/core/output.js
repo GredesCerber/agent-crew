@@ -11,11 +11,15 @@ export function warn(summary, opts = {}) {
   return ok(summary, { ...opts, status: 'warning' });
 }
 
+/** #127: the stop condition of an error that names none of its own; an agent must never be left without one. */
+export const DEFAULT_STOP_WHEN = 'the retry fails the same way again: stop and report in the issue';
+
 /**
  * Error with a recovery contract: every error carries a cause hint,
  * a safe retry and a stop condition. There are no errors without next_actions.
  */
 export function fail(code, summary, { cause_hint = '', retry = null, stop_when = '', next_actions = [], artifacts = {} } = {}) {
+  stop_when = String(stop_when ?? '').trim() || DEFAULT_STOP_WHEN;
   return {
     schema: SCHEMA,
     status: 'error',

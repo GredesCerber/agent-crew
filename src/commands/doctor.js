@@ -5,7 +5,7 @@ import { worktreesRoot, worktreeGitDir, GIT_DIR_MAX_BYTES } from './task.js';
 import { spikeFiles } from './discover.js';
 import { phaseOf, lifecycle } from '../core/discovery.js';
 import { ok, fail } from '../core/output.js';
-import { run, checkRemote, gh as ghReal, warm, dropWarm, identityArgs, repoFromRemote } from '../core/exec.js';
+import { run, checkRemote, gh as ghReal, warm, dropWarm, identityArgs, repoFromRemote, cloudSession } from '../core/exec.js';
 import { remoteRepairedLine } from '../core/remote.js';
 import { loadConfig, agentId, HARNESS_ROOT, isHarnessSource } from '../core/config.js';
 import { LOCAL_VERSION, updateHint, compareVersions, latestVersionReads } from '../core/version.js';
@@ -152,6 +152,34 @@ export async function pinAhead(root, { gh = ghReal, local = LOCAL_VERSION, diffe
   }
 }
 
+/**
+ * #127: is gh signed in? In a Claude Code cloud session gh reaches GitHub through the session's proxy, and
+ * gh auth status calls the token invalid while every gh api call with it works. So a failed gh auth status is asked
+ * again over REST: a login back means gh works. → { ok, login?, note? }. Never throws.
+ */
+export function ghAuth({ runner = run } = {}) {
+  if (runner('gh', ['auth', 'status'], { allowFail: true }).code === 0) return { ok: true };
+  const r = runner('gh', ['api', 'user', '--jq', '.login'], { allowFail: true });
+  const login = r.code === 0 ? String(r.stdout ?? '').trim() : '';
+  if (!login) return { ok: false };
+  return { ok: true, login, note: `gh auth status fails, but GitHub answers gh api as ${login}, so gh works (a proxied token, as in a cloud session, makes gh auth status disagree)` };
+}
+
+/** #127: what doctor says when a required tool or gh's sign-in is missing; a cloud session cannot run gh auth login. */
+export function missingAdvice(missing, { env = process.env } = {}) {
+  if (!missing.includes('gh_auth')) {
+    return { cause_hint: 'tool is not installed', retry: 'install it and re-run crew doctor', stop_when: `${missing.join(', ')} is installed and crew doctor still does not find it: stop and report` };
+  }
+  if (cloudSession(env)) {
+    return {
+      cause_hint: 'gh cannot reach GitHub from this cloud session: gh auth status and gh api user both fail',
+      retry: "check the session's GitHub connection (the repository access of this cloud environment), then re-run crew doctor",
+      stop_when: 'gh api user still fails after the connection is checked: stop and report; gh auth login does not help here',
+    };
+  }
+  return { cause_hint: 'gh is not authenticated', retry: 'gh auth login', stop_when: 'gh api user still fails after gh auth login: stop and report' };
+}
+
 /** Windows long paths, from the registry: true, false, or null when it cannot be read. */
 export function longPathsEnabled() {
   const r = run('reg', ['query', 'HKLM\\SYSTEM\\CurrentControlSet\\Control\\FileSystem', '/v', 'LongPathsEnabled'], { allowFail: true });
@@ -208,16 +236,18 @@ async function checkup() {
   const { config, path, root } = loadConfig();
   const winCmd = process.platform === 'win32';
   const tool = (name, args) => probe(name, args) ?? (winCmd ? probe('cmd', ['/c', name, ...args]) : null);
+  const auth = ghAuth();
   const items = {
     node: process.version,
     git: tool('git', ['--version']),
     gh: tool('gh', ['--version']),
-    gh_auth: run('gh', ['auth', 'status'], { allowFail: true }).code === 0 ? 'ok' : null,
+    gh_auth: auth.ok ? 'ok' : null,
     config: path ?? null,
     agent_id: agentId(),
     // agent sessions of this repository on this machine (sessions in other repos are not siblings)
     sessions: allLiveSlots({ dir: repoSlotsDir(root) }),
   };
+  if (auth.login) items.gh_login = auth.login;
   // a host with a CLI answers --version; an app with no command on PATH (Antigravity) says itself whether it is installed
   const hosts = [];
   for (const h of config.hosts ?? []) hosts.push({ name: h, adapter: await loadAdapter(h) });
@@ -240,11 +270,7 @@ async function checkup() {
   const missing = required.filter((k) => !items[k]);
   const hostsMissing = (config.hosts ?? []).filter((h) => !items[h]);
   if (missing.length) {
-    return fail('env_missing', `Missing: ${missing.join(', ')}`, {
-      cause_hint: missing.includes('gh_auth') ? 'gh is not authenticated' : 'tool is not installed',
-      retry: missing.includes('gh_auth') ? 'gh auth login' : 'install it and re-run crew doctor',
-      artifacts: items,
-    });
+    return fail('env_missing', `Missing: ${missing.join(', ')}`, { ...missingAdvice(missing), artifacts: items });
   }
   items.crew = LOCAL_VERSION;
   const hint = updateHint();
@@ -273,7 +299,7 @@ async function checkup() {
   const trigger = guardTrigger(guardRuns?.code === 0 ? (() => { try { return JSON.parse(guardRuns.stdout); } catch { return null; } })() : null);
   if (trigger) items.guard_trigger = { cause: trigger.cause, runs: trigger.runs };
   const localChecksNote = open.length ? [`main accepts ${open.join(' and ')} from any source (crew github setup --local_checks): any token can post them, agent sessions included; crew digest lists merges past the gates; run crew github setup --apply without --local_checks once GitHub Actions work`] : [];
-  const notes = [...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(ahead ? [ahead] : []), ...(trigger ? [trigger.note] : []), ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
+  const notes = [...(auth.note ? [auth.note] : []), ...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(ahead ? [ahead] : []), ...(trigger ? [trigger.note] : []), ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
   return ok(notes.length ? `Environment OK, but ${notes.join('; ')}` : 'Environment ready', {
     status: notes.length ? 'warning' : 'success',
     artifacts: items,
