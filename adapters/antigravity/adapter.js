@@ -21,8 +21,8 @@ You are an agent of an agent-crew project. Follow the AGENTS.md of this repo and
 
 - Use the **crew** MCP tools (crew_task_next, crew_task_claim, crew_commit, crew_pr_open, crew_pr_review, ...) for crew
   steps: they already know your agent name (${agent}@<this machine>).
-- If you run \`crew ...\` in a terminal instead, set the name first in that terminal, or crew records the step as
-  "human":
+- \`crew ...\` in your own terminal knows you too: Antigravity sets ANTIGRAVITY_AGENT there, and crew reads it as
+  ${agent}. In any other terminal (one a person opened), set the name first, or crew records the step as "human":
   - PowerShell: \`$env:CREW_AGENT='${agent}'\`
   - bash/zsh: \`export CREW_AGENT=${agent}\`
 - Check it with the crew_status tool or \`crew status\`: the agent shown must be ${agent}@..., not human@....
