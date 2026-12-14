@@ -223,6 +223,11 @@ function gitDirRisk(root) {
   return [`git cannot make task folders for this project: ${win32.join(root, '.git', 'worktrees')}\\<id> is ${at.bytes} bytes and git's limit on Windows is ${GIT_DIR_MAX_BYTES} (a non-ASCII letter takes 2 or more), so crew task claim fails with "'$GIT_DIR' too big"; move or clone the project to a short path, for example C:\\dev\\<project>; CREW_WORKTREES does not help with this`];
 }
 
+/** #154: what to tell the user when Codex does not trust the project. */
+export function codexTrustNote(trust) {
+  return `codex: this project is not trusted (${trust.reason}), so Codex ignores .codex/config.toml and the crew MCP tools are missing (on Windows crew runs only through them); fix: open Codex in the project folder and accept the trust prompt, or run codex --trust there once`;
+}
+
 export default {
   name: 'doctor',
   summary: 'Check the environment: node, git, gh (auth), the agent hosts (claude, codex, antigravity), project config',
@@ -283,6 +288,11 @@ async function checkup() {
   if (wiring.length) items.wiring = wiring;
   const rules = path && !isHarnessSource(root) ? agentRules(root, config.hosts ?? []) : [];
   if (rules.length) items.rules = rules;
+  // #154: Codex ignores the project's .codex/config.toml (so no crew MCP server) until the user trusts the project
+  const codexAdapter = hosts.find((h) => h.name === 'codex')?.adapter;
+  const trust = path && typeof codexAdapter?.trustState === 'function' ? codexAdapter.trustState({ root }) : null;
+  if (trust) items.codex_trust = trust.state;
+  const trustNote = trust?.state === 'untrusted' ? [codexTrustNote(trust)] : [];
   const paths = path ? pathRisk(root, { config }) : [];
   if (paths.length) items.paths = paths;
   // #14: the project phase; in discovery, source code piling up in spikes/ is an advisory (local git only, no network)
@@ -304,7 +314,7 @@ async function checkup() {
   const trigger = guardTrigger(guardRuns?.code === 0 ? (() => { try { return JSON.parse(guardRuns.stdout); } catch { return null; } })() : null);
   if (trigger) items.guard_trigger = { cause: trigger.cause, runs: trigger.runs };
   const localChecksNote = open.length ? [`main accepts ${open.join(' and ')} from any source (crew github setup --local_checks): any token can post them, agent sessions included; crew digest lists merges past the gates; run crew github setup --apply without --local_checks once GitHub Actions work`] : [];
-  const notes = [...(auth.note ? [auth.note] : []), ...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...paths, ...localChecksNote, ...(ahead ? [ahead] : []), ...(trigger ? [trigger.note] : []), ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
+  const notes = [...(auth.note ? [auth.note] : []), ...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...trustNote, ...paths, ...localChecksNote, ...(ahead ? [ahead] : []), ...(trigger ? [trigger.note] : []), ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
   return ok(notes.length ? `Environment OK, but ${notes.join('; ')}` : 'Environment ready', {
     status: notes.length ? 'warning' : 'success',
     artifacts: items,
