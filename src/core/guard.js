@@ -1,7 +1,7 @@
 // crew-guard: PR rules without a human "approve button". Pure functions, no network (tests run them).
 //
 // A human does not approve every PR. Instead, automatically:
-//   1. Agents never change agent rules and CI (PROTECTED_PATHS): a PR touching them will not pass. The one way in
+//   1. Agents never change agent rules and CI (PROTECTED_PATHS, the event file, the committed generated files): a PR touching them will not pass. The one way in
 //      without an admin merge (#53), when the team turned it on (review.captain_rule_changes, #84): the captain's GitHub account opens the PR, every commit is from that account,
 //      and an approval comes from another member's account. In a solo project a human still merges as admin.
 //   2. Acceptance tests: new ones may be added; changing/deleting existing ones is allowed only if
@@ -25,8 +25,21 @@ import { isSource } from './source.js';
 
 const isBot = (c) => /\[bot\]$|^github-actions$/.test(c?.author?.login ?? '');
 
-/** Agent rules and CI files: agents do not change them. */
-export const PROTECTED_PATHS = ['crew.config.json', '.github/', 'AGENTS.md', 'CLAUDE.md', 'agents/', 'events/'];
+/**
+ * Agent rules and CI files: agents do not change them (#158: only what an agent could weaken a rule through). On top of
+ * these, evaluateGuard protects the event file named in config.event and the generated files the adapters commit
+ * (.claude/settings.json: permissions and hooks); core/ knows no host, so the command computes that second list.
+ */
+export const PROTECTED_PATHS = ['crew.config.json', '.github/', 'AGENTS.md', 'CLAUDE.md', 'agents/'];
+/** Inside .github/ but not a rule or CI file: issue forms and the PR template. A change is reported, not blocked. */
+export const PROTECTED_EXEMPT = ['.github/ISSUE_TEMPLATE/', '.github/pull_request_template.md'];
+/** Other files under events/ were protected before #158; a change is now reported, not blocked. */
+const SOFT_PATHS = ['events/', ...PROTECTED_EXEMPT];
+/**
+ * The rules that fail the crew-guard status (the problems of evaluateGuard); every other rule it names is an advisory
+ * (#158). One list drives the split: AGENTS.md rule tags (test/agents-rules.test.js) and the replay read it too.
+ */
+export const BLOCKING_RULES = ['pending_tests_not_moved', 'protected_paths', 'secret_suspected', 'spike_in_build', 'acceptance_changed', 'changes_requested'];
 export const ACCEPTANCE_DIR = 'tests/acceptance/';
 /** Tests from a tests task (tests_for), until a code task moves them. CI does not run them. */
 export const PENDING_DIR = 'tests/pending/';
@@ -84,10 +97,17 @@ export function captainOwns({ prLogin = null, commits = [], config = {} } = {}) 
   return { owns: commits.length > 0 && foreign.length === 0, captain, foreign, unread: commits.length === 0 };
 }
 
-export function isProtected(path) {
+const under = (p, x) => (x.endsWith('/') ? p.startsWith(x) : p === x);
+
+/** extra: { event: config.event, generated: [paths the adapters commit] } on top of PROTECTED_PATHS. */
+export function isProtected(path, { event = null, generated = [] } = {}) {
   const p = norm(path);
-  return PROTECTED_PATHS.some((x) => (x.endsWith('/') ? p.startsWith(x) : p === x));
+  if (PROTECTED_EXEMPT.some((x) => under(p, x))) return false;
+  return PROTECTED_PATHS.some((x) => under(p, x)) || [event, ...generated].filter(Boolean).map(norm).includes(p);
 }
+
+/** A path that is reported but does not block: the rest of events/ and the two .github/ exceptions. */
+export const isSoftProtected = (path, extra) => !isProtected(path, extra) && SOFT_PATHS.some((x) => under(norm(path), x));
 
 /** Review settings from crew.config.json -> review. Default: other-vendor when there is more than one host. */
 export function reviewPolicy(config = {}) {
@@ -163,12 +183,14 @@ const covered = (path, allowed) =>
  * Changed PR files (as in GitHub API pulls/N/files: filename, status, previous_filename)
  * -> violations of protected paths and acceptance tests.
  */
-export function fileViolations(files = [], { allowedAcceptance = [] } = {}) {
+export function fileViolations(files = [], { allowedAcceptance = [], protect = {} } = {}) {
   const protectedHits = [];
+  const softHits = [];
   const acceptanceHits = [];
   for (const f of files) {
     const paths = [f.filename, f.previous_filename].filter(Boolean).map(norm);
-    if (paths.some(isProtected)) protectedHits.push(norm(f.filename));
+    if (paths.some((p) => isProtected(p, protect))) protectedHits.push(norm(f.filename));
+    else if (paths.some((p) => isSoftProtected(p, protect))) softHits.push(norm(f.filename));
     // Moving tests written by another agent from tests/pending/ to tests/acceptance/ unchanged is allowed.
     if (isPureMove(f)) continue;
     // tests/pending/ (tests from a tests task) are frozen the same way as tests/acceptance/.
@@ -186,7 +208,7 @@ export function fileViolations(files = [], { allowedAcceptance = [] } = {}) {
       if (!covered(target, allowedAcceptance)) acceptanceHits.push(target);
     }
   }
-  return { protectedHits: [...new Set(protectedHits)], acceptanceHits: [...new Set(acceptanceHits)] };
+  return { protectedHits: [...new Set(protectedHits)], softHits: [...new Set(softHits)], acceptanceHits: [...new Set(acceptanceHits)] };
 }
 
 /**
@@ -400,7 +422,8 @@ export function spikeBeforeBuildAdvisory(files = [], { config = {}, createdAt } 
   } : null;
 }
 
-export function evaluateGuard({ files = [], body = '', headRef = null, issueBody = '', issueTrusted = true, issueRisk = null, issueArea = null, prLogin = null, requiredVersion = null, comments = [], commits = [], commitAccounts = null, headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [] }) {
+export function evaluateGuard({ files = [], body = '', headRef = null, issueBody = '', issueTrusted = true, issueRisk = null, issueArea = null, prLogin = null, requiredVersion = null, comments = [], commits = [], commitAccounts = null, headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [], generated = [], generatedUnread = null }) {
+  // everything found; BLOCKING_RULES decides which of it fails the status, the rest is reported (#158)
   const problems = [];
   // #80: paperwork is how the PR was made, not what it changes. It is reported and never fails the status: a red
   // status for paperwork taught teams to merge as admin, which skips every rule below.
@@ -458,7 +481,17 @@ export function evaluateGuard({ files = [], body = '', headRef = null, issueBody
 
   // The task text can relax the acceptance rule only if the team made it a task (an outsider's issue has no labels).
   const allowedAcceptance = issueTrusted ? allowedAcceptanceChanges(issueBody) : [];
-  const { protectedHits, acceptanceHits } = fileViolations(files, { allowedAcceptance });
+  const { protectedHits, softHits, acceptanceHits } = fileViolations(files, { allowedAcceptance, protect: { event: config.event, generated } });
+  if (generatedUnread) {
+    advisories.push({ rule: 'generated_files_unread', message: `the generated files (such as .claude/settings.json) could not be listed, so a change to them was not checked: ${generatedUnread}` });
+  }
+  if (softHits.length) {
+    advisories.push({
+      rule: 'protected_soft',
+      message: `the PR changes ${softHits.join(', ')}: issue forms, the PR template or event files other than the active one are reported, not blocked`,
+      files: softHits,
+    });
+  }
   // #53: the captain changes the rules through review, not through an admin merge that skips every rule. The captain's
   // own PR is not failed for it: it waits for an approval from another member's GitHub account (below), and the change
   // stays reported.
@@ -530,7 +563,10 @@ export function evaluateGuard({ files = [], body = '', headRef = null, issueBody
     problems.push({ rule: 'changes_requested', message: `reviewer requests changes: ${review.changes.join(', ')}` });
   }
 
-  const fail = problems.length > 0;
+  // #158: only BLOCKING_RULES fail the status; a tests task outside its folder or a PR outside the discovery docs is reported
+  advisories.push(...problems.filter((p) => !BLOCKING_RULES.includes(p.rule)));
+  const blocking = problems.filter((p) => BLOCKING_RULES.includes(p.rule));
+  const fail = blocking.length > 0;
   // #53: the second look at a rule change is another person's account, not another agent of the captain
   const outside = captain.owns ? review.accounts.filter((l) => l && lc(l) !== lc(captain.captain)) : null;
   const needsOutside = !!outside && outside.length === 0;
@@ -538,7 +574,7 @@ export function evaluateGuard({ files = [], body = '', headRef = null, issueBody
   const state = fail ? 'failure' : reviewed ? 'success' : 'pending';
   const who = policy.require === 'other-vendor' && !review.fallback ? 'an agent from another vendor' : 'another agent';
   const description = (fail
-    ? problems.map((p) => p.rule).join(', ')
+    ? blocking.map((p) => p.rule).join(', ')
     : reviewed
       ? `ok: review ${review.approvals.join(', ') || 'not required'}`
       : needsOutside
@@ -549,7 +585,7 @@ export function evaluateGuard({ files = [], body = '', headRef = null, issueBody
     state,
     // the queue reads the start of the text that waits for the other account, so that one goes before the advisories
     description: (!told ? description : needsOutside ? `${description}; ${told}` : `${told}; ${description}`).slice(0, 140),
-    problems,
+    problems: blocking,
     advisories,
     test_change_exception: testChange.exception,
     allowed_test_reductions: reductions.allowed,

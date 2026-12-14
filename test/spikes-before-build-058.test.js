@@ -85,6 +85,7 @@ test('#58 phase rule: the discovery phase is unchanged, build_since or not', () 
     const cfg = { phase: 'discovery', build_since: SINCE };
     assert.deepEqual(rulesOf([mod('spikes/a/try.js'), mod('docs/a.md')], cfg, createdAt), []);
     assert.deepEqual(rulesOf([mod('src/app.js')], cfg, createdAt), ['discovery_phase']);
+    assert.deepEqual(guard([mod('src/app.js')], cfg, createdAt).problems, [], 'only an advisory in crew-guard');
     assert.deepEqual(rulesOf([mv('src/app.js', 'spikes/app.js')], cfg, createdAt), ['discovery_phase']);
     assert.ok(!guard([mod('spikes/a/try.js')], cfg, createdAt).advisories.some((a) => a.rule === 'spike_before_build'));
   }

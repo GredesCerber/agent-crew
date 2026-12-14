@@ -306,7 +306,7 @@ test('fetch then replay: the stored shape replays without further mapping', () =
   assert.equal(s.total, 3);
   assert.deepEqual(s.fetch, { calls: f.calls.length, failures: 1, skipped: [9] });
   assert.deepEqual(s.advisories.agent_trailer.prs, [7], 'the commit without an Agent trailer');
-  assert.deepEqual(s.rules.discovery_phase.prs, [7, 8, 10], 'the repo config says discovery, and the PRs touch web/');
+  assert.deepEqual(s.advisories.discovery_phase.prs, [7, 8, 10], 'an advisory since #158: the repo config says discovery, and the PRs touch web/');
   assert.deepEqual(s.rules.pending_tests_not_moved.prs, [8]);
 });
 

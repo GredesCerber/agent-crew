@@ -6,6 +6,7 @@
 import { ok, warn, fail } from '../core/output.js';
 import { gh, ghJson, git, warm, dropWarm } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
+import { buildFiles } from './adapters.js';
 import { evaluateGuard, pinnedVersion, linkedIssue, taskOfBranch, taskMarkers, GUARD_CONTEXT, PENDING_DIR } from '../core/guard.js';
 
 const prViewArgs = (pr) => ['pr', 'view', String(pr), '--json', 'number,body,headRefOid,headRefName,baseRefOid,labels,createdAt,comments,state,author'];
@@ -66,6 +67,20 @@ function pendingInBase(baseSha, taskId, cwd) {
   return r.code === 0 ? r.stdout.split('\n').filter((p) => p.startsWith(dir)) : [];
 }
 
+/**
+ * The generated files the repo commits (.claude/settings.json: permissions and hooks), which crew-guard protects like
+ * the rules they come from (#158). They come from the adapters, so core/ never names a host. A failure is an answer, not
+ * a crash: { files: [paths], unread: null | the reason }.
+ */
+export async function committedGenerated(root, config, build = buildFiles) {
+  try {
+    const { files } = await build(root, config);
+    return { files: files.filter((f) => f.commit).map((f) => f.path), unread: null };
+  } catch (e) {
+    return { files: [], unread: String(e?.message ?? e).split('\n')[0] };
+  }
+}
+
 function runUrl() {
   const { GITHUB_SERVER_URL: s, GITHUB_REPOSITORY: r, GITHUB_RUN_ID: id } = process.env;
   return s && r && id ? `${s}/${r}/actions/runs/${id}` : undefined;
@@ -73,27 +88,28 @@ function runUrl() {
 
 export default {
   name: 'guard',
-  summary: 'Check a PR against the crew rules (protected files, acceptance tests, agent review); --report sets the crew-guard status',
+  summary: 'Check a PR against the crew rules (protected files incl. generated host configs, acceptance tests, agent review); --report sets the crew-guard status',
   args: [
     { name: 'pr', type: 'number', required: true, description: 'PR number' },
     { name: 'report', type: 'boolean', description: 'write the crew-guard commit status (done by CI)' },
   ],
   // deps (tests): warm, the function that asks several reads at the same time
-  run({ pr, report = false }, deps = {}) {
+  async run({ pr, report = false }, deps = {}) {
     const { config, root } = loadConfig();
     const warmUp = deps.warm ?? warm;
     // #64: the guard waits for gh, so the reads that need only the PR number are asked at the same time; each reader
     // below finds its answer ready. Answers nobody took are dropped when the command ends.
     warmUp(guardReads(pr, root));
     try {
-      return decide({ pr, report, config, root, warmUp });
+      const generated = await committedGenerated(root, config, deps.buildFiles);
+      return decide({ pr, report, config, root, warmUp, generated });
     } finally {
       dropWarm();
     }
   },
 };
 
-function decide({ pr, report, config, root, warmUp }) {
+function decide({ pr, report, config, root, warmUp, generated }) {
   const view = ghJson(prViewArgs(pr), { cwd: root });
   if (!view) return fail('pr_not_found', `PR #${pr} not found`, { retry: 'gh pr list', stop_when: 'PR is closed or belongs to another repo' });
   const files = prFiles(pr, root);
@@ -108,6 +124,8 @@ function decide({ pr, report, config, root, warmUp }) {
 
   const res = evaluateGuard({
     pendingFiles,
+    generated: generated.files,
+    generatedUnread: generated.unread,
     files,
     commits,
     // #53: whose account each commit is from, merge commits included (a merge can carry a change of its own)

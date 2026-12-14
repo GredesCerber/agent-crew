@@ -48,8 +48,8 @@ test('#80 a PR that names no task at all is reported, not failed', () => {
 
 test('#80 the task from the branch keeps the task rules: a tests task still touches only its own folder', () => {
   const r = evaluateGuard({ ...BY_HAND, headRef: 'crew/7-tests-for-t2', issueBody: '<!-- crew:tests-for task=T2 -->', config: NO_REVIEW });
-  assert.equal(r.state, 'failure');
-  assert.deepEqual(names(r.problems), ['tests_task_scope']);
+  assert.deepEqual(names(r.problems), []);
+  assert.deepEqual(names(r.advisories).filter((n) => n === 'tests_task_scope'), ['tests_task_scope']);
 });
 
 test('#80 a commit without an Agent trailer is reported with its commits and does not fail the PR', () => {

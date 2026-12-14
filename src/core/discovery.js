@@ -1,7 +1,7 @@
 // Discovery: the "no code" phase before the plan. The team researches open questions (crew discover plan turns
 // crew-research blocks of docs/discovery.md into tasks), writes positions and decisions under docs/, may try
 // throwaway experiments in spikes/, and only then the PRD is written, reviewed and kicked off.
-// The phase is crew.config.json → phase ("discovery" | "build"; missing = build). crew-guard enforces it.
+// The phase is crew.config.json → phase ("discovery" | "build"; missing = build). crew-guard reports a PR that leaves it as an advisory (#158), never a red status.
 // Research does not stop at the plan (#34): in build a crew-research block becomes an ordinary follow-up task, and
 // the exit criteria below are the initial gate only.
 // Pure helpers, no network.
@@ -296,8 +296,6 @@ export function exitCriteria({ planned = [], research = [], humanOpen = [], unkn
   if (unchecked.length) missing.push(`exit criteria not checked in ${DISCOVERY_DOC}: ${unchecked.join('; ')}`);
   if (!/^##\s+\d{4}-\d{2}-\d{2}/m.test(decisionsText)) missing.push(`no decision recorded in ${DECISIONS_DOC} yet (## YYYY-MM-DD — what was decided)`);
   if (!prdOnMain || !/```crew-task/.test(prdOnMain)) missing.push('the PRD (docs/prd.md with crew-task blocks) is not on main yet: it gets there through a PR reviewed by an agent of another vendor');
-  // Tasks are created from the local file: it must be the reviewed one, not a rewrite next to a reviewed stub.
-  else if (prdLocal !== null && prdLocal.replace(/\r\n/g, '\n') !== prdOnMain.replace(/\r\n/g, '\n')) missing.push('the local docs/prd.md differs from the PRD on main: tasks are created only from the reviewed PRD (git pull on main, or get the changes reviewed in a PR first)');
   // Tasks are created from the local file: it must be the reviewed one, not a rewrite next to a reviewed stub.
   else if (prdLocal !== null && prdLocal.replace(/\r\n/g, '\n') !== prdOnMain.replace(/\r\n/g, '\n')) missing.push('the local docs/prd.md differs from the PRD on main: tasks are created only from the reviewed PRD (git pull on main, or get the changes reviewed in a PR first)');
   return {

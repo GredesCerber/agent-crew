@@ -56,9 +56,9 @@ export function defaultSteps({ checks = false } = {}) {
   return [
     ['sweep', () => byName('task sweep').run({})],
     ...(checks ? [['checks', () => localChecks()]] : []),
-    ['guard', () => {
+    ['guard', async () => {
       const prs = ghJson(['pr', 'list', '--state', 'open', '--json', 'number'], { allowFail: true }) ?? [];
-      for (const p of prs) { try { guard.run({ pr: p.number, report: true }); } catch { /* next PR */ } }
+      for (const p of prs) { try { await guard.run({ pr: p.number, report: true }); } catch { /* next PR */ } }
       return { status: 'success', summary: `crew-guard recomputed for ${prs.length} open PR(s)` };
     }],
     ['merge-ready', () => mergeReady.run({})],
