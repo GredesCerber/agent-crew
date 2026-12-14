@@ -10,7 +10,7 @@ import { run } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
 import { allLabels } from './labels.js';
 import { HARNESS_ROOT, isHarnessSource, harnessRepoRefusal } from '../core/config.js';
-import { GUARD_CONTEXT, PRT_POLICY_URL } from '../core/guard.js';
+import { GUARD_CONTEXT, PRT_POLICY_URL, readPinVar, pinUnreadableNote } from '../core/guard.js';
 
 /**
  * #70: crew-guard starts from pull_request_target, which GitHub blocks in public repositories by default. A repo admin
@@ -256,12 +256,11 @@ export function guardPolicy({ repo, root, sh = run }) {
  * --auto makes. → { hold, pin, warning }: hold leaves the step out; warning is null when there is nothing to say.
  */
 export async function pinGuard({ repo, root, sh = run, local = PKG.version, differs, tmp } = {}) {
-  const r = sh('gh', ['variable', 'get', 'CREW_HARNESS', '--repo', repo], { cwd: root, allowFail: true });
-  const said = `${r.stderr ?? ''}\n${r.stdout ?? ''}`.trim();
-  if (r.code !== 0 && !/not found|HTTP 404/i.test(said)) {
-    return { hold: false, pin: null, warning: `could not read CREW_HARNESS (${said.split('\n')[0] || 'gh failed'}), so the project's files were not compared with agent-crew ${local}: the variable is set as planned; if CI then fails with adapters_stale, run crew upgrade --apply and have a person merge its PR` };
+  const read = readPinVar((a, o) => sh('gh', a, o), { args: ['variable', 'get', 'CREW_HARNESS', '--repo', repo], cwd: root });
+  if (read.state === 'unreadable') {
+    return { hold: false, pin: null, warning: `${pinUnreadableNote(read.reason, `the project's files were not compared with agent-crew ${local}`)}: the variable is set as planned; if CI then fails with adapters_stale, run crew upgrade --apply and have a person merge its PR` };
   }
-  const pin = r.code === 0 ? String(r.stdout ?? '').trim() : '';
+  const pin = read.state === 'set' ? read.pin : '';
   if (!pin) return { hold: false, pin: null, warning: null };
   const compare = differs ?? (async (o) => (await import('./upgrade.js')).differsFromPackage(o));
   let d = null;

@@ -9,7 +9,7 @@ import { run, checkRemote, gh as ghReal, warm, dropWarm, identityArgs, repoFromR
 import { remoteRepairedLine } from '../core/remote.js';
 import { loadConfig, agentId, HARNESS_ROOT, isHarnessSource } from '../core/config.js';
 import { LOCAL_VERSION, updateHint, compareVersions, latestVersionReads } from '../core/version.js';
-import { pinnedVersion, PRT_POLICY_URL } from '../core/guard.js';
+import { pinnedVersion, readPinVar, pinUnreadableNote, PRT_POLICY_URL } from '../core/guard.js';
 import { differsFromPackage, compareReads } from './upgrade.js';
 import { loadAdapter } from './adapters.js';
 import { allLiveSlots, repoSlotsDir } from '../core/session.js';
@@ -24,6 +24,8 @@ const probe = (cmd, args) => {
 export const PROTECTION_ARGS = ['api', 'repos/{owner}/{repo}/branches/main/protection'];
 /** The crew version the repo pins for CI. */
 export const PIN_ARGS = ['variable', 'get', 'CREW_HARNESS'];
+/** #128: the note pinAhead gives when the variable could not be read. */
+const PIN_UNREADABLE = /^could not read CREW_HARNESS/;
 /** The latest runs of crew-guard that a PR started (#70), newest first, with whether the repo is private. */
 export const GUARD_RUNS_ARGS = ['api', 'repos/{owner}/{repo}/actions/workflows/crew-guard.yml/runs?event=pull_request_target&per_page=5', '--jq', '[.workflow_runs[] | {status, conclusion, private: .repository.private}]'];
 export { PRT_POLICY_URL };
@@ -136,11 +138,14 @@ export function remoteName(root, deps = {}) {
  * adapters_stale while origin's default branch is still at an older crew. The files are compared only when the pin
  * equals the installed crew (a different pin is the "crew is outdated" advice, and a comparison costs a fetch and a
  * temporary worktree). → the note, or null: nothing to say, or it could not be compared. Never throws.
+ * #128: a pin gh could not read gives a note too (it starts with "could not read"; see PIN_UNREADABLE).
  */
 export async function pinAhead(root, { gh = ghReal, local = LOCAL_VERSION, differs = differsFromPackage, warmUp = warm } = {}) {
   try {
-    const r = gh(PIN_ARGS, { cwd: root, allowFail: true });
-    const pin = r?.code === 0 ? pinnedVersion(String(r.stdout ?? '').trim()) : null;
+    const read = readPinVar(gh, { args: PIN_ARGS, cwd: root });
+    // #128: an unreadable pin (a cloud session's proxy answers 403) is a note, not "no pin"
+    if (read.state === 'unreadable') return pinUnreadableNote(read.reason, "crew doctor could not tell whether it is ahead of the project's files (CI would fail every PR with adapters_stale)");
+    const pin = read.state === 'set' ? pinnedVersion(read.pin) : null;
     if (!pin || compareVersions(pin, local) !== 0) return null;
     // #64: the comparison starts with a fetch and a question to GitHub that do not depend on each other, so both are
     // asked at the same time. With a runner of the caller's own nothing is asked in advance: it would never be taken.
@@ -293,7 +298,7 @@ async function checkup() {
   else if (moved) items.remote = { remote: moved.remote, canonical: moved.canonical };
   // #59: a pin ahead of the project's files makes every PR fail adapters_stale
   const ahead = path && items.gh_auth ? await pinAhead(root) : null;
-  if (ahead) items.pin_ahead = true;
+  if (ahead) items[PIN_UNREADABLE.test(ahead) ? 'pin_unreadable' : 'pin_ahead'] = true;
   // #70: a crew-guard that GitHub does not start leaves new PRs without a status until the scheduled job
   const guardRuns = path && items.gh_auth ? run('gh', GUARD_RUNS_ARGS, { cwd: root, allowFail: true }) : null;
   const trigger = guardTrigger(guardRuns?.code === 0 ? (() => { try { return JSON.parse(guardRuns.stdout); } catch { return null; } })() : null);

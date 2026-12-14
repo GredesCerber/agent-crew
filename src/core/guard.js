@@ -241,6 +241,27 @@ export function reviewState(comments = [], { headSha, author, authors = [], prLo
 export const prCrewVersion = (body = '') => /<!-- crew:pr version=(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?) -->/.exec(body)?.[1] ?? null;
 /** The version pinned by the repo: CREW_HARNESS = "@gredescerber/agent-crew@1.2.3" (or a legacy github:…#v1.2.3). */
 export const pinnedVersion = (spec = '') => /@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$|#v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)\s*$/.exec(String(spec))?.slice(1).find(Boolean) ?? null;
+/**
+ * #128: read the CREW_HARNESS variable without mistaking "could not read" for "not set". A Claude Code cloud session's
+ * GitHub proxy answers `gh variable get` with HTTP 403, and every reader used to take that for "no pin" and skip its
+ * guard silently. gh: (args, opts) => { code, stdout, stderr } (tests pass a fake); args: the gh arguments, default
+ * `variable get CREW_HARNESS`. → { state: 'set', pin } (the raw value) | { state: 'unset' } (gh says 404 / not found,
+ * or the value is empty) | { state: 'unreadable', reason } (anything else; reason: the first line gh said).
+ * Same 404 test as crew github setup (pinGuard).
+ */
+export function readPinVar(gh, { args = ['variable', 'get', 'CREW_HARNESS'], cwd } = {}) {
+  let r;
+  try { r = gh(args, { cwd, allowFail: true }); } catch (e) { r = { code: 1, stdout: '', stderr: String(e?.message ?? e) }; }
+  if (r?.code === 0) {
+    const pin = String(r.stdout ?? '').trim();
+    return pin ? { state: 'set', pin } : { state: 'unset' };
+  }
+  const said = `${r?.stderr ?? ''}\n${r?.stdout ?? ''}`.trim();
+  if (/not found|HTTP 404/i.test(said)) return { state: 'unset' };
+  return { state: 'unreadable', reason: said.split('\n')[0] || 'gh failed' };
+}
+/** #128: the sentence a command adds when the pin is unreadable; `skipped` says what it could not do because of that. */
+export const pinUnreadableNote = (reason, skipped) => `could not read CREW_HARNESS (${reason}), so ${skipped}`;
 // SemVer order: a release candidate is older than its release (0.13.0-rc.1 < 0.13.0)
 const older = (a, b) => compareSemver(a, b) === -1;
 

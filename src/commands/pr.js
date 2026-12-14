@@ -5,7 +5,7 @@ import { ok, fail } from '../core/output.js';
 import { git, gh, ghJson, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { viewIssue, setStatus, labelValue } from '../core/issues.js';
-import { WAIVABLE, waiveMarker, taskOfBranch, authorAgent, reviewMarker, reviewPolicy, vendorOf, commitWriters, reviewCountsNow } from '../core/guard.js';
+import { WAIVABLE, readPinVar, pinnedVersion, pinUnreadableNote, waiveMarker, taskOfBranch, authorAgent, reviewMarker, reviewPolicy, vendorOf, commitWriters, reviewCountsNow } from '../core/guard.js';
 import { checkLease, leaseLostError } from '../core/lease.js';
 import { isFullRun, SUBMITTABLE, checkLine, resolveBase, changedFiles, isNonCode } from './check.js';
 import { sameAgent } from '../core/session.js';
@@ -177,6 +177,19 @@ export const prReview = {
   },
 };
 
+/**
+ * #128: what the repo pins, for the outdated_crew refusal of crew pr open. → { requiredVersion, pinNote }: requiredVersion
+ * is the pinned version or null (no pin); pinNote is set only when gh could not read the variable (a cloud session's
+ * proxy answers 403). Then the check is left to CI and nothing is refused: refusing would block every cloud PR.
+ */
+export function pinGate(sh, root) {
+  const pin = readPinVar(sh, { cwd: root });
+  return {
+    requiredVersion: pin.state === 'set' ? pinnedVersion(pin.pin) : null,
+    pinNote: pin.state === 'unreadable' ? pinUnreadableNote(pin.reason, 'the check that this crew is not older than the one the repo pins was skipped here: it is left to CI (crew-guard reads the variable there and reports outdated_crew)') : null,
+  };
+}
+
 export const prOpen = {
   name: 'pr open',
   summary: 'Open a PR for the current task (only after a green crew check)',
@@ -232,8 +245,9 @@ export const prOpen = {
     const lease = checkLease({ id, me: agent, view: () => issue });
     if (lease.state === 'lost') return leaseLostError(fail, id, lease, agent);
     // An outdated local crew opened PRs that bypassed review at the hackathon: refuse when the repo pins a newer one.
-    const required = /@(\d+\.\d+\.\d+)\s*$|#v(\d+\.\d+\.\d+)\s*$/.exec(gh(['variable', 'get', 'CREW_HARNESS'], { cwd: root, allowFail: true }).stdout ?? '');
-    const requiredVersion = required?.[1] ?? required?.[2];
+    // #128: a pin that cannot be read (a cloud session's proxy answers 403) is not "no pin": say so and leave the check to CI.
+    // Not a refusal: that would block every cloud PR, and crew-guard in CI reads the variable from vars.
+    const { requiredVersion, pinNote } = pinGate(gh, root);
     if (requiredVersion && compareVersions(LOCAL_VERSION, requiredVersion) === -1) {
       return fail('outdated_crew', `This repo uses agent-crew ${requiredVersion}, your crew is ${LOCAL_VERSION}`, {
         cause_hint: 'fixes and rules of the newer version would not apply to your PR',
@@ -275,8 +289,8 @@ export const prOpen = {
         : null;
       return ok(`PR updated: ${existing.url} (commit ${sha.slice(0, 7)}) — a new review of this commit is needed${noSummary ? '; "What was done" is still empty' : ''}`, {
         status: stampNote.length || noSummary || labelNote ? 'warning' : 'success',
-        artifacts: { pr: existing.url, issue: id, branch, updated: true, sha, stamped: restamp.code === 0, summary: !noSummary, risk_labeled: Array.isArray(existing.labels) ? !labelNote : null },
-        next_actions: [...(labelNote ? [labelNote] : []), ...(noSummary ? [SUMMARY_HINT] : []), ...stampNote, `reviewer: crew pr review ${existing.number} --verdict approve|changes (old approvals do not apply to the new commit)`, 'crew task next'],
+        artifacts: { pr: existing.url, issue: id, branch, updated: true, sha, stamped: restamp.code === 0, summary: !noSummary, risk_labeled: Array.isArray(existing.labels) ? !labelNote : null, pin_read: !pinNote },
+        next_actions: [...(labelNote ? [labelNote] : []), ...(pinNote ? [pinNote] : []), ...(noSummary ? [SUMMARY_HINT] : []), ...stampNote, `reviewer: crew pr review ${existing.number} --verdict approve|changes (old approvals do not apply to the new commit)`, 'crew task next'],
       });
     }
     const bullets = summaryBullets(summary);
@@ -335,9 +349,10 @@ export const prOpen = {
     const who = rp.require === 'other-vendor' ? `an agent from another vendor (not ${vendor})` : `another agent (not ${agent})`;
     return ok(`PR opened: ${url} (${merge})${bullets ? '' : '; "What was done" is still empty'}`, {
       status: bullets && !labelNote ? status : 'warning',
-      artifacts: { pr: url, issue: id, branch, risk: policy.risk, auto_merge: policy.auto && status === 'success', reviews_needed: need, summary: Boolean(bullets), risk_labeled: !labelNote },
+      artifacts: { pr: url, issue: id, branch, risk: policy.risk, auto_merge: policy.auto && status === 'success', reviews_needed: need, summary: Boolean(bullets), risk_labeled: !labelNote, pin_read: !pinNote },
       next_actions: [
         ...(labelNote ? [labelNote] : []),
+        ...(pinNote ? [pinNote] : []),
         ...(bullets ? [] : [SUMMARY_HINT]),
         `review: ${who}, approvals needed — ${need}${policy.risk === 'high' ? ' (one of them is a security review)' : ''}: skill crew-review → crew pr review <n> --verdict approve|changes`,
         ...(noShots ? [`UI files changed (${ui.slice(0, 3).join(', ')}${ui.length > 3 ? ', …' : ''}) but there are no before/after screenshots: crew shots after --url <page>, crew commit, crew pr open (and next time crew shots before at the start of the task)`] : []),

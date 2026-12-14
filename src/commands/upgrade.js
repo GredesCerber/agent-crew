@@ -13,7 +13,7 @@ import { ok, warn, fail } from '../core/output.js';
 import { git, gh as ghReal, run } from '../core/exec.js';
 import { HARNESS_ROOT, DEFAULT_CONFIG, isHarnessSource, harnessRepoRefusal } from '../core/config.js';
 import { LOCAL_VERSION, NPM_PACKAGE, compareVersions, isPublished } from '../core/version.js';
-import { pinnedVersion } from '../core/guard.js';
+import { pinnedVersion, readPinVar, pinUnreadableNote } from '../core/guard.js';
 import { isoTime } from '../core/discovery.js';
 import { buildFiles, needsWrite } from './adapters.js';
 import { planSetup, applyPlan, guardPolicy, GUARD_POLICY_NAME, REPO_RE } from './github.js';
@@ -195,10 +195,13 @@ const readerAt = (root) => ({
   list: (p) => walk(join(root, p)).map((f) => `${p}/${f}`),
 });
 
-/** The version the repo pins (CREW_HARNESS), or null when it cannot be read. */
+/**
+ * The version the repo pins (CREW_HARNESS), or null when there is none. #128: a pin gh could not read (a cloud session's
+ * proxy answers 403) is not "no pin": unreadable is the first line gh said, otherwise null.
+ */
 function readPin({ root, gh }) {
-  const r = gh(['variable', 'get', 'CREW_HARNESS'], { cwd: root, allowFail: true });
-  return r.code === 0 ? pinnedVersion(String(r.stdout ?? '').trim()) : null;
+  const r = readPinVar(gh, { cwd: root });
+  return { pinned: r.state === 'set' ? pinnedVersion(r.pin) : null, unreadable: r.state === 'unreadable' ? r.reason : null };
 }
 
 const FETCH_ARGS = ['fetch', '--quiet', 'origin'];
@@ -406,7 +409,14 @@ const prState = (pr) => String(pr.state ?? '').toLowerCase();
 
 /** crew upgrade --apply: refuse a downgrade, report an existing PR or branch, otherwise open the PR. */
 async function applyUpgrade(ctx) {
-  const pinned = readPin(ctx);
+  const { pinned, unreadable } = readPin(ctx);
+  const r = await applyUpgradeWith(ctx, pinned);
+  // #128: the downgrade check was skipped; every answer that is not an error says so
+  if (unreadable === null || r.status === 'error') return r;
+  return { ...r, next_actions: [...r.next_actions, pinUnreadableNote(unreadable, 'the check that the installed crew is not older than the one the repo pins was skipped: if crew-guard says outdated_crew, update this machine first')] };
+}
+
+async function applyUpgradeWith(ctx, pinned) {
   if (pinned && compareVersions(pinned, ctx.local) === 1) {
     return fail('downgrade', `The repo pins agent-crew ${pinned}, newer than the installed ${ctx.local}: upgrading to ${ctx.local} would be a downgrade`, {
       cause_hint: 'the crew on this machine is older than the one the repo uses (CREW_HARNESS)',
@@ -468,7 +478,8 @@ async function applyUpgrade(ctx) {
 
 /** crew upgrade --auto: gather the facts step by step (cheap ones first), let decideAuto choose, act. Never merges. */
 async function autoUpgradePass(ctx) {
-  const facts = { local: ctx.local, pinned: readPin(ctx) };
+  const { pinned, unreadable } = readPin(ctx);
+  const facts = { local: ctx.local, pinned };
   const report = (d, extra = {}, warning = null) => {
     const needsPerson = Boolean(warning) || ['needs_admin', 'branch_without_pr', 'merged_but_differs'].includes(d.action);
     return ok(`crew upgrade --auto: ${d.summary}`, {
@@ -477,6 +488,8 @@ async function autoUpgradePass(ctx) {
       next_actions: needsPerson || d.action === 'wait_merge' ? [`tell the human: ${d.summary}`] : [],
     });
   };
+  // #128: not "the repo pins nothing": nothing is known, so nothing is done (a person can run crew upgrade --apply by hand)
+  if (unreadable !== null) return report({ action: 'none', notable: false, summary: `${pinUnreadableNote(unreadable, 'nothing was done unattended (no upgrade PR, no change to the pin)')}; crew upgrade --apply works by hand` });
   // the pin alone may settle it (not older than the installed crew, or unknown): then nothing touches git or GitHub
   let d = decideAuto({ ...facts, pr: null, published: true });
   if (d.action === 'none') return report(d);
