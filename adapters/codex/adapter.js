@@ -5,6 +5,7 @@
 // Codex gets roles as role-<name> skills: no separate subagent format is needed.
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { trustState } from './trust.js';
 
 const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
 
@@ -43,6 +44,9 @@ const serverBlock = (name, srv, platform) => {
 export default {
   id: 'codex',
   binary: 'codex',
+
+  // Does Codex trust this project? Without it Codex ignores .codex/config.toml, so there is no crew MCP server (read-only).
+  trustState,
 
   generate({ config, roles, skills, frontmatter, platform }) {
     const files = [];

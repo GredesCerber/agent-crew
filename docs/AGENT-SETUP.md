@@ -109,7 +109,7 @@ Possible stops:
 
 It also checks that the local crew is the version the repo pins (`CREW_HARNESS`) and says what to install if it is older.
 
-**Start right away, in the same session:** `cd` into the project folder and run `crew task next`; no restart is needed (the CLI works as is; restarting the agent inside the folder later adds the crew MCP tools). Codex gets `CREW_AGENT=codex` from the project's `.codex/config.toml`.
+**Start right away, in the same session:** `cd` into the project folder and run `crew task next`; no restart is needed (the CLI works as is; restarting the agent inside the folder later adds the crew MCP tools). Codex gets `CREW_AGENT=codex` from the project's `.codex/config.toml`, but only once the project is trusted in Codex (open Codex in the project folder and accept the prompt, or `codex --trust`; `crew doctor` shows `codex_trust`). On Windows, shell `crew` does not run inside Codex's sandbox: there crew works only through the `crew_*` MCP tools, which need that trust.
 
 Then relay `human_steps` and `next_actions` to the human:
 - **Claude Code**: open the project folder.
