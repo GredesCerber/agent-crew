@@ -10,7 +10,7 @@
     "node": ">=22"
   },
   "scripts": {
-    "test": "node --test \"test/*.test.js\"",
+    "test": "node --import ./test/setup-env.js --test \"test/*.test.js\"",
     "crew": "node bin/crew.js"
   },
   "files": [
