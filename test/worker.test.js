@@ -331,3 +331,19 @@ test('worker budget: stop once the reported cost reaches the dollar budget; unkn
   assert.equal(costFromLog('{"type":"result","total_cost_usd":0.0421}\n'), 0.0421);
   assert.equal(costFromLog('{"type":"turn.completed","usage":{"input_tokens":10}}'), null);
 });
+
+test('#151 spawnAgent resolves only after the agent log is on disk', async () => {
+  const { spawnAgent } = await import('../src/commands/worker.js');
+  const { mkdtempSync, readFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'crew-151-'));
+  const size = 1024 * 1024;
+  const burst = { cmd: process.execPath, args: ['-e', `process.stdout.write('x'.repeat(${size}))`] };
+  for (let i = 0; i < 10; i++) {
+    const log = join(dir, `run-${i}.log`);
+    const r = await spawnAgent(burst, { cwd: dir, env: {}, timeoutMs: 30_000, logFile: log });
+    assert.equal(r.code, 0);
+    assert.equal(readFileSync(log, 'utf8').length, size, `run ${i}: the log was read before it was flushed`);
+  }
+});

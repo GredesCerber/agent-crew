@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Fixed
+- `crew worker` reads a complete agent log (#151). The run used to be reported finished as soon as the agent exited, before its log was written to disk, so the log could be read empty or cut short.
+
 ## [0.23.0] — 2026-12-14
 
 ### Added
