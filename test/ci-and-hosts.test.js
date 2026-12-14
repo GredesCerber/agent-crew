@@ -22,6 +22,40 @@ test('H10: the product CI installs web/ and api/ dependencies before crew check'
   assert.match(yml, /npm --prefix "\$d" ci/);
 });
 
+test('#159: generated-config drift cannot fail the check job and is written to the step summary', () => {
+  const yml = read('templates', 'product', '.github', 'workflows', 'crew.yml');
+  const i = yml.indexOf('if ! crew adapters build --check');
+  assert.ok(i > 0, 'no drift step');
+  const step = yml.slice(i, yml.indexOf('- name:', i));
+  assert.match(step, /if ! crew adapters build --check/, 'the drift result must be tested, not left to fail the step');
+  assert.match(step, /::warning::/);
+  assert.match(step, />> "\$GITHUB_STEP_SUMMARY"/);
+  assert.match(step, /crew adapters build`/, 'the summary names the fixing command');
+  assert.ok(!/\|\| true|exit 1/.test(step) && !/^\s*run: crew adapters build --check/m.test(step));
+  assert.ok(i < yml.indexOf('run: crew check --json'), 'drift is checked before the product checks, which always run');
+});
+
+test('#159: the sweep lists up to 1000 PRs and separates guard_failed from other guard failures', () => {
+  const yml = read('templates', 'product', '.github', 'workflows', 'crew.yml');
+  const start = yml.indexOf('Recompute crew-guard for open PRs');
+  const sweep = yml.slice(start, yml.indexOf('- name: Merge ready PRs', start));
+  assert.match(sweep, /gh pr list --state open --limit 1000/);
+  assert.match(sweep, /guard_failed/);
+  assert.match(sweep, /not_json/);
+  assert.match(sweep, />> "\$GITHUB_STEP_SUMMARY"/);
+  const guardLine = sweep.split('\n').find((l) => l.includes('crew guard --pr'));
+  assert.ok(guardLine && !/\|\|\s*true/.test(guardLine), 'no bare || true on the guard call');
+  assert.ok(!/\|\|\s*true/.test(sweep));
+  assert.ok(!/exit 1/.test(sweep), 'a failure to guard one PR must not stop the sweep');
+});
+
+test('#159: crew-guard.yml no longer says that outdated PRs fail', () => {
+  const yml = read('templates', 'product', '.github', 'workflows', 'crew-guard.yml');
+  assert.ok(!/older crew fail/.test(yml));
+  assert.match(yml, /outdated_crew\)/);
+  assert.match(yml, /advisory/);
+});
+
 test('H11: tsc checks the web/ and api/ project, not the root (npm --prefix exec runs in the root)', () => {
   for (const stack of ['web-node', 'web-fastapi']) {
     const p = JSON.parse(read('templates', 'stacks', `${stack}.json`));
