@@ -6,6 +6,8 @@ import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
+// ECC hook profiles (ECC scripts/lib/hook-flags.js): minimal | standard | strict
+const ECC_HOOK_PROFILES = ['minimal', 'standard', 'strict'];
 
 /**
  * Windows: launch without cmd /c (cmd parses &, %, parentheses and quotes in arguments its own way).
@@ -166,6 +168,9 @@ export default {
       permissions: { allow: ['Bash(crew:*)', 'Bash(crew.cmd:*)', 'Bash(gh issue view:*)', 'Bash(gh pr view:*)', 'mcp__crew'] },
     };
     if (ecc.enabled !== false) {
+      // #156: ECC's default `standard` hook profile adds its own blocking gates (GateGuard and others) that Codex and
+      // Antigravity agents never get. crew's rules are the shared ones; ECC runs `minimal` unless the project chooses more.
+      settings.env.ECC_HOOK_PROFILE = ECC_HOOK_PROFILES.includes(ecc.hook_profile) ? ecc.hook_profile : 'minimal';
       settings.extraKnownMarketplaces = { ecc: { source: { source: 'git', url: ecc.marketplace ?? 'https://github.com/affaan-m/ECC.git' } } };
       settings.enabledPlugins = { 'ecc@ecc': true };
     }

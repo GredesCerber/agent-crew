@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- ECC in generated Claude Code settings runs its `minimal` hook profile (#156). Before, ECC's default `standard` profile added its own blocking gates, GateGuard first of all (about 290 denials in 21 sessions of one project), that Codex and Antigravity agents never had. A project can choose `standard` or `strict` with `ecc.hook_profile` in `crew.config.json`. `crew upgrade` brings the new settings to existing projects.
+
 ### Fixed
 - `crew worker` reads a complete agent log (#151). The run used to be reported finished as soon as the agent exited, before its log was written to disk, so the log could be read empty or cut short.
 
