@@ -27,8 +27,8 @@ const isBot = (c) => /\[bot\]$|^github-actions$/.test(c?.author?.login ?? '');
 
 /**
  * Agent rules and CI files: agents do not change them (#158: only what an agent could weaken a rule through). On top of
- * these, evaluateGuard protects the event file named in config.event and the generated files the adapters commit
- * (.claude/settings.json: permissions and hooks); core/ knows no host, so the command computes that second list.
+ * these, evaluateGuard protects the event file named in config.event and the generated files the adapters commit.
+ * The command supplies the list or a fallback pattern when the list is unavailable.
  */
 export const PROTECTED_PATHS = ['crew.config.json', '.github/', 'AGENTS.md', 'CLAUDE.md', 'agents/'];
 /** Inside .github/ but not a rule or CI file: issue forms and the PR template. A change is reported, not blocked. */
@@ -100,9 +100,10 @@ export function captainOwns({ prLogin = null, commits = [], config = {} } = {}) 
 const under = (p, x) => (x.endsWith('/') ? p.startsWith(x) : p === x);
 
 /** extra: { event: config.event, generated: [paths the adapters commit] } on top of PROTECTED_PATHS. */
-export function isProtected(path, { event = null, generated = [] } = {}) {
+export function isProtected(path, { event = null, generated = [], generatedFallback } = {}) {
   const p = norm(path);
   if (PROTECTED_EXEMPT.some((x) => under(p, x))) return false;
+  if (generatedFallback?.test(p)) return true;
   return PROTECTED_PATHS.some((x) => under(p, x)) || [event, ...generated].filter(Boolean).map(norm).includes(p);
 }
 
@@ -422,7 +423,7 @@ export function spikeBeforeBuildAdvisory(files = [], { config = {}, createdAt } 
   } : null;
 }
 
-export function evaluateGuard({ files = [], body = '', headRef = null, issueBody = '', issueTrusted = true, issueRisk = null, issueArea = null, prLogin = null, requiredVersion = null, comments = [], commits = [], commitAccounts = null, headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [], generated = [], generatedUnread = null }) {
+export function evaluateGuard({ files = [], body = '', headRef = null, issueBody = '', issueTrusted = true, issueRisk = null, issueArea = null, prLogin = null, requiredVersion = null, comments = [], commits = [], commitAccounts = null, headSha, risk = 'med', createdAt, config = {}, now = Date.now(), pendingFiles = [], generated = [], generatedUnread = null, generatedFallback = null }) {
   // everything found; BLOCKING_RULES decides which of it fails the status, the rest is reported (#158)
   const problems = [];
   // #80: paperwork is how the PR was made, not what it changes. It is reported and never fails the status: a red
@@ -481,9 +482,10 @@ export function evaluateGuard({ files = [], body = '', headRef = null, issueBody
 
   // The task text can relax the acceptance rule only if the team made it a task (an outsider's issue has no labels).
   const allowedAcceptance = issueTrusted ? allowedAcceptanceChanges(issueBody) : [];
-  const { protectedHits, softHits, acceptanceHits } = fileViolations(files, { allowedAcceptance, protect: { event: config.event, generated } });
+  const { protectedHits, softHits, acceptanceHits } = fileViolations(files, { allowedAcceptance, protect: { event: config.event, generated, generatedFallback } });
+  const unreadNote = generatedUnread ? `the generated file list could not be built (${generatedUnread})` : '';
   if (generatedUnread) {
-    advisories.push({ rule: 'generated_files_unread', message: `the generated files (such as .claude/settings.json) could not be listed, so a change to them was not checked: ${generatedUnread}` });
+    advisories.push({ rule: 'generated_files_unread', message: unreadNote });
   }
   if (softHits.length) {
     advisories.push({
@@ -513,7 +515,7 @@ export function evaluateGuard({ files = [], body = '', headRef = null, issueBody
           : `only the captain (@${captain.captain}) changes these, in a PR the captain's GitHub account opens and another member's account approves`;
     problems.push({
       rule: 'protected_paths',
-      message: `the PR changes agent rules or CI (${protectedHits.join(', ')}): not allowed for agents; ${who}`,
+      message: `${unreadNote ? unreadNote + '. ' : ''}the PR changes protected paths (${protectedHits.join(', ')}): not allowed for agents; ${who}`,
       files: protectedHits,
     });
   }

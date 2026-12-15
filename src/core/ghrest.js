@@ -272,7 +272,8 @@ function findPr(ctx, target) {
   if (Number.isInteger(n) && /^\d+$|\/pull\/\d+/.test(String(target))) return ctx.call('GET', `repos/{owner}/{repo}/pulls/${n}`);
   const owner = ctx.repo().full_name.split('/')[0];
   const list = ctx.call('GET', `repos/{owner}/{repo}/pulls?state=all&head=${encodeURIComponent(`${owner}:${target}`)}&per_page=10`);
-  if (!Array.isArray(list) || !list.length) throw new Error(`no pull requests found for branch "${target}"`);
+  if (!Array.isArray(list)) throw new Error(`invalid pull request list for branch "${target}"`);
+  if (!list.length) throw new Error(`no pull requests found for branch "${target}"`);
   return list[0];
 }
 

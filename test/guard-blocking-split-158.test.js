@@ -71,7 +71,28 @@ test('every problem is on BLOCKING_RULES', () => {
   assert.ok(!rules(r.problems).includes('tests_task_scope'));
 });
 
-test('a generated list that cannot be built is an advisory, never a crash', async () => {
+test('#170: an unreadable generated list protects top-level dot paths and preserves .github rules', async () => {
+  for (const build of [
+    async () => { throw new Error('adapter failed'); },
+    async () => ({ files: [], missing: ['missing-adapter'] }),
+  ]) {
+    const result = await committedGenerated('/x', {}, build);
+    const extra = { generated: result.files, generatedUnread: result.unread, generatedFallback: result.fallback };
+    for (const path of ['.claude/settings.json', '.other/file', '.hidden', '.github-tools/file']) {
+      const r = run([path], extra);
+      assert.equal(r.state, 'failure', path);
+      assert.deepEqual(rules(r.problems), ['protected_paths']);
+      assert.match(r.problems[0].message, /generated file list could not be built/);
+    }
+    const rename = run([], { ...extra, files: [{ filename: 'new', previous_filename: '.hidden', status: 'renamed' }] });
+    assert.deepEqual(rules(rename.problems), ['protected_paths']);
+    assert.equal(run(['src/x.js', 'src/.hidden'], extra).state, 'success');
+    assert.equal(run(['.github/ISSUE_TEMPLATE/bug.yml'], extra).state, 'success');
+    assert.equal(run(['.github/workflows/check.yml'], extra).state, 'failure');
+  }
+});
+
+test('an unreadable generated list still reports the cause on unaffected paths', async () => {
   const bad = await committedGenerated('/x', {}, async () => { throw new Error('adapters claude and codex generate different a'); });
   assert.deepEqual(bad.files, []);
   assert.match(bad.unread, /generate different/);

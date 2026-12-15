@@ -224,11 +224,27 @@ export function protectionNote(visibility) {
   return { why: 'protection that waits for check and crew-guard is not set up on main (or could not be read)', human: 'main protection: crew github setup --apply (a private repo on the free plan needs a public repo or GitHub Pro/Team first)' };
 }
 
-const real = { loadConfig, git, gh, ghJson, currentBranch, viewIssue, setStatus, agentId, checkLease, pinGate, mainConflicts, mainProtected };
+// Both gh and the REST fallback report a missing branch PR on stderr. Only that specific
+// answer (or a closed PR) establishes that a new draft can be pushed without a receipt.
+function branchPr(gh, root, branch) {
+  const r = gh(['pr', 'view', branch, '--json', 'url,state,number,body,labels,isDraft,autoMergeRequest'], { cwd: root, allowFail: true });
+  if (r.code !== 0) {
+    if (r.code === 1 && r.stderr?.trim() === `no pull requests found for branch "${branch}"`) return { existing: null };
+    return { error: r.stderr?.split('\n')[0] || `gh pr view exited with code ${r.code}` };
+  }
+  try {
+    const pr = JSON.parse(r.stdout);
+    if (pr?.state === 'OPEN' && pr.number && pr.url) return { existing: pr };
+    if (pr?.state === 'CLOSED' || pr?.state === 'MERGED') return { existing: null };
+  } catch { /* unreadable response */ }
+  return { error: 'gh pr view returned an invalid PR' };
+}
+
+const real = { loadConfig, git, gh, currentBranch, viewIssue, setStatus, agentId, checkLease, pinGate, mainConflicts, mainProtected };
 
 /** crew pr open. `deps` replaces the outside world in tests (CLI and MCP calls cannot fill it). */
 function openPr({ draft, summary, cwd }, deps = {}) {
-  const { loadConfig, git, gh, ghJson, currentBranch, viewIssue, setStatus, agentId, checkLease, pinGate, mainConflicts, mainProtected } = { ...real, ...deps };
+  const { loadConfig, git, gh, currentBranch, viewIssue, setStatus, agentId, checkLease, pinGate, mainConflicts, mainProtected } = { ...real, ...deps };
   const { root, config: cfg } = loadConfig(cwd);
   const branch = currentBranch(root);
   const id = issueFromBranch(branch);
@@ -245,10 +261,10 @@ function openPr({ draft, summary, cwd }, deps = {}) {
   const lc = existsSync(lcPath) ? JSON.parse(readFileSync(lcPath, 'utf8')) : null;
   // A PR for this branch may already be open (rework after review). Whether it is a draft is read from the PR,
   // not from the flag: --draft on a ready PR must not skip the receipt.
-  const existing = ghJson(['pr', 'view', branch, '--json', 'url,state,number,body,labels,isDraft'], { cwd: root, allowFail: true });
-  const open = existing?.state === 'OPEN';
+  const { existing, error: lookupError } = branchPr(gh, root, branch);
+  const open = Boolean(existing);
   const isDraftNow = open && existing.isDraft === true;
-  const staysDraft = open ? isDraftNow && Boolean(draft) : Boolean(draft);
+  const staysDraft = Boolean(draft) && !lookupError && (!open || isDraftNow);
   // Compared against the FULL list of config steps: a partial run (--only) or an old config does not count.
   const full = Boolean(lc) && isFullRun(lc.results ?? [], cfg.check ?? []);
   // What the run proved (#10). An older crew wrote no outcome and green:true for a run where every step was skipped.
@@ -264,9 +280,14 @@ function openPr({ draft, summary, cwd }, deps = {}) {
   // A ready PR needs the receipt; a draft (new, or already one and staying one) may be pushed without it.
   if (problem && !staysDraft) {
     return fail('check_required', 'No green full crew check for the current commit', {
-      cause_hint: problem,
+      cause_hint: lookupError ? `could not verify draft status (${lookupError}). ${problem}` : problem,
       retry: 'crew check',
       stop_when: 'crew check stays red on the same commit after a fix: stop and report in the issue',
+    });
+  }
+  if (lookupError) {
+    return fail('pr_lookup_failed', `Could not check for an open PR on ${branch}`, {
+      cause_hint: lookupError, retry: draft ? 'crew pr open --draft' : 'crew pr open',
     });
   }
   const checksLine = problem ? unverifiedLine(sha, problem) : checkLine({ outcome, results: lc?.results ?? [], uncovered: lc?.uncovered ?? [] }, sha);
@@ -280,20 +301,25 @@ function openPr({ draft, summary, cwd }, deps = {}) {
   const lease = checkLease({ id, me: agent, view: () => issue });
   if (lease.state === 'lost') return leaseLostError(fail, id, lease, agent);
   // An outdated local crew opened PRs that bypassed review at the hackathon. Now a warning (crew-guard in CI reports it
-  // too), and auto-merge stays off until the PR is made with the pinned version.
+  // too), and we do not request auto-merge until the PR is made with the pinned version.
   // #128: a pin that cannot be read (a cloud session's proxy answers 403) is not "no pin": say so and leave the check to CI.
   const { requiredVersion, pinNote } = pinGate(gh, root);
   const outdated = Boolean(requiredVersion) && compareVersions(LOCAL_VERSION, requiredVersion) === -1;
   if (outdated) {
-    warnings.push(`this repo uses agent-crew ${requiredVersion}, your crew is ${LOCAL_VERSION}: auto-merge stays off; tell the human: npm i -g @gredescerber/agent-crew@${requiredVersion}, restart the agent session, then crew pr open again`);
+    warnings.push(`this repo uses agent-crew ${requiredVersion}, your crew is ${LOCAL_VERSION}. Ask the human to run npm i -g @gredescerber/agent-crew@${requiredVersion}, restart the agent session, then run crew pr open again`);
   }
-  // A PR that conflicts with main sits silently (CI does not even start): say it here, with the exact files; auto-merge stays off.
+  // A PR that conflicts with main sits silently (CI does not even start): say it here, with the exact files.
   const conflicts = mainConflicts(root);
   if (conflicts.length) {
-    warnings.push(`the branch conflicts with main in ${conflicts.length} file(s): ${conflicts.slice(0, 5).join(', ')}: auto-merge stays off; git merge origin/main → resolve the conflicts (keep both sides where they just add) → crew commit -m "merge main" → crew check → crew pr open; if you cannot tell which side is right: crew ask <area of the file> --text "..."`);
+    warnings.push(`the branch conflicts with main in ${conflicts.length} file(s): ${conflicts.slice(0, 5).join(', ')}. Run git merge origin/main → resolve the conflicts (keep both sides where they just add) → crew commit -m "merge main" → crew check → crew pr open. If you cannot tell which side is right, run crew ask <area of the file> --text "..."`);
   }
   const holdAuto = outdated || conflicts.length > 0;
-  const withHold = (p) => (holdAuto && p.auto ? { ...p, auto: false, note: `${outdated ? 'outdated crew' : 'conflicts with main'} — auto-merge is not enabled` } : p);
+  if (holdAuto && existing?.autoMergeRequest) {
+    warnings.push(`auto-merge stays on for PR #${existing.number}. Disable it in GitHub until the problem is resolved`);
+  } else if (holdAuto && open && existing.autoMergeRequest === undefined) {
+    warnings.push(`Check auto-merge on PR #${existing.number} in GitHub. Its current setting could not be read`);
+  }
+  const withHold = (p) => (holdAuto && p.auto ? { ...p, auto: false, note: `${outdated ? 'outdated crew' : 'conflicts with main'} — no auto-merge requested` } : p);
   const risk = labelValue(issue, 'risk') ?? 'med';
   // GitHub auto-merge on a branch without protection merges the PR at once, skipping review and crew-guard: only enable it when main waits for both.
   const autoMerge = (target, policy) => {
@@ -322,25 +348,28 @@ function openPr({ draft, summary, cwd }, deps = {}) {
     const noSummary = summaryMissing(restamp.code === 0 ? newBody : oldBody);
     // #129: a label write that failed when the PR was opened is repaired here; labels already on the PR stay.
     // Only when the labels could be read: adding blind could put a second risk label next to the one there.
-    const policyRisk = mergePolicy(risk).risk;
+    const risks = new Set((existing.labels ?? []).map(l => l?.name ?? l));
+    risks.add(`risk:${mergePolicy(risk).risk}`);
+    const policyRisk = ['high', 'med', 'low'].find(level => risks.has(`risk:${level}`));
     const labelNote = Array.isArray(existing.labels)
       ? addPrLabels(existing.number, missingPrLabels(existing.labels, { risk: policyRisk, vendor }), (a) => gh(a, { cwd: root, allowFail: true }))
       : null;
     let ready = false;
-    let merge = null;
+    let am = null;
     if (isDraftNow && !draft) {
       // draft → ready goes through here, not through a bare gh pr ready: the receipt was required above.
       const r = gh(['pr', 'ready', String(existing.number)], { cwd: root, allowFail: true });
       ready = r.code === 0;
       if (!ready) warnings.push(`PR #${existing.number} was not marked ready (${(r.stderr || r.stdout || 'gh pr ready failed').split('\n')[0]}): run crew pr open again`);
-      else merge = autoMerge(existing.url, withHold(mergePolicy(risk))).merge;
+      else am = autoMerge(existing.url, withHold(mergePolicy(policyRisk)));
     } else if (!isDraftNow && draft) {
       warnings.push(`PR #${existing.number} is not a draft: --draft was ignored and it stays ready (its receipt was required)`);
     }
     if (noSummary) warnings.push(SUMMARY_HINT);
+    const merge = am?.merge;
     const verb = ready ? 'PR updated and marked ready' : 'PR updated';
     return ok(`${verb}: ${existing.url} (commit ${sha.slice(0, 7)})${merge ? ` (${merge})` : ''}${problem ? ' — NOT verified: a draft' : ''} — a new review of this commit is needed${noSummary ? '; "What was done" is still empty' : ''}`, {
-      status: warnings.length || labelNote ? 'warning' : 'success',
+      status: warnings.length || labelNote || am?.warn ? 'warning' : 'success',
       artifacts: { pr: existing.url, issue: id, branch, updated: true, sha, stamped: restamp.code === 0, summary: !noSummary, risk_labeled: Array.isArray(existing.labels) ? !labelNote : null, pin_read: !pinNote, draft: staysDraft || (isDraftNow && !ready), verified: !problem, ready },
       next_actions: [
         ...(labelNote ? [labelNote] : []),

@@ -142,6 +142,16 @@ test('pr list: checks from check runs (latest per name) and statuses, mergeable,
   assert.deepEqual([p.mergeable, p.isDraft, p.author, p.isCrossRepository, p.autoMergeRequest], ['CONFLICTING', false, { login: 'bob' }, false, null]);
 });
 
+test('#170: a malformed branch lookup over REST is distinct from an empty PR list', () => {
+  const lookup = data => run(['pr', 'view', 'crew/7-thing', '--json', 'url,state'], { 'GET repos/{owner}/{repo}/pulls': data }).r;
+  assert.equal(lookup([]).stderr, 'no pull requests found for branch "crew/7-thing"');
+  for (const data of [null, { message: 'unavailable' }]) {
+    const r = lookup(data);
+    assert.notEqual(r.code, 0);
+    assert.doesNotMatch(r.stderr, /no pull requests found/);
+  }
+});
+
 test('pr view by branch, pr create, pr merge (no auto-merge over REST), repo view with --jq, label create --force', () => {
   const pr = { number: 12, title: 'Fix', body: 'b', state: 'closed', merged_at: 'm', head: { sha: 'abc', ref: 'crew/5-x' }, html_url: 'https://github.com/acme/shop/pull/12' };
   const view = run(['pr', 'view', 'crew/5-x', '--json', 'url,state,number,body'], { 'GET repos/{owner}/{repo}/pulls': [pr] });
