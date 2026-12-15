@@ -5,13 +5,16 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+## [0.24.0] — 2026-12-15
+
+### Added
+- `crew doctor` reports whether Codex trusts the project (#154): `codex_trust` is trusted, untrusted or unknown, read from `~/.codex/config.toml` (or `$CODEX_HOME`). Codex ignores a project's `.codex/config.toml` until the project is trusted, so an untrusted project has no crew MCP tools, and on Windows those are the only way crew runs inside Codex. When untrusted, doctor names the one step. crew only reads that file; it never writes it.
+
 ### Changed
-- `crew worker` is marked experimental (#160): it says so when it starts, in `crew help` and in the README, until #134 and #135 are fixed. Behavior is unchanged.
+- `crew worker` is marked experimental (#160): it says so when it starts, in `crew help` and in the README, until #134 is fixed. Behavior is unchanged.
 - ECC in generated Claude Code settings runs its `minimal` hook profile (#156). Before, ECC's default `standard` profile added its own blocking gates, GateGuard first of all (about 290 denials in 21 sessions of one project), that Codex and Antigravity agents never had. A project can choose `standard` or `strict` with `ecc.hook_profile` in `crew.config.json`. `crew upgrade` brings the new settings to existing projects.
 - `crew pr open` refuses less (#157). A dirty tree, an outdated crew and conflicts with main are now warnings with a next step; the last two also prevent new auto-merge requests. A draft (new, or an existing draft read from the PR itself, not only from `--draft`) opens or is pushed without a green `crew check`, and its "## Checks" says "not verified". `crew pr open` without `--draft` on a draft needs the receipt, refreshes "## Checks" and marks the PR ready; `crew pr merge` on a draft points there instead of at a bare `gh pr ready`. A ready PR still needs a receipt for this commit, taken on a clean tree; the refusal now says which of these is wrong. The "main is not protected" note says whether the repo is private or protection is simply not set up.
 - `crew-guard` blocks what can weaken a rule and only reports the rest (#158). `protected_paths` now covers all of `agents/`, the event file named in `crew.config.json`, `.github/` except the issue forms and the PR template, and the committed generated files from the adapters (such as `.claude/settings.json`, with permissions and hooks); the other `events/` files and the two `.github/` exceptions are the advisory `protected_soft`. `tests_task_scope` and `discovery_phase` are advisories now (the status stays green); `pending_tests_not_moved`, `spike_in_build`, `acceptance_changed`, `secret_suspected` and `changes_requested` still block. The blocking rules are one exported list, `BLOCKING_RULES`. `crew guard` is now asynchronous.
-### Added
-- `crew doctor` reports whether Codex trusts the project (#154): `codex_trust` is trusted, untrusted or unknown, read from `~/.codex/config.toml` (or `$CODEX_HOME`). Codex ignores a project's `.codex/config.toml` until the project is trusted, so an untrusted project has no crew MCP tools, and on Windows those are the only way crew runs inside Codex. When untrusted, doctor names the one step. crew only reads that file; it never writes it.
 - The product CI `check` job no longer fails on generated-file drift (#159). For stale files, `crew adapters build --check` writes a warning and a step summary naming `crew adapters build`; the product checks always run (hand edits to generated files are blocked by `crew-guard`, see #158). The 15-minute sweep lists up to 1000 open PRs, and reports in its step summary any `crew guard` failure other than a normal `guard_failed` verdict, instead of discarding it. The `crew-guard.yml` comment now says an outdated crew is an advisory. Run `crew upgrade` to bring these workflows to existing projects.
 
 ### Fixed
