@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- The Russian README now has the section on how new crew releases reach a project (it was only in the English one), and both READMEs list 0.13–0.24 in the roadmap.
+
 ## [0.24.0] — 2026-12-15
 
 ### Added
