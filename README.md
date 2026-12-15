@@ -333,7 +333,7 @@ It never merges, never changes branch protection, never installs anything on a m
 | `crew task sweep` / `crew task promote` | return expired leases to the queue (never a claimed task that has an open linked PR) and move a `review` task back to `claimed` when its newest linked PR was closed without merging more than `lease_minutes` ago and no linked PR is open or merged / move `waiting` tasks to `ready` when their dependencies are closed as completed; a task whose dependency was closed as not planned stays `waiting` and is named with the captain's next step (run by CI) |
 | `crew kickoff [--apply]` | create issues and epics from the approved PRD (dry run by default) |
 | `crew status` | what is in the queue, who does what (a claimed task names the agent session that holds it, `claude/opus@host (@login)`, and its quiet time by the lease rule), what is blocked, review tasks no open PR links to, the captain and when they were last active (with a warning when captain-only steps wait for a silent captain) |
-| `crew worker --host codex [--station build\|review]` | **experimental** (#134, #135): a headless loop that staffs one station of the line: `build` takes tasks and runs an agent on each, `review` reviews PRs one per session and counts once the verdict is on the PR (humans only) |
+| `crew worker --host codex [--station build\|review]` | **experimental** (#134): a headless loop that staffs one station of the line: `build` takes tasks and runs an agent on each, `review` reviews PRs one per session and counts once the verdict is on the PR (humans only) |
 | `crew factory [--days 14]` | the line at a glance: each station (queue → build → review) with its work in progress, median time and skill kit, whether Actions run, the bottleneck and the worker to start for it |
 | `crew flow [--days 14]` | how work flows through the stations (queue → build → review), team-wide from GitHub: throughput, lead time, median time per station, the bottleneck and what to do about it, work in progress, merged PRs that closed no task |
 | `crew metrics`, `crew eval` | per-agent metrics from the event log / comparing agents on reference tasks |
@@ -382,7 +382,7 @@ crew kickoff --apply      # create tasks and epics, only if the PRD is approved
 
 ## crew worker
 
-> **Experimental.** It can still stall or requeue a task that holds uncommitted work (#134, #135). The supported path is an agent session working `crew task next`.
+> **Experimental.** It can still stall (#134). The supported path is an agent session working `crew task next`.
 
 An agent can also work the queue headlessly: a human starts a worker and goes on with their own work.
 
@@ -407,9 +407,10 @@ The loop: `crew task next` -> `crew task claim <id>` -> the agent starts in the 
 | `--dry-run` | off | only show the task and the launch command |
 
 - **Success**: after the agent exits, the task is in `review`/`done`. `blocked`/`needs-spec` is a handoff, not a failure.
-- **Failure**: the task stayed `claimed` (the agent crashed, exited silently, timed out): the worker runs `crew task release` with a note and a link to the log.
+- **Parked** tasks stayed `claimed` with uncommitted files or unpushed commits. The worker marks them `blocked`, notes the worktree and log paths on the issue and resets the failure streak. If inspection or blocking fails, the worker stops without releasing the task.
+- **Failure** includes a task that stayed `claimed` with a clean worktree and no unpushed commits. The worker runs `crew task release` with a note and a link to the log.
 - **Stops**: pause (`crew:pause`), empty queue, task limit, N failures in a row, 3 claim conflicts in a row, the agent will not start, the time or cost budget is used up.
-- Task progress goes to stderr, agent output to `.crew/logs/worker-<id>-*.log`, the result is a `crew/v1` answer with `artifacts: { done, failed, blocked, stopped_reason, elapsed_min, cost_usd }`.
+- Task progress goes to stderr, agent output to `.crew/logs/worker-<id>-*.log`, the result is a `crew/v1` answer with `artifacts: { done, failed, blocked, parked, stopped_reason, elapsed_min, cost_usd }`.
 - Codex is launched as `codex exec --json -s workspace-write -c sandbox_workspace_write.network_access=true -C <worktree> --add-dir <repo .git> -` (the prompt goes to stdin). Claude as `claude -p <prompt> --output-format json --permission-mode acceptEdits` with an explicit `--allowedTools` list.
 - For humans only: the worker is not exposed over MCP.
 

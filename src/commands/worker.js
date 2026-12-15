@@ -129,12 +129,36 @@ export function recorded(cmd) {
   };
 }
 
+/** Inspect local work without contacting the remote. A new task branch may have no upstream yet. */
+export function worktreeDirty(worktree, run = exec) {
+  try {
+    const opts = { cwd: worktree };
+    const status = run('git', ['status', '--porcelain', '-z', '--untracked-files=all'], opts);
+    const entries = status.stdout.split('\0');
+    const files = [];
+    for (let i = 0; i < entries.length && entries[i]; i++) {
+      const entry = entries[i];
+      // run() trims the first status column when blank. With -z a rename also lists its old name.
+      files.push(entry.replace(/^.{1,2} /, ''));
+      if (/[RC]/.test(entry.slice(0, 2))) i++;
+    }
+    const ahead = run('git', ['rev-list', '--count', '@{u}..HEAD'], { ...opts, allowFail: true });
+    const count = ahead.code === 0 ? ahead : run('git', ['rev-list', '--count', 'origin/main..HEAD'], opts);
+    if (!/^\d+$/.test(count.stdout)) throw new Error('Invalid git rev-list count');
+    return { dirty: files.length > 0, unpushed: Number(count.stdout), files };
+  } catch (e) {
+    return { dirty: false, unpushed: 0, files: [], error: String(e?.message ?? e) };
+  }
+}
+
 function defaultDeps() {
   const byName = Object.fromEntries(taskCommands.map((c) => [c.name, c]));
   return {
     next: recorded(byName['task next']),
     claim: recorded(byName['task claim']),
     release: recorded(byName['task release']),
+    setStatus: recorded(byName['task status']),
+    worktreeDirty,
     viewIssue,
     reviewedBy,
     spawn: spawnAgent,
@@ -167,7 +191,7 @@ export function costFromLog(text = '') {
 }
 
 /** The worker loop. deps are stubbed in tests: { next, claim, release, viewIssue, spawn, adapters, ... }. */
-export const EXPERIMENTAL_NOTE = 'experimental: crew worker can still stall or requeue a task with uncommitted work (#134, #135); the supported path is an agent session working crew task next';
+export const EXPERIMENTAL_NOTE = 'experimental: crew worker can still stall (#134). The supported path is an agent session working crew task next';
 
 export async function runWorker(opts, deps = {}) {
   const d = { ...defaultDeps(), ...deps };
@@ -193,7 +217,7 @@ export async function runWorker(opts, deps = {}) {
       stop_when: 'the required host is not among the adapters',
     });
   }
-  // #160: experimental until its open bugs (#134, #135) are fixed; the interactive loop is the supported path
+  // #160: experimental while #134 is open
   d.log(EXPERIMENTAL_NOTE);
   const { config, root } = d.loadConfig();
   const model = opts.model || config.tiers?.[tier]?.[host] || undefined;
@@ -202,6 +226,7 @@ export async function runWorker(opts, deps = {}) {
   const done = [];
   const failed = [];
   const handed = [];
+  const parked = [];
   let failStreak = 0;
   let conflicts = 0;
   let stopped_reason = null;
@@ -221,7 +246,7 @@ export async function runWorker(opts, deps = {}) {
   const agentUid = `${agent}@${machineName()}-w${process.pid}`;
   process.env.CREW_AGENT_ID = agentUid;
   const result = (extra = {}) => ({
-    done, failed, blocked: handed, stopped_reason, agent,
+    done, failed, blocked: handed, parked, stopped_reason, agent,
     elapsed_min: Math.round((d.now() - runStart) / 6000) / 10,
     cost_usd: costKnown ? Math.round(spent * 10000) / 10000 : null,
     ...extra,
@@ -378,7 +403,33 @@ export async function runWorker(opts, deps = {}) {
         d.log(`#${id}: ! ${state} in ${took} — handoff to the issue`);
       } else {
         const why = res.timedOut ? (budget_min && minutesLeft() < 1 ? `the time budget of ${budget_min} min ran out` : `timeout ${task_timeout_min} min`) : `agent exited with code ${res.code}, status ${state ?? 'unknown'}`;
-        if (state === 'claimed') await call(d.release, { id, note: `crew worker: ${why}. Log: ${logFile}` });
+        if (state === 'claimed') {
+          const { dirty, unpushed, files, error } = await d.worktreeDirty(worktree);
+          if (error) {
+            return fail('worktree_check_failed', `Could not inspect #${id} in ${worktree}. Task left claimed.`, {
+              cause_hint: error, retry: `Check the worktree and the agent log: ${logFile}`,
+              artifacts: result({ stopped_reason: 'worktree_check_failed', issue: id, worktree, log: logFile }),
+            });
+          }
+          if (dirty || unpushed > 0) {
+            const changes = [];
+            if (dirty) changes.push(`${files.length} uncommitted file${files.length === 1 ? '' : 's'}`);
+            if (unpushed) changes.push(`${unpushed} unpushed commit${unpushed === 1 ? '' : 's'}`);
+            const note = `crew worker: ${why}. Worktree: ${worktree} (${changes.join(', ')}). Log: ${logFile}`;
+            const blocked = await call(d.setStatus, { id, state: 'blocked', note });
+            if (blocked.status === 'error') {
+              return fail(blocked.error?.code ?? 'status_failed', `Could not block #${id}: ${blocked.summary}. ${note}`, {
+                ...blocked.error,
+                artifacts: result({ stopped_reason: 'status_failed', issue: id, worktree, log: logFile }),
+              });
+            }
+            parked.push(id);
+            failStreak = 0;
+            d.log(`#${id}: blocked. ${note}`);
+            continue;
+          }
+          await call(d.release, { id, note: `crew worker: ${why}. Log: ${logFile}` });
+        }
         failed.push(id);
         failStreak++;
         d.log(`#${id}: ✖ ${why} (${took}), failures in a row: ${failStreak}/${max_failures}`);
@@ -402,7 +453,7 @@ export async function runWorker(opts, deps = {}) {
     budget_time: `${Math.max(0, Math.round(minutesLeft()))} min left of the ${budget_min} min time budget, a task may need ${taskMin}`,
     budget_cost: `the cost budget of $${budget_usd} is used up ($${Math.round(spent * 100) / 100})`,
   }[stopped_reason];
-  const summary = `Worker ${agent} stopped: ${reasonText}. Delivered: ${done.length}, failures: ${failed.length}, handoffs: ${handed.length}`;
+  const summary = `Worker ${agent} stopped: ${reasonText}. Delivered: ${done.length}, failures: ${failed.length}, handoffs: ${handed.length}, parked: ${parked.length}`;
   const next_actions = {
     paused: ['wait until crew:pause is lifted and run crew worker again'],
     no_tasks: ['crew status — what is blocked', `crew worker --host ${host} --wait — wait for new tasks`],
