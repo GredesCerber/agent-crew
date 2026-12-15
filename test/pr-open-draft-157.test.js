@@ -16,7 +16,7 @@ const CFG = { check: [{ name: 'test', run: 'x' }], review: { approvals: 1 } };
 const BODY = ['Closes #7', '', '**Agent:** `claude/opus@pc`', '<!-- crew:pr version=0.1.0 -->', '', '## What was done', '- x', '', '## Checks', '- [ ] crew check on aaaaaaa: not verified (crew check has not been run yet)', '', '## Review checklist', '- [ ] a'].join('\n');
 
 /** A fake world: a temp root with an optional receipt, scripted git/gh, and a log of every call. */
-function world({ receipt = RECEIPT, existing = null, dirty = false, conflicts = [], pin = null, protectedMain = true, visibility = 'PRIVATE' } = {}) {
+function world({ receipt = RECEIPT, existing = null, lookup, mergeError, risk = 'med', dirty = false, conflicts = [], pin = null, protectedMain = true, visibility = 'PRIVATE' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'crew-157-'));
   if (receipt) { mkdirSync(join(root, '.crew')); writeFileSync(join(root, '.crew', 'last-check.json'), JSON.stringify(receipt)); }
   const calls = [];
@@ -28,6 +28,11 @@ function world({ receipt = RECEIPT, existing = null, dirty = false, conflicts = 
   };
   const gh = (args, opts) => {
     calls.push(['gh', ...args, ...(opts?.input ? [`<<${opts.input}`] : [])]);
+    if (args[0] === 'pr' && args[1] === 'view') {
+      return lookup ?? (existing ? { code: 0, stdout: JSON.stringify(existing) }
+        : { code: 1, stdout: '', stderr: 'no pull requests found for branch "crew/7-thing"' });
+    }
+    if (args[0] === 'pr' && args[1] === 'merge' && mergeError) return { code: 1, stdout: '', stderr: mergeError };
     if (args[0] === 'pr' && args[1] === 'create') return { code: 0, stdout: 'https://github.com/o/r/pull/9' };
     if (args[0] === 'repo' && args[1] === 'view') return { code: 0, stdout: JSON.stringify({ visibility }) };
     return { code: 0, stdout: '', stderr: '' };
@@ -35,9 +40,8 @@ function world({ receipt = RECEIPT, existing = null, dirty = false, conflicts = 
   const deps = {
     loadConfig: () => ({ config: CFG, root }),
     git, gh,
-    ghJson: () => existing,
     currentBranch: () => 'crew/7-thing',
-    viewIssue: () => ({ title: 'Thing', labels: [{ name: 'risk:med' }] }),
+    viewIssue: () => ({ title: 'Thing', labels: [{ name: `risk:${risk}` }] }),
     setStatus: () => {},
     agentId: () => 'claude/opus@pc',
     checkLease: () => ({ state: 'mine' }),
@@ -52,6 +56,57 @@ function world({ receipt = RECEIPT, existing = null, dirty = false, conflicts = 
 }
 const run = (w, args = {}) => prOpen.run({ cwd: w.root, summary: 'did x', ...args }, w.deps);
 const actions = (r) => (r.next_actions ?? []).join('\n');
+
+test('#170: a failed or unreadable branch lookup cannot authorize an unchecked draft push', (t) => {
+  for (const lookup of [
+    { code: 1, stderr: 'HTTP 503', stdout: '' },
+    { code: 1, stderr: 'timeout', stdout: '{"state":"OPEN","isDraft":true}' },
+    { code: 0, stdout: 'not JSON' },
+    { code: 0, stdout: 'null' },
+  ]) {
+    const w = world({ receipt: null, lookup });
+    t.after(w.done);
+    const r = run(w, { draft: true });
+    assert.equal(r.error?.code, 'check_required');
+    assert.ok(!w.has('push'));
+    assert.ok(!w.created());
+  }
+});
+
+const open = { url: 'u', state: 'OPEN', number: 9, body: BODY, labels: [], isDraft: false };
+
+test('#170: a hold warns when an existing PR still has auto-merge on', (t) => {
+  for (const hold of [{ pin: '99.0.0' }, { conflicts: ['a.js'] }]) {
+    const w = world({ ...hold, existing: { ...open, autoMergeRequest: { enabledAt: 'yesterday' } } });
+    t.after(w.done);
+    const r = run(w);
+    assert.match(w.has('pr', 'view').at(-1), /autoMergeRequest/);
+    assert.equal(r.status, 'warning');
+    assert.match(actions(r), /auto-merge stays on/);
+    assert.doesNotMatch(actions(r), /auto-merge stays off/);
+    assert.ok(!w.has('pr', 'merge'));
+  }
+});
+
+test('#170: promotion respects high risk on either the issue or the PR', (t) => {
+  for (const [risk, labels] of [['low', ['risk:high']], ['high', ['risk:low']], ['med', ['risk:low', 'risk:high']]]) {
+    const w = world({ risk, existing: { ...open, isDraft: true, labels: labels.map(name => ({ name })) } });
+    t.after(w.done);
+    const r = run(w);
+    assert.ok(w.has('pr', 'ready', '9'));
+    assert.match(r.summary, /risk:high/);
+    assert.ok(!w.has('pr', 'merge'));
+  }
+});
+
+test('#170: a failed auto-merge request during promotion is a warning', (t) => {
+  const w = world({ existing: { ...open, isDraft: true }, mergeError: 'merge denied' });
+  t.after(w.done);
+  const r = run(w);
+  assert.ok(w.has('pr', 'merge', 'u', '--auto'));
+  assert.match(r.summary, /merge denied/);
+  assert.equal(r.status, 'warning');
+});
 
 test('#157: a dirty tree is a warning, not a refusal', () => {
   const w = world({ dirty: true });

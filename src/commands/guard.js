@@ -70,14 +70,17 @@ function pendingInBase(baseSha, taskId, cwd) {
 /**
  * The generated files the repo commits (.claude/settings.json: permissions and hooks), which crew-guard protects like
  * the rules they come from (#158). They come from the adapters, so core/ never names a host. A failure is an answer, not
- * a crash: { files: [paths], unread: null | the reason }.
+ * a crash. If the list is incomplete, protect top-level dot paths except .github/, which has its own rules.
  */
 export async function committedGenerated(root, config, build = buildFiles) {
+  const fallback = /^\.(?!github\/)/;
   try {
-    const { files } = await build(root, config);
-    return { files: files.filter((f) => f.commit).map((f) => f.path), unread: null };
+    const { files, missing = [] } = await build(root, config);
+    const committed = files.filter((f) => f.commit).map((f) => f.path);
+    if (missing.length) return { files: committed, unread: `missing adapters for ${missing.join(', ')}`, fallback };
+    return { files: committed, unread: null };
   } catch (e) {
-    return { files: [], unread: String(e?.message ?? e).split('\n')[0] };
+    return { files: [], unread: String(e?.message ?? e).split('\n')[0] || 'adapter build failed', fallback };
   }
 }
 
@@ -126,6 +129,7 @@ function decide({ pr, report, config, root, warmUp, generated }) {
     pendingFiles,
     generated: generated.files,
     generatedUnread: generated.unread,
+    generatedFallback: generated.fallback,
     files,
     commits,
     // #53: whose account each commit is from, merge commits included (a merge can carry a change of its own)

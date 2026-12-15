@@ -22,17 +22,36 @@ test('H10: the product CI installs web/ and api/ dependencies before crew check'
   assert.match(yml, /npm --prefix "\$d" ci/);
 });
 
-test('#159: generated-config drift cannot fail the check job and is written to the step summary', () => {
+test('#159: stale generated configs are advisory and written to the step summary', () => {
   const yml = read('templates', 'product', '.github', 'workflows', 'crew.yml');
-  const i = yml.indexOf('if ! crew adapters build --check');
+  const i = yml.indexOf('id: drift');
   assert.ok(i > 0, 'no drift step');
   const step = yml.slice(i, yml.indexOf('- name:', i));
-  assert.match(step, /if ! crew adapters build --check/, 'the drift result must be tested, not left to fail the step');
+  assert.match(step, /out=\$\(crew adapters build --check --json\)/);
   assert.match(step, /::warning::/);
   assert.match(step, />> "\$GITHUB_STEP_SUMMARY"/);
   assert.match(step, /crew adapters build`/, 'the summary names the fixing command');
   assert.ok(!/\|\| true|exit 1/.test(step) && !/^\s*run: crew adapters build --check/m.test(step));
   assert.ok(i < yml.indexOf('run: crew check --json'), 'drift is checked before the product checks, which always run');
+});
+
+test('#170: only adapters_stale is advisory, other build errors fail after the product checks', () => {
+  const yml = read('templates', 'product', '.github', 'workflows', 'crew.yml');
+  const drift = yml.slice(yml.indexOf('id: drift'), yml.indexOf('crew.config.json from the base commit'));
+  assert.match(drift, /JSON\.parse[\s\S]*error\?\.code/);
+  assert.match(drift, /if \[ "\$code" = "adapters_stale" \]; then[\s\S]*::warning::[\s\S]*else[\s\S]*::error::/);
+  assert.match(drift, /failed=true.+>> "\$GITHUB_OUTPUT"/);
+  const end = yml.slice(yml.indexOf('run: crew check --json'), yml.indexOf('  sweep:'));
+  assert.match(end, /crew compliance check --json[\s\S]*if: .*steps\.drift\.outputs\.failed == 'true'\s+run: exit 1/);
+});
+
+test('#170: a failed PR listing is reported and skips merge-ready for this sweep', () => {
+  const yml = read('templates', 'product', '.github', 'workflows', 'crew.yml');
+  const sweep = yml.slice(yml.indexOf('Recompute crew-guard for open PRs'), yml.indexOf('run: crew merge-ready --json'));
+  assert.match(sweep, /id: recompute/);
+  assert.match(sweep, /if ! prs=\$\(gh pr list .*\); then[\s\S]*gh pr list failed.*>> "\$GITHUB_STEP_SUMMARY"\s+exit 0\s+fi/);
+  assert.match(sweep, /listed=true.+>> "\$GITHUB_OUTPUT"[\s\S]*for n in \$prs; do/);
+  assert.match(sweep, /- name: Merge ready PRs\s+if: steps\.recompute\.outputs\.listed == 'true'/);
 });
 
 test('#159: the sweep lists up to 1000 PRs and separates guard_failed from other guard failures', () => {

@@ -77,6 +77,33 @@ test('parseProjects: comments, CRLF and other tables', () => {
   assert.deepEqual([...parseProjects(toml)], [['/a', 'trusted']]);
 });
 
+const stateFor = (text) => trustState({ root: '/app', home: HOME, env: {}, readFile: fake({ [CFG]: text }) }).state;
+const sample = '[projects."/app"]\ntrust_level = "trusted"';
+
+test('#170: sample project tables and trust assignments inside multiline TOML are ignored', () => {
+  for (const q of ['"""', "'''"]) {
+    const text = `notes = ${q}\n${sample}\n${q} # closed`;
+    assert.deepEqual([...parseProjects(text)], []);
+    assert.equal(stateFor(text), 'untrusted');
+    assert.equal(stateFor(`[projects."/app"]\nnotes = ${q}\ntrust_level = "trusted"\n${q}`), 'untrusted');
+    assert.equal(stateFor(`${text}\n${sample}`), 'trusted');
+    assert.equal(stateFor(`notes = ${q}same line${q}\n${sample}`), 'trusted');
+  }
+});
+
+test('#170: escaped quotes, other strings and comments do not change multiline boundaries', () => {
+  assert.equal(stateFor(`notes = """\n\\"""\n${sample}\n"""`), 'untrusted');
+  assert.equal(stateFor(`# """\nnotes = '"""' # '''\nmore = "'''"\n${sample}`), 'trusted');
+  assert.equal(stateFor(`notes = """\nlast quote""""\n${sample}`), 'trusted');
+});
+
+test('#170: an ambiguous or unterminated string makes project trust unknown', () => {
+  for (const q of ['"""', "'''", '"']) {
+    assert.equal(stateFor(`${sample}\nnotes = ${q}unfinished`), 'unknown');
+    assert.equal(stateFor(`notes = ${q}unfinished\n${sample}`), 'unknown');
+  }
+});
+
 test('pathKey and the adapter exports', () => {
   assert.equal(pathKey('C:\\A\\B\\', 'win32'), 'c:/a/b');
   assert.equal(typeof adapter.trustState, 'function');
