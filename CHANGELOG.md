@@ -15,6 +15,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 - The product CI `check` job no longer fails on generated-file drift (#159). `crew adapters build --check` now only writes a warning and a step summary naming `crew adapters build`; the product checks always run (hand edits to generated files are blocked by `crew-guard`, see #158). The 15-minute sweep lists up to 1000 open PRs, and reports in its step summary any `crew guard` failure other than a normal `guard_failed` verdict, instead of discarding it. The `crew-guard.yml` comment now says an outdated crew is an advisory. Run `crew upgrade` to bring these workflows to existing projects.
 
 ### Fixed
+- `crew worker` blocks still-claimed tasks with uncommitted files or unpushed commits (#135). It records the worktree, counts and log in the issue note and lists these tasks under `parked` without counting them toward `--max-failures`.
 - `crew` in the terminal of Antigravity's agent knows it is the `gemini` agent (#155). Antigravity sets `ANTIGRAVITY_AGENT=1` there, and crew now reads it the way it reads `CLAUDECODE` for Claude Code; before, every terminal step of that agent was recorded as `human`. `CREW_AGENT` still wins when set.
 - `crew worker` reads a complete agent log (#151). The run used to be reported finished as soon as the agent exited, before its log was written to disk, so the log could be read empty or cut short.
 

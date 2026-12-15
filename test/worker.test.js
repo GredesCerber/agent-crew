@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { runWorker, taskPrompt, costFromLog } from '../src/commands/worker.js';
+import { runWorker, taskPrompt, costFromLog, worktreeDirty } from '../src/commands/worker.js';
 import { fail, warn, ok } from '../src/core/output.js';
 import { findCommand, parseArgs, agentCommands } from '../src/core/registry.js';
 import claude from '../adapters/claude/adapter.js';
@@ -14,7 +14,7 @@ import codex from '../adapters/codex/adapter.js';
  */
 function fakeBoard({ queue, outcome = () => 'review', nextError = null } = {}) {
   const status = Object.fromEntries(queue.map((id) => [id, 'ready']));
-  const calls = { next: 0, claim: [], release: [], spawn: [], logs: [] };
+  const calls = { next: 0, claim: [], release: [], setStatus: [], spawn: [], logs: [] };
   const fakeAdapter = {
     headless: ({ prompt, model, cwd, writableDirs }) => ({ cmd: 'fake-agent', args: [cwd], input: prompt, model, writableDirs, env: { CREW_AGENT: `fake/${model}` } }),
   };
@@ -35,6 +35,12 @@ function fakeBoard({ queue, outcome = () => 'review', nextError = null } = {}) {
       status[id] = 'released';
       return ok('released');
     },
+    setStatus: ({ id, state, note }) => {
+      calls.setStatus.push({ id, state, note });
+      status[id] = state;
+      return ok(state);
+    },
+    worktreeDirty: () => ({ dirty: false, unpushed: 0, files: [] }),
     viewIssue: (id) => ({ number: id, state: 'OPEN', labels: [{ name: `status:${status[id]}` }] }),
     spawn: async (spec, o) => {
       calls.spawn.push({ spec, ...o });
@@ -94,16 +100,85 @@ test('worker: pause from task claim - also a stop', async () => {
   assert.equal(calls.spawn.length, 0);
 });
 
-test('worker: 3 failures in a row - a release with a note and a stop', async () => {
+test('#135 worker: clean worktrees still get a release with a note and count toward max_failures', async () => {
   const { deps, calls } = fakeBoard({ queue: [1, 2, 3, 4, 5], outcome: (id) => (id === 2 ? 'timeout' : 'claimed') });
   const r = await runWorker({ host: 'fake', max_tasks: 10 }, deps);
   assert.equal(r.status, 'warning');
   assert.equal(r.artifacts.stopped_reason, 'max_failures');
   assert.deepEqual(r.artifacts.failed, [1, 2, 3]);
+  assert.deepEqual(r.artifacts.parked, []);
+  assert.deepEqual(calls.setStatus, []);
   assert.deepEqual(calls.release.map((c) => c.id), [1, 2, 3]);
+  assert.match(calls.release[0].note, /agent exited with code 0, status claimed/);
   assert.match(calls.release[1].note, /timeout 60 min/);
   assert.match(calls.release[0].note, /\.crew[\\/]logs[\\/]worker-1-/);
   assert.equal(calls.spawn.length, 3);
+});
+
+for (const [work, reason] of [
+  [{ dirty: true, unpushed: 0, files: ['a.js', 'b.js'] }, '2 uncommitted files'],
+  [{ dirty: false, unpushed: 2, files: [] }, '2 unpushed commits'],
+  [{ dirty: true, unpushed: 1, files: ['a.js'] }, '1 uncommitted file, 1 unpushed commit'],
+]) {
+  test(`#135 worker: parks a claimed task with ${reason} and continues`, async () => {
+    const { deps, calls, status } = fakeBoard({ queue: [1, 2], outcome: (id) => id === 1 ? 'claimed' : 'review' });
+    deps.worktreeDirty = (path) => {
+      assert.equal(path, '/wt/1');
+      return work;
+    };
+    const r = await runWorker({ host: 'fake', max_failures: 1 }, deps);
+    assert.equal(status[1], 'blocked');
+    assert.equal(calls.setStatus.length, 1);
+    const { note } = calls.setStatus[0];
+    assert.ok(note.includes('/wt/1'));
+    assert.ok(note.includes(calls.spawn[0].logFile));
+    assert.ok(note.includes(reason));
+    assert.deepEqual(calls.release, []);
+    assert.deepEqual(r.artifacts.parked, [1]);
+    assert.deepEqual(r.artifacts.failed, []);
+    assert.deepEqual(r.artifacts.done, [2]);
+    assert.equal(r.artifacts.stopped_reason, 'no_tasks');
+  });
+}
+
+test('#135 worker: a failed inspection or status update never releases the task or reports it parked', async () => {
+  for (const reason of ['worktree_check_failed', 'status_failed']) {
+    const { deps, calls } = fakeBoard({ queue: [1], outcome: () => 'claimed' });
+    deps.worktreeDirty = () => reason === 'worktree_check_failed'
+      ? { dirty: false, unpushed: 0, files: [], error: 'git failed' }
+      : { dirty: true, unpushed: 0, files: ['fix.js'] };
+    deps.setStatus = () => fail('command_failed', 'offline');
+    const r = await runWorker({ host: 'fake' }, deps);
+    assert.equal(r.status, 'error');
+    assert.equal(r.artifacts.stopped_reason, reason);
+    assert.equal(r.artifacts.worktree, '/wt/1');
+    assert.deepEqual(r.artifacts.parked, []);
+    assert.deepEqual(r.artifacts.failed, []);
+    assert.deepEqual(calls.release, []);
+  }
+});
+
+test('#135 worktreeDirty: reads changed paths and counts against the upstream or origin/main', () => {
+  for (const upstream of [true, false]) {
+    const calls = [];
+    const work = worktreeDirty('/wt/1', (cmd, args, { cwd }) => {
+      calls.push([cmd, cwd, ...args]);
+      if (args[0] === 'status') return { code: 0, stdout: 'M fix.js\0R  new name\0old name\0?? new\nfile\0' };
+      if (args[2] === '@{u}..HEAD' && !upstream) return { code: 128, stderr: 'no upstream' };
+      return { code: 0, stdout: '2' };
+    });
+    assert.deepEqual(work, { dirty: true, unpushed: 2, files: ['fix.js', 'new name', 'new\nfile'] });
+    assert.deepEqual(calls, [
+      ['git', '/wt/1', 'status', '--porcelain', '-z', '--untracked-files=all'],
+      ['git', '/wt/1', 'rev-list', '--count', '@{u}..HEAD'],
+      ...(!upstream ? [['git', '/wt/1', 'rev-list', '--count', 'origin/main..HEAD']] : []),
+    ]);
+  }
+});
+
+test('#135 worktreeDirty: git errors are returned without throwing', () => {
+  const work = worktreeDirty('/wt/1', () => { throw new Error('git failed'); });
+  assert.deepEqual(work, { dirty: false, unpushed: 0, files: [], error: 'git failed' });
 });
 
 test('worker: a success resets the failure counter, blocked is not a failure', async () => {
