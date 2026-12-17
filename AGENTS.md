@@ -12,6 +12,7 @@ The rules for a product built with it live in another file: `templates/product/A
 - **Language.** Everything written to GitHub (issues, PRs, commits, comments) and everything agents write to each other is English. Agents talk to each human in that human's language.
 
 ## How to work
+0. Read `docs/STATUS.md` first (goal, work in progress, decisions, next steps); before you end a session or hand work over, rewrite it so it is true now. Durable rules go here, not there.
 1. Tasks are issues in this repo. We follow the same loop as any crew project (`skills/crew-workflow`).
 2. A new command: a file in `src/commands/`, registered in `src/core/registry.js`, a test in `test/`.
 3. A new host: `adapters/<host>/adapter.js` + a generation test.
@@ -25,6 +26,11 @@ The rules for a product built with it live in another file: `templates/product/A
 - CI here is the `test (...)` job, not `check`/`crew-guard`, so the queue does not see red CI: look at `gh pr checks`.
 - `crew init`, `crew upgrade`, `crew adapters build` and `crew github setup --apply` refuse here (`harness_repo`): they would overwrite our own AGENTS.md, .github and agent files.
 - Raise `review.approvals` before any branch protection names `check` and `crew-guard`: from then on `crew pr open` turns on auto-merge.
+
+### Releases
+- A release is its own task: bump `package.json`, rename **Unreleased** to `## [X.Y.Z] — YYYY-MM-DD` above an empty Unreleased, merge it.
+- Tag `vX.Y.Z` on that merge commit on main and push the tag. `publish.yml` runs the tests, checks the tag is on main and matches the version, stages the package on npm and creates the GitHub Release from the CHANGELOG section.
+- The human approves the staged package with 2FA: `npm stage approve <id>` (the id is in the publish run log), then `npm view @gredescerber/agent-crew dist-tags` shows the new `latest`.
 
 ## Needs human review
 - `templates/product/AGENTS.md`, roles and skills: they change agent behavior for everyone.
