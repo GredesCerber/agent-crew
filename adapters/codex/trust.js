@@ -3,9 +3,10 @@
 //   [projects.'c:\users\me\work\app']
 //   trust_level = "trusted"
 // This file only reads. Writing the user's Codex config would widen what Codex may do, so crew never does.
+import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 /** A project path as a comparison key: forward slashes, no trailing slash, no \\?\ prefix, lower case on Windows. */
 export function pathKey(p, platform = process.platform) {
@@ -80,13 +81,39 @@ export function parseProjects(text) {
   return quote ? null : levels;
 }
 
+const gitIn = (cwd) => (args) => {
+  try {
+    return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim() || null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * #172: where Codex may have recorded trust for `root`. Codex run in a task worktree records it on the repository root,
+ * so the candidates are the folder itself, its git top level and, for a worktree, the main repository's root.
+ * git(args) -> stdout or null (tests inject it; a folder outside git gives just [root]).
+ */
+export function projectRoots(root, git = gitIn(root)) {
+  const roots = [root];
+  const top = git(['rev-parse', '--show-toplevel']);
+  if (top) roots.push(top);
+  // git prints C:/... on Windows; read it as text so the result does not depend on the OS crew runs on
+  const common = git(['rev-parse', '--git-common-dir'])?.replace(/[\\/]+$/, '');
+  if (common && /(^|[\\/])\.git$/.test(common)) {
+    const abs = /^([A-Za-z]:)?[\\/]/.test(common) ? common : resolve(top ?? root, common);
+    roots.push(abs.replace(/[\\/]\.git$/, ''));
+  }
+  return roots;
+}
+
 /**
  * Is `root` trusted in the user's Codex config?
  * -> { state: 'trusted' | 'untrusted' | 'unknown', config, reason }. 'unknown' when reading or parsing is uncertain.
  * A missing config or a project with no entry is 'untrusted': Codex has not been told to trust it.
  * deps: env, home, platform, readFile (tests inject them; nothing here touches the real home).
  */
-export function trustState({ root, env = process.env, home, platform = process.platform, readFile = (p) => readFileSync(p, 'utf8') } = {}) {
+export function trustState({ root, roots = [root], env = process.env, home, platform = process.platform, readFile = (p) => readFileSync(p, 'utf8') } = {}) {
   const config = codexConfigPath({ env, home });
   let text;
   try {
@@ -95,14 +122,22 @@ export function trustState({ root, env = process.env, home, platform = process.p
     if (e?.code === 'ENOENT') return { state: 'untrusted', config, reason: 'no Codex config yet' };
     return { state: 'unknown', config, reason: `could not read it: ${e?.message ?? e}` };
   }
-  const want = pathKey(root, platform);
   const projects = parseProjects(text);
   if (!projects) return { state: 'unknown', config, reason: 'unclear TOML string boundaries' };
-  for (const [path, level] of projects) {
-    if (pathKey(path, platform) !== want) continue;
-    return level === 'trusted'
-      ? { state: 'trusted', config, reason: null }
-      : { state: 'untrusted', config, reason: `trust_level is "${level}"` };
+  const levelOf = (p) => {
+    const want = pathKey(p, platform);
+    for (const [path, level] of projects) if (pathKey(path, platform) === want) return level;
+    return null;
+  };
+  // An entry on the folder itself decides, an explicit "untrusted" included; otherwise a trusted repository root does (#172).
+  const own = levelOf(root);
+  if (own !== null) {
+    return own === 'trusted' ? { state: 'trusted', config, reason: null } : { state: 'untrusted', config, reason: `trust_level is "${own}"` };
   }
+  const others = [...new Set(roots.slice(1).map((r) => pathKey(r, platform)))].filter((k) => k !== pathKey(root, platform));
+  const levels = others.map((k) => [k, levelOf(k)]).filter(([, l]) => l !== null);
+  const trusted = levels.find(([, l]) => l === 'trusted');
+  if (trusted) return { state: 'trusted', config, reason: null, via: trusted[0] };
+  if (levels.length) return { state: 'untrusted', config, reason: `trust_level of ${levels[0][0]} is "${levels[0][1]}"` };
   return { state: 'untrusted', config, reason: 'the project has no entry' };
 }

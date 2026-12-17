@@ -114,3 +114,29 @@ test('the untrusted note names the one step', () => {
   assert.match(note, /accept the trust prompt/);
   assert.match(note, /codex --trust/);
 });
+
+test('#172 trust recorded on the main repository root covers a task worktree', async () => {
+  const { projectRoots } = await import('../adapters/codex/trust.js');
+  const wt = 'C:\\Users\\me\\app.worktrees\\12';
+  const git = (args) => (args[1] === '--show-toplevel' ? 'C:/Users/me/app.worktrees/12' : 'C:/Users/me/app/.git');
+  const roots = projectRoots(wt, git);
+  assert.deepEqual(roots, [wt, 'C:/Users/me/app.worktrees/12', 'C:/Users/me/app']);
+  const cfg = join(HOME, '.codex', 'config.toml');
+  const toml = "[projects.'c:\\users\\me\\app']\ntrust_level = \"trusted\"\n";
+  const s = trustState({ root: wt, roots, home: HOME, platform: 'win32', readFile: (p) => { if (p === cfg) return toml; throw Object.assign(new Error('x'), { code: 'ENOENT' }); } });
+  assert.equal(s.state, 'trusted');
+});
+
+test('#172 an explicit entry on the folder itself beats a trusted repository root', () => {
+  const cfg = join(HOME, '.codex', 'config.toml');
+  const toml = "[projects.'/home/me/app']\ntrust_level = \"trusted\"\n[projects.'/home/me/app.worktrees/3']\ntrust_level = \"untrusted\"\n";
+  const read = (p) => { if (p === cfg) return toml; throw Object.assign(new Error('x'), { code: 'ENOENT' }); };
+  const s = trustState({ root: '/home/me/app.worktrees/3', roots: ['/home/me/app.worktrees/3', '/home/me/app'], home: HOME, platform: 'linux', readFile: read });
+  assert.equal(s.state, 'untrusted');
+  assert.equal(trustState({ root: '/home/me/other', roots: ['/home/me/other'], home: HOME, platform: 'linux', readFile: read }).state, 'untrusted');
+});
+
+test('#172 outside git the only candidate is the folder itself', async () => {
+  const { projectRoots } = await import('../adapters/codex/trust.js');
+  assert.deepEqual(projectRoots('/tmp/x', () => null), ['/tmp/x']);
+});
