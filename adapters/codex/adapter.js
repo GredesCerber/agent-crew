@@ -5,7 +5,7 @@
 // Codex gets roles as role-<name> skills: no separate subagent format is needed.
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { trustState } from './trust.js';
+import { projectRoots, trustState } from './trust.js';
 
 const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
 
@@ -46,7 +46,8 @@ export default {
   binary: 'codex',
 
   // Does Codex trust this project? Without it Codex ignores .codex/config.toml, so there is no crew MCP server (read-only).
-  trustState,
+  // #172: Codex records trust on the repository root even when it runs in a task worktree
+  trustState: (opts = {}) => trustState({ ...opts, roots: opts.roots ?? projectRoots(opts.root) }),
 
   generate({ config, roles, skills, frontmatter, platform }) {
     const files = [];
