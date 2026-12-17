@@ -6,7 +6,7 @@
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 
 /** A project path as a comparison key: forward slashes, no trailing slash, no \\?\ prefix, lower case on Windows. */
 export function pathKey(p, platform = process.platform) {
@@ -98,8 +98,12 @@ export function projectRoots(root, git = gitIn(root)) {
   const roots = [root];
   const top = git(['rev-parse', '--show-toplevel']);
   if (top) roots.push(top);
-  const common = git(['rev-parse', '--git-common-dir']);
-  if (common && basename(common) === '.git') roots.push(dirname(isAbsolute(common) ? common : resolve(top ?? root, common)));
+  // git prints C:/... on Windows; read it as text so the result does not depend on the OS crew runs on
+  const common = git(['rev-parse', '--git-common-dir'])?.replace(/[\\/]+$/, '');
+  if (common && /(^|[\\/])\.git$/.test(common)) {
+    const abs = /^([A-Za-z]:)?[\\/]/.test(common) ? common : resolve(top ?? root, common);
+    roots.push(abs.replace(/[\\/]\.git$/, ''));
+  }
   return roots;
 }
 
