@@ -149,8 +149,7 @@ export function needsWrite(root, f) {
   return lf(readFileSync(p, 'utf8')) !== lf(f.content);
 }
 
-export async function buildFiles(root, config) {
-  const sources = readSources(root);
+export async function buildFiles(root, config, sources = readSources(root)) {
   const files = [];
   const missing = [];
   for (const host of config.hosts ?? []) {
