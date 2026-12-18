@@ -75,7 +75,7 @@ export default {
     }
     const sha = view.headRefOid;
     if (expected_head && !sha.toLowerCase().startsWith(expected_head.toLowerCase())) {
-      return fail('head_moved', `PR #${pr} head is ${sha.slice(0, 7)}, not ${expected_head.slice(0, 7)}: something was pushed after you checked it`, {
+      return fail('head_moved', `PR #${pr} head is ${sha}, not ${expected_head}: something was pushed after you checked it`, {
         retry: `look at the new commits (gh pr view ${pr} --json commits), then crew pr merge ${pr} --expected-head ${sha.slice(0, 7)}`,
       });
     }
