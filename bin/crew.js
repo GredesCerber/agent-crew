@@ -2,7 +2,7 @@
 // crew: control panel for an agent team. See README.md.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { commands, findCommand, parseArgs, validate, suggestCommand } from '../src/core/registry.js';
+import { commands, findCommand, parseArgs, validate, suggestCommand, commandHelp, wantsCommandHelp, flagName } from '../src/core/registry.js';
 import { CrewError, fail, render } from '../src/core/output.js';
 import { HARNESS_ROOT, identityProblem } from '../src/core/config.js';
 import { recordCommand } from '../src/core/metrics.js';
@@ -27,16 +27,29 @@ function help() {
   ].join('\n');
 }
 
+function printCommandHelp(cmd) {
+  const result = commandHelp(cmd);
+  if (json) return console.log(render(result, { json }));
+  const { usage, args } = result.artifacts;
+  const entries = args.map(({ name, positional, required, description, type, enum: choices }) => {
+    const flag = flagName(name);
+    const label = positional ? '<' + name + '>' : flag + (type === 'boolean' ? '' : ' <' + (choices?.join('|') ?? type ?? 'string') + '>');
+    return '  ' + label + (required ? ' (required)' : '') + '  ' + (description ?? '');
+  });
+  console.log([
+    result.summary, '', 'Usage: ' + usage, '', ...entries,
+    '  -h, --help  Show this help', '  --json     Machine output',
+  ].join('\n'));
+}
+
+const mcpCommand = { name: 'mcp', summary: 'Start the MCP server (for agents)' };
+
 async function main() {
   if (!words.length || ['help', '--help', '-h'].includes(words[0])) return console.log(help());
   if (['--version', '-v', 'version'].includes(words[0])) {
     return console.log(JSON.parse(readFileSync(join(HARNESS_ROOT, 'package.json'), 'utf8')).version);
   }
-  if (words[0] === 'mcp') {
-    const { startServer } = await import('../src/mcp/server.js');
-    return startServer();
-  }
-  const cmd = findCommand(words);
+  const cmd = words[0] === 'mcp' ? mcpCommand : findCommand(words);
   if (!cmd) {
     const guess = suggestCommand(words);
     console.log(render(fail('unknown_command', `Unknown command: ${words.join(' ')}${guess ? `. Did you mean "crew ${guess}"?` : ''}`, {
@@ -48,11 +61,16 @@ async function main() {
     return;
   }
   const opts = parseArgs(cmd, words.slice(cmd.name.split(' ').length));
+  if (wantsCommandHelp(opts)) return printCommandHelp(cmd);
   const err = validate(cmd, opts);
+  if (!err && cmd === mcpCommand) {
+    const { startServer } = await import('../src/mcp/server.js');
+    return startServer();
+  }
   const started = Date.now();
   let result;
   const ambiguous = !err && !NO_IDENTITY.has(cmd.name) ? identityProblem() : null;
-  if (err) result = fail('bad_input', err, { retry: 'crew help' });
+  if (err) result = fail('bad_input', err, { retry: `crew ${cmd.name} --help` });
   else if (ambiguous) {
     result = fail('ambiguous_agent', `Several agent sessions are running on this machine (${ambiguous.join(', ')}); this terminal call cannot tell which one it is`, {
       cause_hint: 'each session has its own name from its crew MCP server; acting under a guessed name could review or claim as another session',
