@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Added
+- Claude Code web sessions link crew from the source checkout at startup, and project MCP tools run directly from that checkout without a global install (#178).
+
 ### Fixed
 - `crew doctor` reads Codex trust from the repository root too (#172). Codex records trust on the main repository's root even when it runs in a task worktree, so doctor reported `untrusted` in every worktree. An explicit entry on the folder itself still wins.
 
