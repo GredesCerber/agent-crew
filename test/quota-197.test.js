@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import claude from '../adapters/claude/adapter.js';
 import codex from '../adapters/codex/adapter.js';
-import { knownWindows } from '../src/core/quota.js';
+import { knownWindows, quotaStop } from '../src/core/quota.js';
 
 const timestamp = '2026-12-18T15:08:25.928Z';
 const primary = { used_percent: 6, window_minutes: 300, resets_at: 1797623865 };
@@ -66,11 +66,39 @@ test('Codex returns unknown for missing sessions or malformed data', (t) => {
   }
 });
 
-test('Codex marks the reached window exhausted, or both if the type is unclear', (t) => {
+test('Codex clears a five-hour stop at reset without a fresh reading', async (t) => {
   const f = fixture(t);
-  for (const [type, expected] of [['primary', [100, 40]], ['five_hour', [100, 40]], ['weekly', [6, 100]], ['unknown', [100, 100]]]) {
-    f.rollout(event({ ...limits, rate_limit_reached_type: type }));
-    assert.deepEqual(codex.quota(f).windows.map((w) => w.used_percent), expected);
+  f.rollout(event({ ...limits, primary: { ...primary, used_percent: 100 }, rate_limit_reached_type: 'rate_limit_reached' }));
+  const adapter = { quota: () => codex.quota(f) };
+  assert.deepEqual(await quotaStop(adapter, 5, Date.parse(timestamp)), {
+    quota: [{ ...short, used_percent: 100 }, weekly], resets_at: short.resets_at,
+  });
+  assert.equal(await quotaStop(adapter, 5, Date.parse(short.resets_at)), null);
+});
+
+test('Codex raises only the higher usage, preferring five hours on ties even when secondary', (t) => {
+  const f = fixture(t);
+  f.rollout(event({
+    primary: { ...primary, used_percent: 30 }, secondary: { ...secondary, used_percent: 98 },
+    rate_limit_reached_type: 'rate_limit_reached',
+  }));
+  assert.deepEqual(codex.quota(f).windows, [{ ...short, used_percent: 30 }, { ...weekly, used_percent: 100 }]);
+  for (const used_percent of [40, 95]) {
+    f.rollout(event({
+      primary: secondary, secondary: { ...primary, used_percent },
+      rate_limit_reached_type: 'workspace_member_credits_depleted',
+    }));
+    assert.deepEqual(codex.quota(f).windows, [weekly, { ...short, used_percent: 100 }]);
+  }
+});
+
+test('Codex skips per-model buckets across lines and files and accepts missing or null limit_id', (t) => {
+  const f = fixture(t);
+  const other = event({ limit_id: 'gpt-other', primary });
+  f.rollout(other, 'newer', 2);
+  for (const limit_id of ['codex', undefined, null]) {
+    f.rollout([event({ ...limits, limit_id }), other].join('\n'));
+    assert.deepEqual(codex.quota(f).windows, [short, weekly]);
   }
 });
 

@@ -520,6 +520,22 @@ test('#197 worker continues when quota is unknown or the reader fails', async ()
   }
 });
 
+test('#211 invalid quota_stop_percent disables the reader and logs once per run', async () => {
+  for (const quota_stop_percent of [100, -1, '5', true, null, NaN, Infinity]) {
+    const { deps, calls } = fakeBoard({ queue: [1, 2] });
+    deps.loadConfig = () => ({ config: { worker: { quota_stop_percent } }, root: '/repo' });
+    let reads = 0;
+    deps.adapters.fake.quota = () => { reads++; return quotaReading; };
+    const { artifacts } = await runWorker({ host: 'fake' }, deps);
+    assert.equal(reads, 0);
+    assert.deepEqual(calls.claim.map((c) => c.id), [1, 2]);
+    assert.equal(artifacts.stopped_reason, 'no_tasks');
+    const warnings = calls.logs.filter((line) => line.includes('quota_stop_percent'));
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /disabled/i);
+  }
+});
+
 test('#197 worker skips the reader entirely at quota_stop_percent 0', async () => {
   const { deps } = fakeBoard({ queue: [1] });
   deps.loadConfig = () => ({ config: { worker: { quota_stop_percent: 0 } }, root: '/repo' });

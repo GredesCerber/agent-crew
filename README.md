@@ -406,7 +406,7 @@ The loop: `crew task next` -> `crew task claim <id>` -> the agent starts in the 
 | `--budget-usd` | none | cost budget: stop once the tasks cost this much (Claude reports a cost; Codex does not) |
 | `--dry-run` | off | only show the task and the launch command |
 
-Set `worker.quota_stop_percent` in `crew.config.json` (default `5`, `0` disables the check). Before each task or review, the worker stops with `quota_low` if either the 5-hour or weekly quota has that percentage or less remaining. It reports the earliest reset among the low windows. Unknown quota lets work continue.
+Set `worker.quota_stop_percent` in `crew.config.json` (default `5`, `0` disables the check). Before each task or review, the worker stops with `quota_low` if either the 5-hour or weekly quota has that percentage or less remaining. It reports the earliest reset among the low windows. Unknown quota lets work continue. If a stale reading stops the worker, wait for the quota to reset, run `codex` once for a fresh reading, or set `quota_stop_percent: 0`.
 
 Codex reads local session logs. For Claude, a status line command can save a snapshot to `$CLAUDE_USAGE_SNAPSHOT` or `~/.claude/usage-snapshot.json` with an ISO `checked_at` and a `windows` array. Each entry has a `label` (`5h` or `7d`), `used_percent` and an ISO `resets_at`. Readings expire at reset or after eight days.
 

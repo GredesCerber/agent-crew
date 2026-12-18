@@ -18,18 +18,18 @@ function* rollouts(dir, depth = 0) {
 // The event envelope is undocumented and can change between CLI versions.
 function findLimits(value) {
   if (!value || typeof value !== 'object') return null;
-  if (value.rate_limits && typeof value.rate_limits === 'object' && !Array.isArray(value.rate_limits)) return value.rate_limits;
+  const limits = value.rate_limits;
+  if (limits && typeof limits === 'object' && !Array.isArray(limits) &&
+      (limits.limit_id == null || limits.limit_id === 'codex')) return limits;
   for (const child of Object.values(value)) {
-    const limits = findLimits(child);
-    if (limits) return limits;
+    const nested = findLimits(child);
+    if (nested) return nested;
   }
   return null;
 }
 
 function reading(limits, timestamp) {
   if (!isQuotaTime(timestamp)) return null;
-  const reached = limits.rate_limit_reached_type;
-  let match;
   const windows = [];
   for (const key of ['primary', 'secondary']) {
     const w = limits[key];
@@ -39,11 +39,15 @@ function reading(limits, timestamp) {
     const window = { label, used_percent: w.used_percent, resets_at };
     if (!isQuotaWindow(window)) continue;
     windows.push(window);
-    if (reached === key || reached === label || reached === (label === '5h' ? 'five_hour' : '7d')) match = window;
   }
   if (!windows.length) return null;
-  if (reached != null) {
-    for (const w of match ? [match] : windows) w.used_percent = 100;
+  if (limits.rate_limit_reached_type != null) {
+    // The enum identifies the cause. Infer the window from usage, breaking ties in favor of 5h.
+    const highest = windows.reduce((a, b) => {
+      if (a.used_percent === b.used_percent) return a.label === '5h' ? a : b;
+      return a.used_percent > b.used_percent ? a : b;
+    });
+    highest.used_percent = 100;
   }
   return { windows, read_at: timestamp, source: 'codex-rollout' };
 }
