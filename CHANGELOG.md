@@ -7,6 +7,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ### Changed
 - Unknown flags now return an error instead of being silently ignored. Remove unsupported flags from scripts. Use `crew <command> --help` or `-h` to see accepted arguments without running the command; `idea` and `ask` reject the literal text `help` (#179).
+- Updated the roadmap and both READMEs with the 0.22–0.24 milestones and the remaining steps before 1.0 (#180).
 
 ### Fixed
 - `crew pr merge` shows the full current head SHA and the exact `--expected-head` value when they do not match (#182).
