@@ -507,8 +507,9 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). What prior art we studi
 - [x] **0.11**: `crew up --check` and a stop before the first write when `main` cannot be protected, `crew github setup` keeps a repo's own rules, [a pilot on one issue](docs/PILOT.md), the PRD approved by the captain for one exact revision (no approval by timeout)
 - [x] **0.12**: Antigravity as an agent host
 - [x] **0.13–0.21**: see [`CHANGELOG.md`](CHANGELOG.md)
+- [x] **0.22–0.24**: human-approved `crew pr merge`, Claude Code cloud fixes, and simpler blocking rules after the subtraction audit. See [`CHANGELOG.md`](CHANGELOG.md).
 
-What is next, and why and when each item counts as done: [`docs/ROADMAP.md`](docs/ROADMAP.md). The list above stops at the big milestones; the roadmap is the one kept up to date.
+Next before 1.0: [prove a full task loop on every advertised host](https://github.com/GredesCerber/agent-crew/issues/184), [plan the ADR 0001 stage 5 command consolidation](https://github.com/GredesCerber/agent-crew/issues/186), and [rehearse with an outside team](https://github.com/GredesCerber/agent-crew/issues/187). See the [roadmap](docs/ROADMAP.md#next-before-10) for the goals and evidence.
 
 ## Developing the tool itself
 

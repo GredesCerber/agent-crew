@@ -500,8 +500,9 @@ crew eval --agents claude:opus,claude:sonnet --task fix-off-by-one
 - [x] **0.11**: `crew up --check` и остановка до первой записи, если `main` нельзя защитить; `crew github setup` сохраняет правила репо; [пилот на одной задаче](docs/PILOT.md); PRD утверждает капитан, и именно одну ревизию (без одобрения по таймауту)
 - [x] **0.12**: Antigravity как хост агентов
 - [x] **0.13–0.21**: см. [`CHANGELOG.md`](CHANGELOG.md)
+- [x] **0.22–0.24**: `crew pr merge` после одобрения человеком, исправления для облачных сессий Claude Code и упрощение блокирующих правил по результатам аудита. См. [`CHANGELOG.md`](CHANGELOG.md).
 
-Что дальше, зачем каждый пункт и когда он считается сделанным: [`docs/ROADMAP.md`](docs/ROADMAP.md). Список выше заканчивается на крупных этапах, актуальным держится роадмап.
+Дальше, до 1.0: [проверить полный цикл задачи в каждой заявленной среде](https://github.com/GredesCerber/agent-crew/issues/184), [спланировать упрощение набора команд по этапу 5 ADR 0001](https://github.com/GredesCerber/agent-crew/issues/186) и [провести пробный запуск с командой, которая не разрабатывала crew](https://github.com/GredesCerber/agent-crew/issues/187). Цели и критерии проверки — в [роадмапе](docs/ROADMAP.md#next-before-10).
 
 ## Разработка самого инструмента
 
