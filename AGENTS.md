@@ -20,6 +20,12 @@ The rules for a product built with it live in another file: `templates/product/A
 5. Conventional Commits. One PR, one task.
 6. Every user-visible change adds a line to `CHANGELOG.md` under **Unreleased** (Added / Changed / Fixed). A release renames that section to the version and date and uses it as the GitHub release notes.
 
+### Agents in the cloud
+
+Claude Code on the web links crew from this checkout on startup. Its project MCP server also starts directly from the source, so the tools do not depend on a global install. Use the normal Claude Code approval if prompted to enable the project MCP server.
+
+For Codex cloud and other hosts, run `npm link` from the checkout, not an install from npm. Set `CREW_AGENT` to your `vendor/model` (for example, `codex/gpt-6.2-astra`) in the environment that will run crew. Run `crew doctor --json`: fix the identity before claiming anything if `agent_id` starts with `human@`. Then use the normal crew loop below.
+
 ### The crew loop here
 - A task goes: `crew task claim <n>` → work in its worktree → `crew check` → `crew commit` → `crew pr open`.
 - This repo is solo (`review.approvals` is 0) and the human merges; nothing auto-merges. After the human's "yes", `crew pr merge <n> --expected-head <sha>` merges the checked commit, marks the task done, closes it, removes its folder and fast-forwards main.
