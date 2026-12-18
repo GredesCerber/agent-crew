@@ -42,6 +42,14 @@ const serverBlock = (name, srv, platform) => {
 };
 
 export default {
+  // "You've hit your usage limit ... try again at <time>" in stderr or a JSONL error.
+  usageLimit({ logTail }) {
+    const match = logTail.match(/(?:^\s*(?:error:\s*)?|"message"\s*:\s*")you['’]ve hit your usage limit\b[^"\r\n]*/im);
+    if (!match) return null;
+    const iso = match[0].match(/try again at (\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d))\b/i)?.[1];
+    return { resetsAt: iso && Number.isFinite(Date.parse(iso)) ? new Date(iso).toISOString() : null };
+  },
+
   id: 'codex',
   binary: 'codex',
 
