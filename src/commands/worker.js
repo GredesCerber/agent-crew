@@ -9,7 +9,8 @@ import { ok, warn, fail, CrewError } from '../core/output.js';
 import { run as exec } from '../core/exec.js';
 import { killTree } from '../core/proc.js';
 import { recordCommand } from '../core/metrics.js';
-import { loadConfig, machineName } from '../core/config.js';
+import { DEFAULT_CONFIG, loadConfig, machineName } from '../core/config.js';
+import { quotaStop } from '../core/quota.js';
 import { viewIssue, labelValue, parseMarkers, TIERS } from '../core/issues.js';
 import { loadAdapter } from './adapters.js';
 import taskCommands from './task.js';
@@ -235,6 +236,7 @@ export async function runWorker(opts, deps = {}) {
   // #160: experimental while #134 is open
   d.log(EXPERIMENTAL_NOTE);
   const { config, root } = d.loadConfig();
+  const quotaThreshold = config.worker?.quota_stop_percent ?? DEFAULT_CONFIG.worker.quota_stop_percent;
   const model = opts.model || config.tiers?.[tier]?.[host] || undefined;
   const agent = `${host}/${model || 'default'}`;
 
@@ -243,6 +245,7 @@ export async function runWorker(opts, deps = {}) {
   const handed = [];
   const parked = [];
   const limited = [];
+  let lowQuota = null;
   let resets_at = null;
   let failStreak = 0;
   let conflicts = 0;
@@ -274,6 +277,7 @@ export async function runWorker(opts, deps = {}) {
   const result = (extra = {}) => ({
     done, failed, blocked: handed, parked, stopped_reason, agent,
     ...(limited.length ? { limited, resets_at } : {}),
+    ...lowQuota,
     elapsed_min: Math.round((d.now() - runStart) / 6000) / 10,
     cost_usd: costKnown ? Math.round(spent * 10000) / 10000 : null,
     ...extra,
@@ -288,6 +292,8 @@ export async function runWorker(opts, deps = {}) {
       const need = started === 0 && task_timeout_min >= budget_min ? 1 : taskMin;
       if (budget_min && minutesLeft() < need) { stopped_reason = 'budget_time'; break; }
       if (budget_usd && spent >= budget_usd) { stopped_reason = 'budget_cost'; break; }
+      lowQuota = await quotaStop(adapter, quotaThreshold, d.now());
+      if (lowQuota) { stopped_reason = 'quota_low'; break; }
       const nx = await call(d.next, reviewing ? { tier, reviews_only: true } : { area, tier, tasks_only: true });
       if (nx.status === 'error') {
         if (nx.error?.code === 'paused') { stopped_reason = 'paused'; break; }
@@ -476,6 +482,7 @@ export async function runWorker(opts, deps = {}) {
   }
 
   const reasonText = {
+    quota_low: `${host} has ${quotaThreshold}% or less quota left, resets at ${lowQuota?.resets_at}`,
     usage_limit: `${host} usage limit, resets at ${resets_at ?? 'unknown'}`,
     paused: 'paused (issue crew:pause)',
     no_tasks: 'queue is empty',
@@ -487,6 +494,7 @@ export async function runWorker(opts, deps = {}) {
   }[stopped_reason];
   const summary = `Worker ${agent} stopped: ${reasonText}. Delivered: ${done.length}, failures: ${failed.length}, handoffs: ${handed.length}, parked: ${parked.length}`;
   const next_actions = {
+    quota_low: ['wait for the quota to reset or use another host'],
     usage_limit: ['wait for the usage limit to reset or use another host'],
     paused: ['wait until crew:pause is lifted and run crew worker again'],
     no_tasks: ['crew status — what is blocked', `crew worker --host ${host} --wait — wait for new tasks`],

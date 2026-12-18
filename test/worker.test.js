@@ -470,3 +470,62 @@ test('#196 unrecognised exit still counts toward max_failures', async () => {
   assert.equal(artifacts.stopped_reason, 'max_failures');
   assert.match(calls.release[0].note, /agent exited with code 0, status claimed/);
 });
+
+const quotaReading = {
+  read_at: new Date(0).toISOString(), source: 'fake',
+  windows: [
+    { label: 'weekly', used_percent: 99, resets_at: new Date(2000).toISOString() },
+    { label: '5h', used_percent: 95, resets_at: new Date(1000).toISOString() },
+  ],
+};
+
+for (const station of ['build', 'review']) {
+  test(`#197 ${station}: low quota stops before next, with the earliest triggering reset`, async () => {
+    const { deps, calls } = fakeBoard({ queue: [1] });
+    deps.adapters.fake.quota = () => quotaReading;
+    const r = await runWorker({ host: 'fake', station }, deps);
+    assert.equal(calls.next, 0);
+    assert.deepEqual(calls.claim, []);
+    assert.deepEqual(calls.spawn, []);
+    assert.equal(r.status, 'success');
+    assert.equal(r.artifacts.stopped_reason, 'quota_low');
+    assert.equal(r.artifacts.resets_at, quotaReading.windows[1].resets_at);
+    assert.deepEqual(r.artifacts.quota, quotaReading.windows);
+    assert.match(r.summary, /quota/);
+    assert.match(r.next_actions[0], /reset/);
+  });
+}
+
+test('#197 worker checks before every task and uses the configured threshold', async () => {
+  const { deps, calls } = fakeBoard({ queue: [1, 2] });
+  deps.loadConfig = () => ({ config: { worker: { quota_stop_percent: 1 } }, root: '/repo' });
+  let reads = 0;
+  deps.adapters.fake.quota = () => ++reads === 1 ? { ...quotaReading, windows: quotaReading.windows.slice(1) } : quotaReading;
+  const { artifacts } = await runWorker({ host: 'fake' }, deps);
+  assert.deepEqual(artifacts.done, [1]);
+  assert.equal(calls.next, 1);
+  assert.equal(artifacts.stopped_reason, 'quota_low');
+  assert.equal(artifacts.resets_at, quotaReading.windows[0].resets_at);
+});
+
+test('#197 worker continues when quota is unknown or the reader fails', async () => {
+  for (const quota of [() => null, () => { throw new Error('unreadable'); }, async () => { throw new Error('offline'); }]) {
+    const { deps, calls } = fakeBoard({ queue: [1] });
+    deps.adapters.fake.quota = quota;
+    const { artifacts } = await runWorker({ host: 'fake' }, deps);
+    assert.equal(calls.claim.length, 1);
+    assert.deepEqual(artifacts.done, [1]);
+    assert.equal(artifacts.stopped_reason, 'no_tasks');
+    assert.ok(!('quota' in artifacts));
+  }
+});
+
+test('#197 worker skips the reader entirely at quota_stop_percent 0', async () => {
+  const { deps } = fakeBoard({ queue: [1] });
+  deps.loadConfig = () => ({ config: { worker: { quota_stop_percent: 0 } }, root: '/repo' });
+  let reads = 0;
+  deps.adapters.fake.quota = () => { reads++; return quotaReading; };
+  const { artifacts } = await runWorker({ host: 'fake' }, deps);
+  assert.equal(reads, 0);
+  assert.deepEqual(artifacts.done, [1]);
+});
