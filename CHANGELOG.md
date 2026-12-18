@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- Unknown flags now return an error instead of being silently ignored. Remove unsupported flags from scripts. Use `crew <command> --help` or `-h` to see accepted arguments without running the command; `idea` and `ask` reject the literal text `help` (#179).
+
 ### Fixed
 - `crew pr merge` shows the full current head SHA and the exact `--expected-head` value when they do not match (#182).
 - `crew doctor` reads Codex trust from the repository root too (#172). Codex records trust on the main repository's root even when it runs in a task worktree, so doctor reported `untrusted` in every worktree. An explicit entry on the folder itself still wins.
