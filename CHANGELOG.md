@@ -11,6 +11,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ### Fixed
 - `crew pr merge` shows the full current head SHA and the exact `--expected-head` value when they do not match (#182).
+- The offline discipline replay counts changes to files the audited project's adapters mark for commit under `protected_paths`. If the generated list cannot be built, it reports `generated_files_unread` and uses the live guard's fallback (#181).
 - `crew doctor` reads Codex trust from the repository root too (#172). Codex records trust on the main repository's root even when it runs in a task worktree, so doctor reported `untrusted` in every worktree. An explicit entry on the folder itself still wins.
 
 ## [0.24.0] — 2026-12-15

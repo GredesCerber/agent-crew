@@ -57,8 +57,38 @@ const DATA = {
 };
 const numbers = (g) => g.prs;
 
-test('replay: a clean PR is flagged by nothing; each blocking rule and advisory names the PRs it flags', () => {
-  const s = replay(DATA);
+test('replay: only committed output of the audited hosts is protected (#181)', async () => {
+  const data = { ...DATA, prs: [
+    pr(40, { files: [file('.claude/settings.json')] }),
+    pr(41, { files: [file('.claude/crew-drift-hook.mjs')] }),
+    pr(42, { files: [file('.codex/config.toml')] }), // generated, but local
+  ] };
+  const enabled = await replay(data);
+  assert.deepEqual(enabled.rules.protected_paths.prs, [40, 41]);
+  assert.deepEqual((await inspect(data, 'protected_paths')).map((r) => r.flagged), [
+    ['.claude/settings.json'], ['.claude/crew-drift-hook.mjs'],
+  ]);
+  assert.deepEqual(enabled.advisories.generated_files_unread.prs, []);
+  const codexOnly = await replay({ ...data, config: { hosts: ['codex'] } });
+  assert.deepEqual(codexOnly.rules.protected_paths.prs, []);
+});
+
+test('replay: incomplete adapter coverage reports uncertainty and uses the guard fallback (#181)', async () => {
+  const data = { ...DATA, config: { hosts: ['claude', 'missing-host'] }, prs: [
+    pr(40, { files: [file('.future/settings.json')] }), pr(41, { files: [file('web/readme.md')] }),
+  ] };
+  const s = await replay(data);
+  assert.deepEqual(s.advisories.generated_files_unread.prs, [40, 41]);
+  assert.deepEqual(s.rules.protected_paths.prs, [40]);
+  const unavailable = await replay({ ...data, config: null, fetch: { failures: [{ call: 'api repos/o/r/contents/crew.config.json' }] } });
+  assert.deepEqual(unavailable.advisories.generated_files_unread.prs, [40, 41], 'a failed config fetch is not the default host list');
+  assert.match(unavailable.inputs.config, /unavailable/);
+  const invalidHost = await replay({ ...data, config: { hosts: ['../untrusted'] } });
+  assert.deepEqual(invalidHost.advisories.generated_files_unread.prs, [40, 41], 'audited data cannot select an adapter outside the shipped directory');
+});
+
+test('replay: a clean PR is flagged by nothing; each blocking rule and advisory names the PRs it flags', async () => {
+  const s = await replay(DATA);
   assert.equal(s.total, 12);
   assert.equal(s.repo, 'o/r');
   assert.deepEqual(s.window, { first_merged_at: T(25), last_merged_at: T(60) });
@@ -84,17 +114,17 @@ test('replay: a clean PR is flagged by nothing; each blocking rule and advisory 
   assert.deepEqual(numbers(s.guard_state.success), [1, 3, 4, 5, 9, 10, 11]);
 });
 
-test('replay: the review is judged as it stood at the merge, not as it stands today', () => {
-  const s = replay(DATA);
+test('replay: the review is judged as it stood at the merge, not as it stands today', async () => {
+  const s = await replay(DATA);
   assert.deepEqual(numbers(s.review.no_counted_approval), [6, 7, 8, 12]);
   assert.ok(!numbers(s.review.no_counted_approval).includes(9), 'a same-vendor review counts once the fallback was open at the merge');
-  const seven = guardInput(PRS[6], DATA);
+  const seven = await guardInput(PRS[6], DATA);
   assert.deepEqual(seven.comments, [], 'a comment written after the merge is not part of what crew-guard saw');
   assert.equal(seven.now, Date.parse(T(30)), 'now is the merge time, so the fallback is evaluated at the merge');
 });
 
-test('replay: a PR outside crew, human waivers and merges past the gates', () => {
-  const s = replay(DATA);
+test('replay: a PR outside crew, human waivers and merges past the gates', async () => {
+  const s = await replay(DATA);
   assert.deepEqual(numbers(s.opened.via_crew), [1, 2, 3, 4, 5, 7, 8, 9, 10, 11]);
   assert.deepEqual(numbers(s.opened.outside_crew), [6, 12]);
   assert.deepEqual(numbers(s.waived.not_crew_pr), [12], 'a human waiver before the merge is a decision, and is counted apart');
@@ -104,11 +134,11 @@ test('replay: a PR outside crew, human waivers and merges past the gates', () =>
   // the status crew-guard really reported at the time, against the replayed state
   assert.deepEqual(s.recorded_guard, { success: { failure: 1, pending: 4, success: 7 } });
   // without mapping gh's startedAt to the createdAt pastGates reads, every status context counts as late
-  assert.equal(typeof replay(DATA, { statusTime: 'gh' }).past_gates.pending_at_merge.count, 'number');
+  assert.equal(typeof (await replay(DATA, { statusTime: 'gh' })).past_gates.pending_at_merge.count, 'number');
 });
 
-test('replay: the cross-tab splits every count by "opened through crew pr open or not"', () => {
-  const { cross_tab: x } = replay(DATA);
+test('replay: the cross-tab splits every count by "opened through crew pr open or not"', async () => {
+  const { cross_tab: x } = await replay(DATA);
   assert.equal(x.via_crew.total, 10);
   assert.equal(x.outside_crew.total, 2);
   assert.equal(x.via_crew.flagged_by_nothing, 2);
@@ -120,22 +150,22 @@ test('replay: the cross-tab splits every count by "opened through crew pr open o
   assert.equal(x.via_crew.no_counted_approval, 2);
   assert.equal(x.outside_crew.no_counted_approval, 2);
   assert.deepEqual(x.via_crew.guard_state, { failure: 1, pending: 2, success: 7 });
-  assert.deepEqual(replay(DATA).crew_versions, { '0.15.2': 10, none: 2 });
+  assert.deepEqual((await replay(DATA)).crew_versions, { '0.15.2': 10, none: 2 });
 });
 
-test('replay: the summary is deterministic and carries aggregates and PR numbers only', (t) => {
-  const a = JSON.stringify(replay(DATA));
-  assert.equal(JSON.stringify(replay({ ...DATA, prs: [...PRS].reverse() })), a, 'the order of the input does not matter');
+test('replay: the summary is deterministic and carries aggregates and PR numbers only', async (t) => {
+  const a = JSON.stringify(await replay(DATA));
+  assert.equal(JSON.stringify(await replay({ ...DATA, prs: [...PRS].reverse() })), a, 'the order of the input does not matter');
   for (const secret of ['author-login', 'reviewer-login', 'quick fix', 'claude/opus@pc', 'web/src/a.js', 'Do the thing']) assert.ok(!a.includes(secret), secret);
   // the wall clock is never read: one minute after the first PR was opened the result is the same
   t.mock.timers.enable({ apis: ['Date'], now: Date.parse(T(1)) });
-  const early = JSON.stringify(replay(DATA));
+  const early = JSON.stringify(await replay(DATA));
   t.mock.timers.reset();
   assert.equal(early, a);
 });
 
-test('guardInput: the mapping of crew guard, from the fetched data', () => {
-  const five = guardInput(PRS[4], DATA);
+test('guardInput: the mapping of crew guard, from the fetched data', async () => {
+  const five = await guardInput(PRS[4], DATA);
   assert.equal(five.issueArea, 'web');
   assert.equal(five.issueTrusted, true);
   assert.equal(five.issueBody, '## Task\nDo the thing.');
@@ -145,17 +175,17 @@ test('guardInput: the mapping of crew guard, from the fetched data', () => {
   assert.equal(five.requiredVersion, null, 'the pin at each merge is not in the data, so outdated_crew is not replayed');
   assert.equal(five.config.lease_minutes, DEFAULT_CONFIG.lease_minutes, 'defaults under the repo config, as loadConfig does');
   assert.deepEqual(five.config.areas, { web: ['web/**'], api: ['api/**'] });
-  assert.equal(guardInput(pr(20, { labels: ['bug', 'risk:high'] }), DATA).risk, 'high');
+  assert.equal((await guardInput(pr(20, { labels: ['bug', 'risk:high'] }), DATA)).risk, 'high');
   // an outsider's issue, a missing issue and a PR without a task never relax a rule
   const outsider = { ...DATA, issues: { 121: { ...issue(['area:web', 'risk:low']), authorAssociation: 'NONE' } } };
-  assert.equal(guardInput(pr(21), outsider).issueTrusted, false);
-  assert.equal(guardInput(pr(22), DATA).issueTrusted, false, 'the linked issue could not be fetched');
-  assert.equal(guardInput(pr(22), DATA).issueBody, '');
-  assert.equal(guardInput(PRS[5], DATA).issueTrusted, false);
-  assert.deepEqual(guardInput(pr(23), { ...DATA, config: null }).config.hosts, DEFAULT_CONFIG.hosts, 'no crew.config.json: the defaults');
+  assert.equal((await guardInput(pr(21), outsider)).issueTrusted, false);
+  assert.equal((await guardInput(pr(22), DATA)).issueTrusted, false, 'the linked issue could not be fetched');
+  assert.equal((await guardInput(pr(22), DATA)).issueBody, '');
+  assert.equal((await guardInput(PRS[5], DATA)).issueTrusted, false);
+  assert.deepEqual((await guardInput(pr(23), { ...DATA, config: null })).config.hosts, DEFAULT_CONFIG.hosts, 'no crew.config.json: the defaults');
 });
 
-test('sample and inspect: a deterministic spread of flagged PRs with their files, for the false-positive reading', () => {
+test('sample and inspect: a deterministic spread of flagged PRs with their files, for the false-positive reading', async () => {
   const all = Array.from({ length: 25 }, (_, i) => 25 - i);
   const s = sample(all, 10);
   assert.equal(s.length, 10);
@@ -164,16 +194,16 @@ test('sample and inspect: a deterministic spread of flagged PRs with their files
   assert.equal(s[0], 1);
   assert.ok(s.at(-1) > 20, 'spread over the whole list, not the first ten');
   assert.deepEqual(sample([3, 1, 2], 10), [1, 2, 3]);
-  assert.deepEqual(inspect(DATA, 'tests_weakened'), [{
+  assert.deepEqual(await inspect(DATA, 'tests_weakened'), [{
     number: 4, flagged: ['web/src/old.test.js'],
     files: [{ filename: 'web/src/b.js', status: 'modified', additions: 2, deletions: 1 }, { filename: 'web/src/b.test.js', status: 'modified', additions: 2, deletions: 1 }, { filename: 'web/src/old.test.js', status: 'removed', additions: 0, deletions: 12 }],
   }]);
-  assert.deepEqual(inspect(DATA, 'uncovered').map((p) => [p.number, p.flagged]), [[11, ['tools/gen.js', 'tools/gen.test.js']]]);
-  assert.deepEqual(inspect(DATA, 'outside_area').map((p) => p.number), [5]);
+  assert.deepEqual((await inspect(DATA, 'uncovered')).map((p) => [p.number, p.flagged]), [[11, ['tools/gen.js', 'tools/gen.test.js']]]);
+  assert.deepEqual((await inspect(DATA, 'outside_area')).map((p) => p.number), [5]);
 });
 
-test('renderMarkdown: one table row per rule and advisory, with the PR numbers', () => {
-  const md = renderMarkdown(replay(DATA));
+test('renderMarkdown: one table row per rule and advisory, with the PR numbers', async () => {
+  const md = renderMarkdown(await replay(DATA));
   assert.match(md, /\| `protected_paths` \| blocking \| 1 \| #2 \|/);
   assert.match(md, /\| `no_tests_changed` \| advisory \| 1 \| #3 \|/);
   assert.match(md, /\| `secret_suspected` \| blocking \| 0 \|/);
@@ -300,9 +330,9 @@ test('fetch: a PR that could not be read completely is reported and left out; a 
   assert.deepEqual(flaky.prs.map((p) => p.number), [7, 10]);
 });
 
-test('fetch then replay: the stored shape replays without further mapping', () => {
+test('fetch then replay: the stored shape replays without further mapping', async () => {
   const f = fetched();
-  const s = replay(f.data);
+  const s = await replay(f.data);
   assert.equal(s.total, 3);
   assert.deepEqual(s.fetch, { calls: f.calls.length, failures: 1, skipped: [9] });
   assert.deepEqual(s.advisories.agent_trailer.prs, [7], 'the commit without an Agent trailer');
