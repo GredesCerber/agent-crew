@@ -6,6 +6,7 @@
 import { statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { projectRoots, trustState } from './trust.js';
+import { quota } from './quota.js';
 
 const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
 
@@ -42,6 +43,8 @@ const serverBlock = (name, srv, platform) => {
 };
 
 export default {
+  quota,
+
   // "You've hit your usage limit ... try again at <time>" in stderr or a JSONL error.
   usageLimit({ logTail }) {
     const match = logTail.match(/(?:^\s*(?:error:\s*)?|"message"\s*:\s*")you['’]ve hit your usage limit\b[^"\r\n]*/im);

@@ -44,6 +44,8 @@ export const DEFAULT_CONFIG = {
   check: [],
   // Task lease: how many minutes without activity before the task returns to the queue.
   lease_minutes: 45,
+  // Stop before taking work when this much subscription quota (%) remains. 0 disables the check.
+  worker: { quota_stop_percent: 5 },
   // Model tiers -> concrete models per vendor (crew worker passes them to --model). Codex: Sol -> Terra -> Luna.
   tiers: {
     high: { claude: 'opus', codex: 'gpt-6.1-sol' },

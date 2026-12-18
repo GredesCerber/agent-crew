@@ -1,0 +1,108 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import claude from '../adapters/claude/adapter.js';
+import codex from '../adapters/codex/adapter.js';
+import { knownWindows } from '../src/core/quota.js';
+
+const timestamp = '2026-12-18T15:08:25.928Z';
+const primary = { used_percent: 6, window_minutes: 300, resets_at: 1797623865 };
+const secondary = { used_percent: 40, window_minutes: 10080, resets_at: 1798008519 };
+const limits = { limit_id: 'codex', primary, secondary, rate_limit_reached_type: null };
+const event = (rate_limits = limits) => JSON.stringify({ timestamp, type: 'event_msg', payload: { type: 'token_count', rate_limits } });
+const short = { label: '5h', used_percent: 6, resets_at: new Date(primary.resets_at * 1000).toISOString() };
+const weekly = { label: 'weekly', used_percent: 40, resets_at: new Date(secondary.resets_at * 1000).toISOString() };
+
+function fixture(t) {
+  const home = mkdtempSync(join(tmpdir(), 'crew-quota-'));
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  const env = { CODEX_HOME: join(home, 'custom'), CLAUDE_USAGE_SNAPSHOT: join(home, 'snapshot.json') };
+  const rollout = (text, name = 'a', mtime = 1, day = '18') => {
+    const file = join(env.CODEX_HOME, 'sessions', '2026', '12', day, `rollout-${name}.jsonl`);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, text);
+    utimesSync(file, mtime, mtime);
+  };
+  return { env, home, rollout };
+}
+
+test('Codex reads the last limits event across blocks and skips a partial final line', (t) => {
+  const f = fixture(t);
+  f.rollout([event({ primary }), event(), 'x'.repeat(65500), '{"rate_limits":'].join('\n'));
+  const q = codex.quota(f);
+  assert.deepEqual(q.windows, [short, weekly]);
+  assert.equal(q.read_at, timestamp);
+  assert.ok(q.source);
+});
+
+test('Codex finds nested limits and labels by minutes, skipping unknown durations', (t) => {
+  const f = fixture(t);
+  const rate_limits = { primary: secondary, secondary: { ...primary, window_minutes: 60 } };
+  f.rollout(JSON.stringify({ timestamp, other: [{ nested: { rate_limits } }] }));
+  assert.deepEqual(codex.quota(f).windows, [weekly]);
+  f.rollout(event({ primary: { ...primary, window_minutes: 60 } }));
+  assert.equal(codex.quota(f), null);
+});
+
+test('Codex visits the newest day first, then files by mtime, skipping files without readings', (t) => {
+  const f = fixture(t);
+  f.rollout(event({ primary }), 'old', 5, '17');
+  f.rollout(event({ primary }), 'z', 1);
+  f.rollout(event({ secondary }), 'a', 2);
+  f.rollout('{}', 'empty', 3);
+  assert.deepEqual(codex.quota(f).windows, [weekly]);
+  for (let i = 4; i <= 7; i++) f.rollout('{}', String(i), i);
+  assert.equal(codex.quota(f), null, 'only five files are read');
+});
+
+test('Codex returns unknown for missing sessions or malformed data', (t) => {
+  const f = fixture(t);
+  assert.equal(codex.quota(f), null);
+  for (const text of ['{"rate_limits":', event({ primary: { ...primary, used_percent: '99' } }), event({ primary: null })]) {
+    f.rollout(text);
+    assert.equal(codex.quota(f), null);
+  }
+});
+
+test('Codex marks the reached window exhausted, or both if the type is unclear', (t) => {
+  const f = fixture(t);
+  for (const [type, expected] of [['primary', [100, 40]], ['five_hour', [100, 40]], ['weekly', [6, 100]], ['unknown', [100, 100]]]) {
+    f.rollout(event({ ...limits, rate_limit_reached_type: type }));
+    assert.deepEqual(codex.quota(f).windows.map((w) => w.used_percent), expected);
+  }
+});
+
+test('Claude reads an optional snapshot and maps 7d to weekly', (t) => {
+  const { home, env } = fixture(t);
+  const data = JSON.stringify({ checked_at: timestamp, windows: [short, { ...weekly, label: '7d' }] });
+  writeFileSync(env.CLAUDE_USAGE_SNAPSHOT, data);
+  const q = claude.quota({ home, env });
+  assert.equal(q.read_at, timestamp);
+  assert.deepEqual(q.windows, [short, weekly]);
+  assert.ok(q.source);
+  mkdirSync(join(home, '.claude'));
+  writeFileSync(join(home, '.claude', 'usage-snapshot.json'), data);
+  assert.deepEqual(claude.quota({ home, env: {} }), q);
+});
+
+test('Claude returns unknown for missing or malformed snapshots', (t) => {
+  const f = fixture(t);
+  assert.equal(claude.quota(f), null);
+  for (const data of ['{', '{}', JSON.stringify({ checked_at: timestamp, windows: [{ ...short, resets_at: 'soon' }] }),
+    JSON.stringify({ checked_at: 'bad', windows: [short] })]) {
+    writeFileSync(f.env.CLAUDE_USAGE_SNAPSHOT, data);
+    assert.equal(claude.quota(f), null);
+  }
+});
+
+test('usage remains a lower bound until reset or until the reading is over eight days old', () => {
+  const now = Date.parse(timestamp);
+  const windows = [weekly, { ...short, resets_at: timestamp }, { ...short, resets_at: null },
+    { ...short, resets_at: new Date(now - 1).toISOString() }];
+  const atAge = (age) => knownWindows({ windows, read_at: new Date(now - age).toISOString() }, now);
+  const eightDays = 8 * 86400_000;
+  assert.deepEqual(atAge(eightDays), [weekly]);
+  assert.deepEqual(atAge(eightDays + 1), []);
+});
