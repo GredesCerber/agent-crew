@@ -150,6 +150,12 @@ const mcpEntry = (srv, platform) => {
 };
 
 export default {
+  // Claude AI usage limit reached|<epoch seconds>, or 5-hour/weekly limit reached (local clock).
+  usageLimit({ logTail }) {
+    const match = logTail.match(/(?:^\s*(?:error:\s*)?|"result"\s*:\s*")(?:Claude AI usage limit reached(?:\|(\d{10})\b)?|(?:5-hour|weekly) limit reached|you['\u2019]ve hit your (?:5-hour|weekly) limit)\b/im);
+    return match ? { resetsAt: match[1] ? new Date(Number(match[1]) * 1000).toISOString() : null } : null;
+  },
+
   id: 'claude',
   binary: 'claude',
 

@@ -3,7 +3,7 @@
 // A new agent process per task = a context reset at the phase boundary.
 // Started by a human (agent: false): the agent does not need to be able to spawn other agents via MCP.
 import { spawn as nodeSpawn } from 'node:child_process';
-import { createWriteStream, mkdirSync, readFileSync } from 'node:fs';
+import { closeSync, createWriteStream, fstatSync, mkdirSync, openSync, readFileSync, readSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { ok, warn, fail, CrewError } from '../core/output.js';
 import { run as exec } from '../core/exec.js';
@@ -151,6 +151,20 @@ export function worktreeDirty(worktree, run = exec) {
   }
 }
 
+export function readLogTail(file) {
+  try {
+    const fd = openSync(file, 'r');
+    try {
+      const size = fstatSync(fd).size;
+      const buf = Buffer.alloc(Math.min(size, 64 * 1024));
+      const n = readSync(fd, buf, 0, buf.length, size - buf.length);
+      return buf.toString('utf8', 0, n);
+    } finally {
+      closeSync(fd);
+    }
+  } catch { return ''; }
+}
+
 function defaultDeps() {
   const byName = Object.fromEntries(taskCommands.map((c) => [c.name, c]));
   return {
@@ -159,6 +173,7 @@ function defaultDeps() {
     release: recorded(byName['task release']),
     setStatus: recorded(byName['task status']),
     worktreeDirty,
+    readLogTail,
     viewIssue,
     reviewedBy,
     spawn: spawnAgent,
@@ -227,9 +242,20 @@ export async function runWorker(opts, deps = {}) {
   const failed = [];
   const handed = [];
   const parked = [];
+  const limited = [];
+  let resets_at = null;
   let failStreak = 0;
   let conflicts = 0;
   let stopped_reason = null;
+  const limitReason = (id, res, file) => {
+    if (res.timedOut) return null;
+    const limit = adapter.usageLimit?.({ code: res.code, logTail: d.readLogTail(file) });
+    if (!limit) return null;
+    limited.push(id);
+    resets_at = limit.resetsAt;
+    stopped_reason = 'usage_limit';
+    return `${host} usage limit, resets at ${resets_at ?? 'unknown'}`;
+  };
   let started = 0;
   // the budget: wall-clock minutes for the whole run, and dollars when the host reports what a task cost
   const runStart = d.now();
@@ -247,6 +273,7 @@ export async function runWorker(opts, deps = {}) {
   process.env.CREW_AGENT_ID = agentUid;
   const result = (extra = {}) => ({
     done, failed, blocked: handed, parked, stopped_reason, agent,
+    ...(limited.length ? { limited, resets_at } : {}),
     elapsed_min: Math.round((d.now() - runStart) / 6000) / 10,
     cost_usd: costKnown ? Math.round(spent * 10000) / 10000 : null,
     ...extra,
@@ -314,6 +341,7 @@ export async function runWorker(opts, deps = {}) {
           failStreak = 0;
           d.log(`PR #${pr}: ✔ reviewed in ${took}`);
         } else {
+          if (limitReason(pr, res, logFile)) break;
           failed.push(pr);
           failStreak++;
           d.log(`PR #${pr}: ✖ no verdict (${res.timedOut ? 'timeout' : `exit ${res.code}`}, ${took}), failures in a row: ${failStreak}/${max_failures}. Log: ${logFile}`);
@@ -402,7 +430,8 @@ export async function runWorker(opts, deps = {}) {
         failStreak = 0;
         d.log(`#${id}: ! ${state} in ${took} — handoff to the issue`);
       } else {
-        const why = res.timedOut ? (budget_min && minutesLeft() < 1 ? `the time budget of ${budget_min} min ran out` : `timeout ${task_timeout_min} min`) : `agent exited with code ${res.code}, status ${state ?? 'unknown'}`;
+        const limit = limitReason(id, res, logFile);
+        const why = limit ?? (res.timedOut ? (budget_min && minutesLeft() < 1 ? `the time budget of ${budget_min} min ran out` : `timeout ${task_timeout_min} min`) : `agent exited with code ${res.code}, status ${state ?? 'unknown'}`);
         if (state === 'claimed') {
           const { dirty, unpushed, files, error } = await d.worktreeDirty(worktree);
           if (error) {
@@ -426,10 +455,12 @@ export async function runWorker(opts, deps = {}) {
             parked.push(id);
             failStreak = 0;
             d.log(`#${id}: blocked. ${note}`);
+            if (limit) break;
             continue;
           }
           await call(d.release, { id, note: `crew worker: ${why}. Log: ${logFile}` });
         }
+        if (limit) break;
         failed.push(id);
         failStreak++;
         d.log(`#${id}: ✖ ${why} (${took}), failures in a row: ${failStreak}/${max_failures}`);
@@ -445,6 +476,7 @@ export async function runWorker(opts, deps = {}) {
   }
 
   const reasonText = {
+    usage_limit: `${host} usage limit, resets at ${resets_at ?? 'unknown'}`,
     paused: 'paused (issue crew:pause)',
     no_tasks: 'queue is empty',
     max_tasks: `task limit reached (${max_tasks})`,
@@ -455,6 +487,7 @@ export async function runWorker(opts, deps = {}) {
   }[stopped_reason];
   const summary = `Worker ${agent} stopped: ${reasonText}. Delivered: ${done.length}, failures: ${failed.length}, handoffs: ${handed.length}, parked: ${parked.length}`;
   const next_actions = {
+    usage_limit: ['wait for the usage limit to reset or use another host'],
     paused: ['wait until crew:pause is lifted and run crew worker again'],
     no_tasks: ['crew status — what is blocked', `crew worker --host ${host} --wait — wait for new tasks`],
     max_tasks: [`crew worker --host ${host} — next batch`],

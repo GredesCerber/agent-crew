@@ -423,3 +423,50 @@ test('#151 spawnAgent resolves only after the agent log is on disk', async () =>
     assert.equal(readFileSync(log, 'utf8').length, size, `run ${i}: the log was read before it was flushed`);
   }
 });
+
+test('#196 clean usage limit releases once and stops before another claim', async () => {
+  const { deps, calls } = fakeBoard({ queue: [1, 2], outcome: () => 'claimed' });
+  const resetsAt = '2026-12-19T12:00:00.000Z';
+  deps.readLogTail = (file) => {
+    assert.equal(file, calls.spawn[0].logFile);
+    return 'limited';
+  };
+  deps.adapters.fake.usageLimit = (input) => {
+    assert.deepEqual(input, { code: 0, logTail: 'limited' });
+    return { resetsAt };
+  };
+  const { artifacts } = await runWorker({ host: 'fake', max_failures: 1 }, deps);
+  assert.equal(calls.next, 1);
+  assert.deepEqual(calls.release, [{ id: 1, note: `crew worker: fake usage limit, resets at ${resetsAt}. Log: ${calls.spawn[0].logFile}` }]);
+  assert.deepEqual(artifacts.limited, [1]);
+  assert.deepEqual(artifacts.failed, []);
+  assert.equal(artifacts.stopped_reason, 'usage_limit');
+  assert.equal(artifacts.resets_at, resetsAt);
+});
+
+for (const dirty of [true, false]) {
+  test(`#196 usage limit preserves ${dirty ? 'dirty files' : 'unpushed commits'}`, async () => {
+    const { deps, calls } = fakeBoard({ queue: [1, 2], outcome: () => 'claimed' });
+    deps.worktreeDirty = () => ({ dirty, unpushed: dirty ? 0 : 1, files: dirty ? ['a'] : [] });
+    deps.adapters.fake.usageLimit = () => ({ resetsAt: null });
+    const { artifacts } = await runWorker({ host: 'fake' }, deps);
+    assert.equal(calls.next, 1);
+    assert.deepEqual(calls.release, []);
+    assert.equal(calls.setStatus[0].state, 'blocked');
+    assert.match(calls.setStatus[0].note, /fake usage limit, resets at unknown\. Worktree: \/wt\/1/);
+    assert.deepEqual(artifacts.parked, [1]);
+    assert.deepEqual(artifacts.limited, [1]);
+    assert.deepEqual(artifacts.failed, []);
+    assert.equal(artifacts.stopped_reason, 'usage_limit');
+    assert.equal(artifacts.resets_at, null);
+  });
+}
+
+test('#196 unrecognised exit still counts toward max_failures', async () => {
+  const { deps, calls } = fakeBoard({ queue: [1], outcome: () => 'claimed' });
+  deps.adapters.fake.usageLimit = () => null;
+  const { artifacts } = await runWorker({ host: 'fake', max_failures: 1 }, deps);
+  assert.deepEqual(artifacts.failed, [1]);
+  assert.equal(artifacts.stopped_reason, 'max_failures');
+  assert.match(calls.release[0].note, /agent exited with code 0, status claimed/);
+});
