@@ -6,10 +6,7 @@
       "args": [
         "${CLAUDE_PROJECT_DIR:-.}/bin/crew.js",
         "mcp"
-      ],
-      "env": {
-        "CREW_AGENT": "claude"
-      }
+      ]
     }
   }
 }

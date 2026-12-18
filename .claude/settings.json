@@ -1,16 +1,4 @@
 {
-  "env": {
-    "CREW_AGENT": "claude"
-  },
-  "permissions": {
-    "allow": [
-      "Bash(crew:*)",
-      "Bash(crew.cmd:*)",
-      "Bash(gh issue view:*)",
-      "Bash(gh pr view:*)",
-      "mcp__crew"
-    ]
-  },
   "hooks": {
     "SessionStart": [
       {

@@ -16,15 +16,22 @@ const read = (path) => readFileSync(join(root, path), 'utf8');
 const settingsPath = '.claude/settings.json';
 const mcpPath = '.mcp.json';
 
-test('#178: hand-written Claude Code settings use the source hook and the narrow crew permissions', () => {
+test('#178: source checkout installs its startup hook without preapproving shell or MCP calls', () => {
   const settings = JSON.parse(read(settingsPath));
-  assert.equal(settings.env.CREW_AGENT, 'claude');
-  assert.deepEqual(settings.permissions.allow, [
-    'Bash(crew:*)', 'Bash(crew.cmd:*)', 'Bash(gh issue view:*)', 'Bash(gh pr view:*)', 'mcp__crew',
-  ]);
+  assert.deepEqual(settings.permissions?.allow ?? [], [], 'keep the caller permission prompts for shell and MCP, including merges');
   const startup = settings.hooks.SessionStart.find((group) => group.matcher === 'startup');
   assert.equal(startup.hooks[0].type, 'command');
   assert.equal(startup.hooks[0].command, 'node "$' + '{CLAUDE_PROJECT_DIR}/.claude/crew-cloud-setup.mjs"');
+});
+
+test('#178: CLI and MCP config preserve local vendor/model identity and detect a cloud session', () => {
+  const settings = JSON.parse(read(settingsPath));
+  const mcp = JSON.parse(read(mcpPath)).mcpServers.crew;
+  for (const env of [settings.env ?? {}, { ...settings.env, ...mcp.env }]) {
+    assert.match(baseAgentId({ CLAUDECODE: '1', CREW_AGENT: 'claude/fixture-model', ...env }), /^claude\/fixture-model@/);
+    assert.match(baseAgentId({ CLAUDECODE: '1', ...env }), /^claude@/);
+    assert.equal(baseAgentId({ CLAUDE_CODE_REMOTE: 'true', CLAUDE_CODE_REMOTE_SESSION_ID: 'abcd1234', ...env }), 'claude@cloud-abcd1234');
+  }
 });
 
 test('#178: the configured MCP launches from the checkout without a linked crew', () => {
@@ -32,8 +39,6 @@ test('#178: the configured MCP launches from the checkout without a linked crew'
   assert.equal(command, 'node');
   const project = '$' + '{CLAUDE_PROJECT_DIR:-.}';
   assert.deepEqual(args, [project + '/bin/crew.js', 'mcp']);
-  assert.deepEqual(env, { CREW_AGENT: 'claude' });
-  assert.match(baseAgentId({ ...env, CLAUDE_CODE_REMOTE: 'true' }), /^claude@cloud/);
 
   const run = spawnSync(process.execPath, args.map((arg) => arg.replace(project, root)), {
     cwd: root, env: { ...process.env, ...env },
