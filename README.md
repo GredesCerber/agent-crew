@@ -10,6 +10,36 @@ It works with one agent as well as with a team. Leases, a worktree per task and 
 
 ---
 
+## Five-minute tour
+
+Start with Node.js 22+, Git and an authenticated GitHub CLI (`gh auth login`). From a scratch directory, link the CLI from source and try the scaffold **locally**:
+
+```sh
+git clone https://github.com/GredesCerber/agent-crew
+cd agent-crew
+npm link
+crew doctor --json
+cd ..
+crew init crew-tour --solo --json
+```
+
+Here are selected JSON fields from real runs of crew 0.24.0. On the test machine, GitHub authentication worked but doctor warned about agent setup; read your own `summary`. The init command created a directory and a local Git repository, not a GitHub repository.
+
+| Command | JSON excerpt |
+|---|---|
+| `crew doctor --json` | `{"status":"warning","artifacts":{"gh_auth":"ok","crew":"0.24.0"}}` |
+| `crew init crew-tour --solo --json` | `{"status":"success","artifacts":{"solo":true,"phase":"build"}}` |
+
+**What one task looks like.** In a project already connected to GitHub, run `crew task next`, then `crew task claim <number> --json`. Change into the returned `artifacts.worktree`, write the test and make the change there. Here is the recorded finish of [task #179](https://github.com/GredesCerber/agent-crew/pull/191), not a task to claim in your throwaway project:
+
+| Command run | JSON excerpt |
+|---|---|
+| `crew check --json` | `{"summary":"All checks green (test)","artifacts":{"partial":false,"green":true}}` |
+| `crew commit -m "docs: explain unknown-flag errors for scripts (#179)" --json` | `{"summary":"Commit 554ec80: docs: explain unknown-flag errors for scripts (#179)","artifacts":{"issue":179,"lease":"ok"}}` |
+| `crew check --json` | `{"artifacts":{"sha":"554ec8097d8c055d6b0134ab3ba95a0e71bdc05c","verified":true}}` |
+
+The second check verifies the **committed** revision; `crew pr open` then hands that revision to a reviewer. To try this with your own issue, follow the [one-issue pilot](docs/PILOT.md); to set up a new team project, see [Quick start](#quick-start).
+
 ## Why
 
 Coding agents already have the tools for good engineering: issues, pull requests, `AGENTS.md`, CI, worktrees. On their own they still make the same mistakes:

@@ -10,6 +10,36 @@
 
 ---
 
+## Обзор за пять минут
+
+Понадобятся Node.js 22+, Git и GitHub CLI с настроенным входом (`gh auth login`). В отдельном каталоге установите CLI из исходников и создайте **локальный** пробный проект:
+
+```sh
+git clone https://github.com/GredesCerber/agent-crew
+cd agent-crew
+npm link
+crew doctor --json
+cd ..
+crew init crew-tour --solo --json
+```
+
+Ниже только выбранные поля JSON из реальных запусков crew 0.24.0. На тестовой машине вход в GitHub работал, но doctor предупредил о настройках агентов; у себя читайте поле `summary`. Команда init создала каталог и локальный Git-репозиторий, но ничего не создавала на GitHub.
+
+| Команда | Фрагмент JSON |
+|---|---|
+| `crew doctor --json` | `{"status":"warning","artifacts":{"gh_auth":"ok","crew":"0.24.0"}}` |
+| `crew init crew-tour --solo --json` | `{"status":"success","artifacts":{"solo":true,"phase":"build"}}` |
+
+**Как проходит одна задача.** В проекте, уже подключённом к GitHub, выполните `crew task next`, затем `crew task claim <number> --json`. Перейдите в рабочий каталог из `artifacts.worktree`, напишите тест и внесите изменение. Вот как завершалась работа над [задачей #179](https://github.com/GredesCerber/agent-crew/pull/191). В пробном проекте брать её не нужно:
+
+| Выполненная команда | Фрагмент JSON |
+|---|---|
+| `crew check --json` | `{"summary":"All checks green (test)","artifacts":{"partial":false,"green":true}}` |
+| `crew commit -m "docs: explain unknown-flag errors for scripts (#179)" --json` | `{"summary":"Commit 554ec80: docs: explain unknown-flag errors for scripts (#179)","artifacts":{"issue":179,"lease":"ok"}}` |
+| `crew check --json` | `{"artifacts":{"sha":"554ec8097d8c055d6b0134ab3ba95a0e71bdc05c","verified":true}}` |
+
+Вторая проверка относится уже к **созданному коммиту**. После неё `crew pr open` передаёт эту версию на ревью. Для своей задачи попробуйте [пилот на одном issue](docs/PILOT.md). Для нового командного проекта перейдите к разделу [Быстрый старт](#быстрый-старт).
+
 ## Зачем
 
 У кодинг-агентов уже есть всё для хорошей инженерной работы: issues, pull requests, `AGENTS.md`, CI, worktree. Но сами по себе они раз за разом ошибаются одинаково:

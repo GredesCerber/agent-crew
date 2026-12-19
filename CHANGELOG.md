@@ -6,6 +6,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Added
+- Added a five-minute tour to both READMEs with real CLI output for local setup and one GitHub task (#183).
 - `crew worker` checks subscription quota before taking a task or review and stops when 5% or less remains by default (`worker.quota_stop_percent`) (#197).
 
 ### Changed
