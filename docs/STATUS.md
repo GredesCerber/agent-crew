@@ -12,6 +12,7 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - Draft PR [#106](https://github.com/GredesCerber/agent-crew/pull/106) for [#104](https://github.com/GredesCerber/agent-crew/issues/104): the Claude Code cloud-session report. Its three findings are already fixed (#108, #126, #127); the text still calls them open.
 
 ## Done since 0.24.0 (on main, not released)
+- 2026-12-19 [#211](https://github.com/GredesCerber/agent-crew/issues/211): the Codex quota reader treats `rate_limit_reached_type` as a reason, not a window name, raises only the busier window to 100%, reads only the `codex` limit, and an invalid `quota_stop_percent` turns the check off with a log line. Found by the post-merge advisor review of #197. PR [#212](https://github.com/GredesCerber/agent-crew/pull/212).
 - 2026-12-19 [#187](https://github.com/GredesCerber/agent-crew/issues/187): `docs/REHEARSAL.md`, the checklist for the outside-team rehearsal (2–4 people, two or more hosts, five tasks in ten working days, the maintainer only observes; pass = first loop within 48 h, 4/5 loops, no maintainer interventions). PR [#201](https://github.com/GredesCerber/agent-crew/pull/201).
 - 2026-12-19 [#186](https://github.com/GredesCerber/agent-crew/issues/186): ADR 0002 accepted (`docs/adr/0002-consolidation.md`): 12 names in the default `crew help`, the rest under `crew help advanced`, three folds with one-release aliases (`digest` → `status digest`, `factory` → `flow --factory`, `labels sync` → `github labels`), MCP stays. Follow-ups #202–#208. PR [#200](https://github.com/GredesCerber/agent-crew/pull/200).
 - 2026-12-19 [#197](https://github.com/GredesCerber/agent-crew/issues/197): `crew worker` reads the remaining subscription quota before each claim (Codex from its local session logs, Claude from an optional status-line snapshot) and stops with `quota_low` at `worker.quota_stop_percent` (default 5); unknown quota proceeds. PR [#199](https://github.com/GredesCerber/agent-crew/pull/199).
@@ -31,7 +32,7 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - 2026-12-19 - Usage limits are the worker's concern, not a separate tool - the quota reader moved into crew (#196, #197); the orchestration-router repository that held the first version is being archived.
 
 ## Next steps
-1. Release 0.25.0: Unreleased already holds #172, #179, #181, #182, #196, #197.
+1. Release 0.25.0: Unreleased already holds #172, #179, #181, #182, #196, #197, #211.
 2. [#184](https://github.com/GredesCerber/agent-crew/issues/184): prove a full task loop on Claude Code, Codex and Antigravity in a sandbox repo (needs live GitHub and agent runs).
 3. [#202](https://github.com/GredesCerber/agent-crew/issues/202): group `crew help` (ready). [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
 4. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.
