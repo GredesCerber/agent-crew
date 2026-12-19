@@ -231,7 +231,7 @@ export default {
       const excerpt = passed
         ? ''
         : r.timedOut
-          ? `timeout: step "${s.name}" did not finish within ${timeout_s} s (timeout_s) and was stopped — is a test hung, waiting for input, or running a dev server?${output ? '\n' + output : ''}`
+          ? `timeout: step "${s.name}" did not finish within ${timeout_s} s (timeout_s). Is a test hung, waiting for input, or running a dev server?${output ? '\n' + output : ''}`
           : output;
       results.push({ name: s.name, ok: passed, exit: r.code, ...(tests !== null ? { tests } : {}), ...(r.timedOut ? { timed_out: true, timeout_s } : {}), excerpt });
       if (!passed && s.stop_on_fail !== false) break;
