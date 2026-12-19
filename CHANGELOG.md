@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Fixed
+- `crew check` warns that descendants may still be running if Windows refuses to terminate a timed-out step's process tree (#137).
+
 ## [0.25.0] — 2026-12-19
 
 ### Added
