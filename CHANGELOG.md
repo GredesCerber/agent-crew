@@ -13,6 +13,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 - Updated the roadmap and both READMEs with the 0.22–0.24 milestones and the remaining steps before 1.0 (#180).
 
 ### Fixed
+- `crew worker` ignores per-model Codex quotas, no longer treats a five-hour limit as a weekly stop and disables the quota check with a warning for invalid thresholds (#211).
 - `crew worker` stops on a Claude or Codex usage limit, reports the reset time when known and preserves local work without counting a failure (#196).
 - `crew pr merge` shows the full current head SHA and the exact `--expected-head` value when they do not match (#182).
 - The offline discipline replay counts changes to files the audited project's adapters mark for commit under `protected_paths`. If the generated list cannot be built, it reports `generated_files_unread` and uses the live guard's fallback (#181).

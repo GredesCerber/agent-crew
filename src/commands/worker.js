@@ -236,7 +236,11 @@ export async function runWorker(opts, deps = {}) {
   // #160: experimental while #134 is open
   d.log(EXPERIMENTAL_NOTE);
   const { config, root } = d.loadConfig();
-  const quotaThreshold = config.worker?.quota_stop_percent ?? DEFAULT_CONFIG.worker.quota_stop_percent;
+  let { quota_stop_percent: quotaThreshold = DEFAULT_CONFIG.worker.quota_stop_percent } = config.worker ?? {};
+  if (!Number.isFinite(quotaThreshold) || quotaThreshold < 0 || quotaThreshold > 99) {
+    d.log('Invalid worker.quota_stop_percent (expected a number from 0 to 99). Quota check disabled.');
+    quotaThreshold = 0;
+  }
   const model = opts.model || config.tiers?.[tier]?.[host] || undefined;
   const agent = `${host}/${model || 'default'}`;
 
