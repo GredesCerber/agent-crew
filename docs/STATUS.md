@@ -6,12 +6,13 @@ Updated: 2026-12-19, Claude
 Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (ROADMAP "Next before 1.0"): every advertised host proven in a full loop ([#184](https://github.com/GredesCerber/agent-crew/issues/184)), a smaller command surface (ADR 0002, [#202](https://github.com/GredesCerber/agent-crew/issues/202)–[#208](https://github.com/GredesCerber/agent-crew/issues/208)) and a passed outside-team rehearsal (`docs/REHEARSAL.md`). No new features before 1.0 (see Decisions).
 
 ## In progress
-- A Codex orchestrator batch (GPT-6.2 Astra subagents, crew loop, the human merges) holds [#134](https://github.com/GredesCerber/agent-crew/issues/134), [#137](https://github.com/GredesCerber/agent-crew/issues/137) and [#183](https://github.com/GredesCerber/agent-crew/issues/183): claimed, no PR yet. Its branches need a rebase onto current main.
+- A Codex orchestrator batch (GPT-6.2 Astra subagents, crew loop, the human merges) holds [#134](https://github.com/GredesCerber/agent-crew/issues/134), [#137](https://github.com/GredesCerber/agent-crew/issues/137) and [#183](https://github.com/GredesCerber/agent-crew/issues/183). PRs [#213](https://github.com/GredesCerber/agent-crew/pull/213) (#137) and [#214](https://github.com/GredesCerber/agent-crew/pull/214) (#183) are open and wait for review; #134 is still claimed with no PR.
 - [#178](https://github.com/GredesCerber/agent-crew/issues/178): draft PR [#190](https://github.com/GredesCerber/agent-crew/pull/190) wires this source checkout for Claude Code web (a SessionStart hook that runs `npm link`, a project `.mcp.json` that starts the MCP server from the checkout). The committed `.claude/settings.json` grants nothing and sets no `CREW_AGENT`. Stays draft until a real Claude Code web session shows its agent id in `crew doctor` and lists the crew MCP tools.
-- Draft PR [#174](https://github.com/GredesCerber/agent-crew/pull/174): the Russian README brought up to date (branch `docs/readme-sync-ru`, opened outside the crew loop).
 - Draft PR [#106](https://github.com/GredesCerber/agent-crew/pull/106) for [#104](https://github.com/GredesCerber/agent-crew/issues/104): the Claude Code cloud-session report. Its three findings are already fixed (#108, #126, #127); the text still calls them open.
 
-## Done since 0.24.0 (on main, not released)
+## Done recently
+- 2026-12-19 0.25.0 released (npm `latest`, [GitHub Release](https://github.com/GredesCerber/agent-crew/releases/tag/v0.25.0)): everything below down to 0.24.0. PR [#218](https://github.com/GredesCerber/agent-crew/pull/218).
+- 2026-12-19 [#215](https://github.com/GredesCerber/agent-crew/issues/215): README.ru.md matches README.md again (redone from main; draft PR #174 closed as superseded). PR [#216](https://github.com/GredesCerber/agent-crew/pull/216).
 - 2026-12-19 [#211](https://github.com/GredesCerber/agent-crew/issues/211): the Codex quota reader treats `rate_limit_reached_type` as a reason, not a window name, raises only the busier window to 100%, reads only the `codex` limit, and an invalid `quota_stop_percent` turns the check off with a log line. Found by the post-merge advisor review of #197. PR [#212](https://github.com/GredesCerber/agent-crew/pull/212).
 - 2026-12-19 [#187](https://github.com/GredesCerber/agent-crew/issues/187): `docs/REHEARSAL.md`, the checklist for the outside-team rehearsal (2–4 people, two or more hosts, five tasks in ten working days, the maintainer only observes; pass = first loop within 48 h, 4/5 loops, no maintainer interventions). PR [#201](https://github.com/GredesCerber/agent-crew/pull/201).
 - 2026-12-19 [#186](https://github.com/GredesCerber/agent-crew/issues/186): ADR 0002 accepted (`docs/adr/0002-consolidation.md`): 12 names in the default `crew help`, the rest under `crew help advanced`, three folds with one-release aliases (`digest` → `status digest`, `factory` → `flow --factory`, `labels sync` → `github labels`), MCP stays. Follow-ups #202–#208. PR [#200](https://github.com/GredesCerber/agent-crew/pull/200).
@@ -32,12 +33,11 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - 2026-12-19 - Usage limits are the worker's concern, not a separate tool - the quota reader moved into crew (#196, #197); the orchestration-router repository that held the first version is being archived.
 
 ## Next steps
-1. Release 0.25.0: Unreleased already holds #172, #179, #181, #182, #196, #197, #211.
+1. Review and merge the Codex batch's PRs #213 and #214 one at a time; #134 when its PR comes.
 2. [#184](https://github.com/GredesCerber/agent-crew/issues/184): prove a full task loop on Claude Code, Codex and Antigravity in a sandbox repo (needs live GitHub and agent runs).
 3. [#202](https://github.com/GredesCerber/agent-crew/issues/202): group `crew help` (ready). [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
 4. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.
-5. Merge the Codex batch's PRs (#134, #137, #183) one at a time as they come.
-6. Verify #178 in a real Claude Code web session, then decide PR #190; decide draft PRs #106 and #174.
+5. Verify #178 in a real Claude Code web session, then decide PR #190; decide draft PR #106.
 
 ## Open questions
 - [#185](https://github.com/GredesCerber/agent-crew/issues/185): may `crew commit` / `crew pr open` accept a non-task branch? A GPT-6.3 Astra analysis (2026-12-18) recommends keeping the refusal: zero `not_task_branch` refusals in 584 local metric events, and relaxing it widens what agents can do. Instead, a small task to make the refusal message explain how to get back to the task. Waiting for the maintainer.
@@ -53,3 +53,4 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - Parallel PRs all add CHANGELOG lines: after each merge the next branch needs a rebase; merge them one at a time.
 - `crew pr merge` removes the merged task's worktree. An agent still working in that folder has to start its next task from a fresh claim.
 - Running `crew pr open --summary ...` again on an open PR rewrites its "What was done" section with the new summary.
+- In PowerShell, .NET calls such as `[IO.File]::WriteAllText('docs/x.md', ...)` resolve a relative path against the process folder, not the current location: a task-worktree edit can land in the main checkout. Use absolute paths.
