@@ -5,6 +5,8 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+## [0.25.0] — 2026-12-19
+
 ### Added
 - `crew worker` checks subscription quota before taking a task or review and stops when 5% or less remains by default (`worker.quota_stop_percent`) (#197).
 
