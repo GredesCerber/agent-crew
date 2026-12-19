@@ -99,13 +99,14 @@ export default {
    * Headless run for crew worker. Flags verified against `codex exec --help` (codex-cli 0.166):
    *   -C <dir>              agent working root (the task worktree)
    *   -s workspace-write    file edits and commands inside the worktree, no confirmations
+   *   -c approval_policy="never"  fail closed: no interactive approver in a worker
    *   -c sandbox_workspace_write.network_access=true  - needed for gh/git push in crew pr open
    *   --add-dir <dir>       extra writable folders: the repo's shared .git (a commit from the worktree writes there)
    *   --json                JSONL events on stdout (go to the worker log)
    *   -                     the prompt is read from stdin; on Windows it runs without cmd /c
    */
   headless({ prompt, model, cwd, writableDirs = [], platform = process.platform, searchPath = process.env.PATH ?? '' }) {
-    const args = ['exec', '--json', '-s', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true'];
+    const args = ['exec', '--json', '-s', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', '-c', 'approval_policy="never"'];
     if (cwd) args.push('-C', cwd);
     for (const d of writableDirs) args.push('--add-dir', d);
     if (model) args.push('--model', model);

@@ -7,6 +7,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ### Added
 - `crew worker` checks subscription quota before taking a task or review and stops when 5% or less remains by default (`worker.quota_stop_percent`) (#197).
+- The Codex build worker includes an issue snapshot in its prompt and declines non-interactive escalation; GitHub writes still require existing authorization (partial #134).
 
 ### Changed
 - Unknown flags now return an error instead of being silently ignored. Remove unsupported flags from scripts. Use `crew <command> --help` or `-h` to see accepted arguments without running the command; `idea` and `ask` reject the literal text `help` (#179).

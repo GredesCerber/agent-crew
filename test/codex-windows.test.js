@@ -42,7 +42,7 @@ test('Codex npm entrypoint receives literal arguments and stdin, never executes 
   assert.equal(result.code, 0);
   const output = JSON.parse(readFileSync(log, 'utf8'));
   assert.equal(output.input, prompt);
-  assert.deepEqual(output.args, ['exec', '--json', '-s', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', '-C', cwd, '--add-dir', writable, '--model', model, '-']);
+  assert.deepEqual(output.args, ['exec', '--json', '-s', 'workspace-write', '-c', 'sandbox_workspace_write.network_access=true', '-c', 'approval_policy="never"', '-C', cwd, '--add-dir', writable, '--model', model, '-']);
 });
 
 test('An unsupported cmd shim is never used as a fallback', (t) => {
