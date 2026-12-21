@@ -239,7 +239,9 @@ Members never plan; only the captain runs `crew kickoff`.
 
 ### Solo: one person, one agent
 
-`crew init <dir> --solo` (or `crew up ... --solo`) keeps the useful part and drops the team machinery: no discovery gate, no second agent to review (`review.approvals: 0`), one host (Claude unless `--hosts`), no captain handover. CI checks, the protected-file and acceptance-test rules of crew-guard and the protected `main` stay; a PR merges once they are green, and `risk:high` still waits for you. Tasks are issues with Given/When/Then criteria (`crew task status <n> ready`) or a PRD with `crew kickoff`.
+`crew init <dir> --solo` (or `crew up ... --solo`) skips discovery and second-agent review (`review.approvals: 0`), uses one host (Claude unless you set `--hosts`) and disables captain handover. CI checks, crew-guard's protected-file and acceptance-test rules and protection for `main` stay in place. You merge after checks pass. Tasks are issues with Given/When/Then criteria (`crew task status <n> ready`) or a PRD with `crew kickoff`.
+
+With `review.approvals: 0`, `crew task next` and `crew merge-ready` leave low- and medium-risk PRs to you. Set `review.auto_merge: true` (default `false`) in `crew.config.json` to allow automatic merging after green checks. When reviews are required, `crew pr open` still requests auto-merge on protected `main` after checks and reviews pass. In solo mode, `risk:high` always waits for you.
 
 ## Concepts
 

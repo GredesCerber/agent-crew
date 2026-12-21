@@ -280,7 +280,7 @@ const next = {
       if (resumed) return resumed;
       const merge = q.find((x) => x.kind === 'merge' && !x.human);
       if (merge) {
-        return ok(`Merge the ready PR #${merge.number} ${merge.title} (${merge.risk}, review and checks are green)`, {
+        return ok(`Merge the ready PR #${merge.number} ${merge.title} (${merge.risk}, checks are green and review requirements are met)`, {
           artifacts: { kind: 'merge', pr: merge.number, risk: merge.risk },
           next_actions: [`gh pr merge ${merge.number} --merge --delete-branch${merge.sha ? ` --match-head-commit ${merge.sha}` : ''}`, 'crew task next'],
         });

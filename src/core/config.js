@@ -60,7 +60,8 @@ export const DEFAULT_CONFIG = {
   //   any other agent counts (so PRs do not hang).
   //   captain_rule_changes: true lets a PR that changes the protected files (this file, .github/, AGENTS.md, ...) pass
   //   when the captain's GitHub account opened it and another member's account approved it. Off unless set (#84).
-  review: { approvals: 1, approvals_high: 1, fallback_minutes: 30 },
+  //   auto_merge: true allows low/med PRs to merge without a required review.
+  review: { approvals: 1, approvals_high: 1, fallback_minutes: 30, auto_merge: false },
   event: null, // path to events/<name>.json when a hackathon is running
 };
 

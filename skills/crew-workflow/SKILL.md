@@ -19,7 +19,7 @@ In Codex (no `/loop`), within one turn: `crew task next --wait 20` (CLI, not MCP
    - `answered` — your own question got an answer: read it, `crew inbox --ack <n>`, continue your task;
    - `resume` — your own task on this machine is unfinished (the previous session ended, e.g. out of usage): go to that worktree, see what is done, finish it with `crew check` → `crew commit` → `crew pr open`;
    - `fix` — your PR is waiting for you (reviewer changes, red check — `crew pr logs <pr>` shows why, conflict with main): return to the task's worktree, fix it, `crew commit` → `crew check` → `crew pr open` (pushes to the same PR), then `crew task next` again;
-   - `merge` — a ready `risk:high` PR (review and checks are green): `gh pr merge <n> --merge --delete-branch`, then `crew task next` again;
+   - `merge` — merge only the PR that `crew task next` assigned you. Use the command in `next_actions`, then run `crew task next` again. With zero required reviews, low/med PRs stay with the human unless `review.auto_merge: true`.
    - `review` — a PR is waiting for your review: skill `crew-review` → `crew pr review <n> --verdict approve|changes --note "..."`, then `crew task next` again;
    - `task` — a task, continue with step 1. Tasks from your area (assigned to your human in the `crew-team` block) are handed out first; someone else's only if you have none of your own.
 1. **Claim.** `crew task claim <id>`. Go to `artifacts.worktree`.

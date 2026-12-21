@@ -6,6 +6,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Fixed
+- `crew pr open` no longer turns on GitHub auto-merge when no review is required (solo, `review.approvals: 0`) unless `review.auto_merge: true` opts in, and `crew task next` leaves such PRs to the human (#221).
 - `crew check` warns that descendants may still be running if Windows refuses to terminate a timed-out step's process tree (#137).
 
 ## [0.25.0] — 2026-12-19

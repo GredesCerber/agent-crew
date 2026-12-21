@@ -118,10 +118,16 @@ export function reviewPolicy(config = {}) {
     require: REVIEW_MODES.includes(r.require) ? r.require : multi ? 'other-vendor' : 'other-agent',
     approvals: Number.isInteger(r.approvals) && r.approvals >= 0 ? r.approvals : 1,
     approvals_high: Number.isInteger(r.approvals_high) && r.approvals_high >= 0 ? r.approvals_high : 1,
+    auto_merge: r.auto_merge === true,
     fallback_minutes: Number.isFinite(r.fallback_minutes) && r.fallback_minutes >= 0 ? r.fallback_minutes : 30,
     // #84: may the captain's own PR that changes the rules pass after a review from another account (#53)? Only true turns it on.
     captain_rule_changes: r.captain_rule_changes === true,
   };
+}
+
+/** Both GitHub auto-merge and queue consumers must leave these PRs to the human. */
+export function needsHumanMerge(risk, policy, solo) {
+  return risk === 'high' ? !!solo : policy.approvals === 0 && !policy.auto_merge;
 }
 
 /** Task number from the PR body (Closes/Fixes/Resolves #N). */
