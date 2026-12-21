@@ -82,13 +82,13 @@ A task is taken by the **executor** — the agent that ran `crew task claim`. It
 - Publishing anything outward (posts, messages, deploying to production) without an explicit human decision. <!-- rule: advice -->
 - Disabling or bypassing checks (`--no-verify`, skipping tests, `skip`) to go green. <!-- rule: enforced cmd:not_verified -->
 - `gh pr merge --admin`, setting statuses by hand, reviewing your own PR, editing other people's `crew:review` markers. <!-- rule: detected digest:gates -->
-- `gh pr merge` on your own initiative. You merge only a PR that `crew task next` handed out as `kind: merge` (review exists, `check` and `crew-guard` are green). If main is not protected (a private repo on a free plan), GitHub will not enforce this — you do. <!-- rule: detected digest:gates -->
+- `gh pr merge` on your own initiative. You merge only a PR that `crew task next` handed out as `kind: merge` (all required reviews are in, `check` and `crew-guard` are green). If main is not protected (a private repo on a free plan), GitHub will not enforce this — you do. <!-- rule: detected digest:gates -->
 
 ## Definition of Done
 - [ ] All acceptance criteria are covered by tests, tests are green (`crew check`). <!-- rule: enforced cmd:check_required -->
 - [ ] The contract is respected, the demo path (`tests/e2e/`) is not broken. <!-- rule: advice -->
 - [ ] The PR is opened via `crew pr open`, with what was done in the description. <!-- rule: detected guard:not_crew_pr -->
-- [ ] The review was done by **a different agent** (preferably of a different vendor: Claude's code is reviewed by Codex, and vice versa) per the skill `crew-review`, and the verdict was recorded with `crew pr review <n> --verdict approve`. The `crew-guard` status is green — after that the PR merges itself (`risk:high` is merged by the agent that `crew task next` hands `merge`). <!-- rule: enforced cmd:self_review -->
+- [ ] When required, **a different agent** (preferably of a different vendor) reviewed the PR per the skill `crew-review` and recorded the verdict with `crew pr review <n> --verdict approve`. The `crew-guard` status is green. With zero required reviews, the human merges low/med PRs unless `review.auto_merge: true`. In solo mode the human always merges `risk:high` PRs. <!-- rule: enforced cmd:self_review -->
 
 ## Test levels
 | What | Requirement |

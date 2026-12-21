@@ -5,7 +5,7 @@ import { ok, fail } from '../core/output.js';
 import { git, gh, ghJson, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { viewIssue, setStatus, labelValue } from '../core/issues.js';
-import { WAIVABLE, readPinVar, pinnedVersion, pinUnreadableNote, waiveMarker, taskOfBranch, authorAgent, reviewMarker, reviewPolicy, vendorOf, commitWriters, reviewCountsNow } from '../core/guard.js';
+import { WAIVABLE, readPinVar, pinnedVersion, pinUnreadableNote, waiveMarker, taskOfBranch, authorAgent, reviewMarker, reviewPolicy, needsHumanMerge, vendorOf, commitWriters, reviewCountsNow } from '../core/guard.js';
 import { checkLease, leaseLostError } from '../core/lease.js';
 import { isFullRun, SUBMITTABLE, checkLine, resolveBase, changedFiles, isNonCode } from './check.js';
 import { sameAgent } from '../core/session.js';
@@ -105,15 +105,21 @@ export function issueFromBranch(branch) {
 
 /**
  * Merge policy by task risk (continuous merge instead of integration windows).
- * low/med → GitHub auto-merge: the PR merges itself once the required checks and review pass.
+ * low/med → GitHub auto-merge after checks and required reviews. Merging without review requires explicit opt-in.
  * high → no auto-merge: the integrator merges manually and FIRST (this is the foundation: auth, data, demo path).
  * A regular merge (--merge), not squash: otherwise the Agent/Issue trailers are lost, and compliance depends on them.
  */
-export function mergePolicy(risk = 'med', { draft = false } = {}) {
+export function mergePolicy(risk = 'med', { draft = false, review = reviewPolicy(), solo = false } = {}) {
   const r = ['low', 'med', 'high'].includes(risk) ? risk : 'med';
-  if (draft) return { risk: r, auto: false, note: 'draft — auto-merge is not enabled' };
-  if (r === 'high') return { risk: r, auto: false, note: 'risk:high — the integrator merges manually, first' };
-  return { risk: r, auto: true, args: ['--auto', '--merge', '--delete-branch'], note: 'auto-merge after green checks and review' };
+  const need = r === 'high' ? review.approvals_high : review.approvals;
+  if (draft) return { risk: r, need, auto: false, note: 'draft — auto-merge is not enabled' };
+  if (needsHumanMerge(r, review, solo)) {
+    const reason = r === 'high' ? 'risk:high in solo' : 'no review required';
+    return { risk: r, need, auto: false, human: true, note: `${reason} — auto-merge not enabled; the human merges` };
+  }
+  if (r === 'high') return { risk: r, need, auto: false, note: 'risk:high — the integrator merges manually, first' };
+  const reviews = need ? ` and ${need} review${need === 1 ? '' : 's'}` : '';
+  return { risk: r, need, auto: true, args: ['--auto', '--merge', '--delete-branch'], note: `auto-merge after green checks${reviews}` };
 }
 
 /**
@@ -321,17 +327,21 @@ function openPr({ draft, summary, cwd }, deps = {}) {
   }
   const withHold = (p) => (holdAuto && p.auto ? { ...p, auto: false, note: `${outdated ? 'outdated crew' : 'conflicts with main'} — no auto-merge requested` } : p);
   const risk = labelValue(issue, 'risk') ?? 'med';
+  const rp = reviewPolicy(cfg);
+  const policyFor = (risk, isDraft = false) => withHold(mergePolicy(risk, { draft: isDraft, review: rp, solo: cfg.solo }));
   // GitHub auto-merge on a branch without protection merges the PR at once, skipping review and crew-guard: only enable it when main waits for both.
   const autoMerge = (target, policy) => {
+    const number = existing?.number ?? target.split('/').pop();
+    if (policy.human) return { merge: `${policy.note} (after their yes: crew pr merge ${number} --expected-head ${sha})`, warn: null };
     if (!policy.auto) return { merge: policy.note, warn: null };
     if (!mainProtected(root)) {
       const prot = protectionNote(visibilityOf(gh, root));
-      warnings.push(`do not merge yourself: crew task next hands out the merge (kind: merge) when review and crew-guard are green; for the human — ${prot.human}`);
-      return { merge: `main is not protected (${prot.why}) — auto-merge not enabled; the agent that crew task next hands the merge to will merge after review`, warn: true };
+      warnings.push(`do not merge yourself: crew task next hands out the merge (kind: merge) when checks and required reviews pass; for the human — ${prot.human}`);
+      return { merge: `main is not protected (${prot.why}) — auto-merge not enabled; the agent that crew task next hands the merge to will merge after checks and required reviews pass`, warn: true };
     }
     const r = gh(['pr', 'merge', String(target), ...policy.args], { cwd: root, allowFail: true });
     if (r.code !== 0) return { merge: `auto-merge did not enable: ${(r.stderr || r.stdout).split('\n')[0]}`, warn: true };
-    return { merge: policy.note, warn: null, enabled: true };
+    return { merge: policy.note, warn: null, enabled: true, disable: `gh pr merge ${number} --disable-auto` };
   };
 
   git(['push', '-u', 'origin', branch], { cwd: root });
@@ -351,6 +361,7 @@ function openPr({ draft, summary, cwd }, deps = {}) {
     const risks = new Set((existing.labels ?? []).map(l => l?.name ?? l));
     risks.add(`risk:${mergePolicy(risk).risk}`);
     const policyRisk = ['high', 'med', 'low'].find(level => risks.has(`risk:${level}`));
+    const policy = policyFor(policyRisk);
     const labelNote = Array.isArray(existing.labels)
       ? addPrLabels(existing.number, missingPrLabels(existing.labels, { risk: policyRisk, vendor }), (a) => gh(a, { cwd: root, allowFail: true }))
       : null;
@@ -361,22 +372,23 @@ function openPr({ draft, summary, cwd }, deps = {}) {
       const r = gh(['pr', 'ready', String(existing.number)], { cwd: root, allowFail: true });
       ready = r.code === 0;
       if (!ready) warnings.push(`PR #${existing.number} was not marked ready (${(r.stderr || r.stdout || 'gh pr ready failed').split('\n')[0]}): run crew pr open again`);
-      else am = autoMerge(existing.url, withHold(mergePolicy(policyRisk)));
+      else am = autoMerge(existing.url, policy);
     } else if (!isDraftNow && draft) {
       warnings.push(`PR #${existing.number} is not a draft: --draft was ignored and it stays ready (its receipt was required)`);
     }
     if (noSummary) warnings.push(SUMMARY_HINT);
     const merge = am?.merge;
     const verb = ready ? 'PR updated and marked ready' : 'PR updated';
-    return ok(`${verb}: ${existing.url} (commit ${sha.slice(0, 7)})${merge ? ` (${merge})` : ''}${problem ? ' — NOT verified: a draft' : ''} — a new review of this commit is needed${noSummary ? '; "What was done" is still empty' : ''}`, {
+    return ok(`${verb}: ${existing.url} (commit ${sha.slice(0, 7)})${merge ? ` (${merge})` : ''}${problem ? ' — NOT verified: a draft' : ''}${policy.need ? ' — a new review of this commit is needed' : ''}${noSummary ? '; "What was done" is still empty' : ''}`, {
       status: warnings.length || labelNote || am?.warn ? 'warning' : 'success',
-      artifacts: { pr: existing.url, issue: id, branch, updated: true, sha, stamped: restamp.code === 0, summary: !noSummary, risk_labeled: Array.isArray(existing.labels) ? !labelNote : null, pin_read: !pinNote, draft: staysDraft || (isDraftNow && !ready), verified: !problem, ready },
+      artifacts: { pr: existing.url, issue: id, branch, updated: true, sha, stamped: restamp.code === 0, summary: !noSummary, risk_labeled: Array.isArray(existing.labels) ? !labelNote : null, pin_read: !pinNote, draft: staysDraft || (isDraftNow && !ready), verified: !problem, ready, ...(ready ? { auto_merge: Boolean(am.enabled), reviews_needed: policy.need } : {}) },
       next_actions: [
         ...(labelNote ? [labelNote] : []),
         ...(pinNote ? [pinNote] : []),
         ...warnings,
         ...(staysDraft ? ['still a draft: crew check (green), then crew pr open without --draft marks it ready'] : []),
-        `reviewer: crew pr review ${existing.number} --verdict approve|changes (old approvals do not apply to the new commit)`,
+        ...(am?.enabled ? [am.disable] : []),
+        ...(policy.need ? [`reviewer: crew pr review ${existing.number} --verdict approve|changes (old approvals do not apply to the new commit)`] : []),
         'crew task next',
       ],
     });
@@ -412,14 +424,13 @@ function openPr({ draft, summary, cwd }, deps = {}) {
   const args = ['pr', 'create', '--head', branch, '--title', `${issue.title} (#${id})`, '--body', fullBody];
   if (draft) args.push('--draft');
   const url = gh(args, { cwd: root }).stdout.split('\n').pop();
-  const policy = withHold(mergePolicy(risk, { draft: Boolean(draft) }));
+  const policy = policyFor(risk, Boolean(draft));
   const labelNote = addPrLabels(url, missingPrLabels([], { risk: policy.risk, vendor }), (a) => gh(a, { cwd: root, allowFail: true }));
   setStatus(id, 'review', { from: ['claimed'] });
   const am = autoMerge(url, policy);
   const merge = am.merge;
   const mergeWarn = Boolean(am.warn);
-  const rp = reviewPolicy(cfg);
-  const need = policy.risk === 'high' ? rp.approvals_high : rp.approvals;
+  const need = policy.need;
   const who = rp.require === 'other-vendor' ? `an agent from another vendor (not ${vendor})` : `another agent (not ${agent})`;
   return ok(`PR opened: ${url} (${merge})${bullets ? '' : '; "What was done" is still empty'}${problem ? ' — NOT verified: a draft' : ''}`, {
     status: bullets && !labelNote && !warnings.length && !mergeWarn ? 'success' : 'warning',
@@ -430,7 +441,8 @@ function openPr({ draft, summary, cwd }, deps = {}) {
       ...warnings,
       ...(bullets ? [] : [SUMMARY_HINT]),
       ...(draft ? [problem ? 'a draft without a receipt: crew check (green), then crew pr open without --draft marks it ready' : 'a draft: crew pr open without --draft marks it ready'] : []),
-      `review: ${who}, approvals needed — ${need}${policy.risk === 'high' ? ' (one of them is a security review)' : ''}: skill crew-review → crew pr review <n> --verdict approve|changes`,
+      ...(am.enabled ? [am.disable] : []),
+      ...(need ? [`review: ${who}, approvals needed — ${need}${policy.risk === 'high' ? ' (one of them is a security review)' : ''}: skill crew-review → crew pr review <n> --verdict approve|changes`] : []),
       ...(noShots ? [`UI files changed (${ui.slice(0, 3).join(', ')}${ui.length > 3 ? ', …' : ''}) but there are no before/after screenshots: crew shots after --url <page>, crew commit, crew pr open (and next time crew shots before at the start of the task)`] : []),
       'crew task next',
     ],

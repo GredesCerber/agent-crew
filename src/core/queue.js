@@ -1,7 +1,7 @@
 // What an agent should do next (pure functions, no network): merge a ready PR, review, take a task.
 // Used by crew task next and crew status. Without it PRs hang without review
 // and the whole queue waits behind the skeleton.
-import { authorAgent, linkedIssue, reviewPolicy, reviewState, vendorOf, commitWriters, OUTSIDE_REVIEW } from './guard.js';
+import { authorAgent, linkedIssue, reviewPolicy, needsHumanMerge, reviewState, vendorOf, commitWriters, OUTSIDE_REVIEW } from './guard.js';
 import { labelValue, tierAllows } from './issues.js';
 import { sameAgent } from './session.js';
 import { gh as ghReal } from './exec.js';
@@ -119,8 +119,7 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
     if (rs.approvals.length >= need && !outside) {
       // risk:high is merged manually; low/med if GitHub auto-merge did not turn on (no autoMergeRequest).
       const manual = risk === 'high' || ('autoMergeRequest' in pr && !pr.autoMergeRequest);
-      // solo: nobody reviews, so a risk:high PR is the person's call: agents and merge-ready leave it alone (human: true)
-      const human = !!config.solo && risk === 'high';
+      const human = needsHumanMerge(risk, policy, config.solo);
       if (manual && checks.check === 'success' && checks.guard === 'success') out.push({ kind: 'merge', number: pr.number, title: pr.title, risk, ...flag, age, sha: pr.headRefOid, reviewable: false, ...(human ? { human } : {}) });
       // approved, checks still running (or auto-merge pending): nobody has to act, but humans should see it
       // need: 0 means no review was required at all, so the views must not call the PR approved (#112)
