@@ -1,16 +1,21 @@
 # Status
 
-Updated: 2026-12-19, Claude
+Updated: 2026-12-21, Claude
 
 ## Goal
 Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (ROADMAP "Next before 1.0"): every advertised host proven in a full loop ([#184](https://github.com/GredesCerber/agent-crew/issues/184)), a smaller command surface (ADR 0002, [#202](https://github.com/GredesCerber/agent-crew/issues/202)–[#208](https://github.com/GredesCerber/agent-crew/issues/208)) and a passed outside-team rehearsal (`docs/REHEARSAL.md`). No new features before 1.0 (see Decisions).
 
 ## In progress
-- A Codex orchestrator batch (GPT-6.2 Astra subagents, crew loop, the human merges) holds [#134](https://github.com/GredesCerber/agent-crew/issues/134), [#137](https://github.com/GredesCerber/agent-crew/issues/137) and [#183](https://github.com/GredesCerber/agent-crew/issues/183). PRs [#213](https://github.com/GredesCerber/agent-crew/pull/213) (#137) and [#214](https://github.com/GredesCerber/agent-crew/pull/214) (#183) are open and wait for review; #134 is still claimed with no PR.
+- A Codex orchestrator batch (GPT-6.2 Astra subagents, crew loop, the human merges) holds [#134](https://github.com/GredesCerber/agent-crew/issues/134) and [#183](https://github.com/GredesCerber/agent-crew/issues/183). PR [#214](https://github.com/GredesCerber/agent-crew/pull/214) (#183) waits for the fixes from its review; #134 is still claimed with no PR (new evidence from #184 is in its comments).
+- Bugs found by experiment 0003 (#184), not yet claimed: [#223](https://github.com/GredesCerber/agent-crew/issues/223) shell crew and the MCP server act as different agents (`lease_lost`), [#224](https://github.com/GredesCerber/agent-crew/issues/224) `crew up` does not prepare Codex and Antigravity for a headless loop, [#225](https://github.com/GredesCerber/agent-crew/issues/225) crew-guard promises auto-merge that is off, [#226](https://github.com/GredesCerber/agent-crew/issues/226) screenshot warning for non-UI files, [#227](https://github.com/GredesCerber/agent-crew/issues/227) small loop papercuts.
+- The sandbox repo `GredesCerber/crew-sandbox-184` (private) still exists; the human deletes it, then its trust entry in `~/.codex/config.toml` goes too.
 - [#178](https://github.com/GredesCerber/agent-crew/issues/178): draft PR [#190](https://github.com/GredesCerber/agent-crew/pull/190) wires this source checkout for Claude Code web (a SessionStart hook that runs `npm link`, a project `.mcp.json` that starts the MCP server from the checkout). The committed `.claude/settings.json` grants nothing and sets no `CREW_AGENT`. Stays draft until a real Claude Code web session shows its agent id in `crew doctor` and lists the crew MCP tools.
 - Draft PR [#106](https://github.com/GredesCerber/agent-crew/pull/106) for [#104](https://github.com/GredesCerber/agent-crew/issues/104): the Claude Code cloud-session report. Its three findings are already fixed (#108, #126, #127); the text still calls them open.
 
 ## Done recently
+- 2026-12-21 [#184](https://github.com/GredesCerber/agent-crew/issues/184): experiment 0003 (`docs/experiments/0003-hosts-full-loop.md`): the full loop with the smallest model of each host (Claude Haiku, Codex gpt-6-luna, Antigravity CLI hydrogen-low) in a sandbox repo; three tasks went claim → PR → cross-vendor review → merge. The loop holds; host setup and the shell/MCP identity split break it (#223, #224).
+- 2026-12-21 [#221](https://github.com/GredesCerber/agent-crew/issues/221): `crew pr open` no longer turns on auto-merge when no review is required unless `review.auto_merge: true`, and the queue leaves such PRs to the human. Reported by the employee-feedback session. PR [#222](https://github.com/GredesCerber/agent-crew/pull/222). Unreleased.
+- 2026-12-21 [#137](https://github.com/GredesCerber/agent-crew/issues/137): `crew check` warns when Windows refuses to kill a timed-out step's process tree. PR [#213](https://github.com/GredesCerber/agent-crew/pull/213). Unreleased.
 - 2026-12-19 0.25.0 released (npm `latest`, [GitHub Release](https://github.com/GredesCerber/agent-crew/releases/tag/v0.25.0)): everything below down to 0.24.0. PR [#218](https://github.com/GredesCerber/agent-crew/pull/218).
 - 2026-12-19 [#215](https://github.com/GredesCerber/agent-crew/issues/215): README.ru.md matches README.md again (redone from main; draft PR #174 closed as superseded). PR [#216](https://github.com/GredesCerber/agent-crew/pull/216).
 - 2026-12-19 [#211](https://github.com/GredesCerber/agent-crew/issues/211): the Codex quota reader treats `rate_limit_reached_type` as a reason, not a window name, raises only the busier window to 100%, reads only the `codex` limit, and an invalid `quota_stop_percent` turns the check off with a log line. Found by the post-merge advisor review of #197. PR [#212](https://github.com/GredesCerber/agent-crew/pull/212).
@@ -33,8 +38,8 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - 2026-12-19 - Usage limits are the worker's concern, not a separate tool - the quota reader moved into crew (#196, #197); the orchestration-router repository that held the first version is being archived.
 
 ## Next steps
-1. Review and merge the Codex batch's PRs #213 and #214 one at a time; #134 when its PR comes.
-2. [#184](https://github.com/GredesCerber/agent-crew/issues/184): prove a full task loop on Claude Code, Codex and Antigravity in a sandbox repo (needs live GitHub and agent runs).
+1. [#223](https://github.com/GredesCerber/agent-crew/issues/223) and [#224](https://github.com/GredesCerber/agent-crew/issues/224) before the rehearsal: a new team hits them on day one. Then #225–#227.
+2. Review PR #214 when Codex pushes its fixes; #134 when its PR comes. Release 0.26.0 after #221 and the #184 bugs land.
 3. [#202](https://github.com/GredesCerber/agent-crew/issues/202): group `crew help` (ready). [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
 4. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.
 5. Verify #178 in a real Claude Code web session, then decide PR #190; decide draft PR #106.
@@ -48,7 +53,7 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - Codex on Windows: shell `crew` cannot run inside the Codex sandbox (its sandbox user cannot execute global npm packages, and `gh` there may answer HTTP 401 even when it works on the host). crew works through the `crew_*` MCP tools, which Codex loads only for a trusted project. Codex records trust on the repository root. Never copy credentials into the sandbox. `codex exec` waits for stdin: pass `< /dev/null` in POSIX shells.
 - Delegating a task to `codex exec` from a Claude session works well this way: claim the task as `codex/<model>`, run `codex exec --sandbox workspace-write -C <worktree>` with a brief that forbids git, gh and crew commit/pr, then the Claude session reviews the diff and runs `crew check`, `crew commit` and `crew pr open`. The sandbox has no network.
 - Source checkout: there are no dependencies and no package lock, so `npm ci` exits with `EUSAGE`. Use `npm link` from the checkout. A globally installed `crew` from npm can lag behind main (it stamps its own version into PR bodies).
-- Antigravity's `agentapi new-conversation` starts an agent with no workspace that works in the caller's current folder: never run it from this repository.
+- Antigravity: drive it with the CLI `agy -p <prompt> --model <id> --mode auto --settings <file>` from the project folder. In print mode every command and MCP call needs an allow rule (`command(crew task)`, `mcp(crew_crew/crew_check)`); rules match the start of the line, so set `CREW_AGENT` in the environment, not as a prefix. `--output-format stream-json` shows what was denied. The older `agentapi new-conversation` starts an agent with no workspace that works in the caller's current folder: never run it from this repository.
 - A full `npm test` is heavy; run `crew check` for several branches one after another, not in parallel, or timing tests fail spuriously. Other projects' test runs on the same machine can exhaust memory (`gh` then fails with "cannot allocate memory").
 - Parallel PRs all add CHANGELOG lines: after each merge the next branch needs a rebase; merge them one at a time.
 - `crew pr merge` removes the merged task's worktree. An agent still working in that folder has to start its next task from a fresh claim.
