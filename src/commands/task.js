@@ -207,7 +207,7 @@ const next = {
           ...claimNextActions(u.id, u.path, toInstall).slice(0, 2 + toInstall.length),
           `crew task heartbeat ${u.id} — the lease may be close to expiring`,
           `see what is done: git -C ${JSON.stringify(u.path)} log --oneline origin/main..HEAD, and your last handoff in gh issue view ${u.id}`,
-          'finish the task: crew check → crew commit → crew pr open',
+          'finish the task: crew commit → crew check → crew pr open',
         ],
       });
     };
@@ -351,8 +351,8 @@ export function claimNextActions(id, worktree, deps = []) {
     `MCP: pass cwd: ${cwdJson} to every crew_check, crew_commit, crew_pr_open (otherwise they run in the project root, not on the task branch)`,
     `read the task: gh issue view ${id}`,
     'tests from the acceptance criteria first, then the implementation',
-    'crew check',
-    'crew commit -m "..." and crew pr open',
+    'crew commit -m "..."',
+    'crew check (green on the committed HEAD), then crew pr open',
   ];
 }
 

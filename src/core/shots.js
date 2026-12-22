@@ -12,9 +12,17 @@ const UI_RE = [
   /^web\//, /^design\//, /^app\//, /^frontend\//, /^ui\//,
   /\.(css|scss|sass|less|styl|html|htm|vue|svelte|tsx|jsx)$/i,
 ];
+/** #226: never a visual change on their own: package manifests and lockfiles. */
+const MANIFEST_RE = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|yarn\.lock|bun\.lockb?)$/i;
+/** #226: a .js/.ts module counts only when its folder or name (PascalCase: a component) says it renders or styles something. */
+const MODULE_RE = /\.[cm]?[jt]s$/i;
+const VISUAL_MODULE_RE = /(^|\/)(components?|pages|views|layouts?|styles?|themes?|public|static|assets)\/|(^|\/)(tailwind\.config|theme|styles|tokens)\.[cm]?[jt]s$|\.(component|styled|styles?|css)\.[cm]?[jt]s$/i;
+const COMPONENT_FILE_RE = /(^|\/)[A-Z][A-Za-z0-9]*\.[cm]?[jt]s$/;
 export const isUiFile = (p) => {
   const f = String(p).replace(/\\/g, '/');
-  return !/(^|\/)(tests?|__tests__|e2e)\//.test(f) && !/\.(test|spec)\.[jt]sx?$/.test(f) && UI_RE.some((re) => re.test(f));
+  if (/(^|\/)(tests?|__tests__|e2e)\//.test(f) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(f)) return false;
+  if (MANIFEST_RE.test(f) || (MODULE_RE.test(f) && !VISUAL_MODULE_RE.test(f) && !COMPONENT_FILE_RE.test(f))) return false;
+  return UI_RE.some((re) => re.test(f));
 };
 export const uiFiles = (files = []) => files.filter(isUiFile);
 

@@ -6,6 +6,14 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Fixed
+- `crew guard` says "auto-merge will merge the PR" only when auto-merge is enabled on the PR; otherwise it says who merges (#225).
+- `crew pr open` no longer asks for UI screenshots for package manifests, lockfiles, tests and plain JS/TS modules under `web/` (#226).
+- Docs and `next_actions` give the working loop order: `crew commit`, `crew check`, `crew pr open` (#227).
+- `crew commit` (`crew_commit`) accepts `message` as an alias of `m` (#227).
+- `crew init` creates `docs/STATUS.md` and `--force` keeps an existing one (#227).
+- `crew <group> --help` (for example `crew task --help`) lists the subcommands (#227).
+- The PRD approval hint no longer points to the `crew:prd-approval` issue before it exists (#227).
+- `--hosts` accepts a list that arrives as one space-separated value, which is what PowerShell and the npm shim make of an unquoted `claude,codex` (#227).
 - `crew pr open` no longer turns on GitHub auto-merge when no review is required (solo, `review.approvals: 0`) unless `review.auto_merge: true` opts in, and `crew task next` leaves such PRs to the human (#221).
 - `crew check` warns that descendants may still be running if Windows refuses to terminate a timed-out step's process tree (#137).
 
