@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commands, findCommand, parseArgs, validate, suggestCommand, commandHelp, wantsCommandHelp, flagName } from '../src/core/registry.js';
-import { CrewError, fail, render } from '../src/core/output.js';
+import { CrewError, ok, fail, render } from '../src/core/output.js';
 import { HARNESS_ROOT, identityProblem } from '../src/core/config.js';
 import { recordCommand } from '../src/core/metrics.js';
 
@@ -42,6 +42,18 @@ function printCommandHelp(cmd) {
   ].join('\n'));
 }
 
+/** #227: `crew task --help` lists the commands of the group. false when the words are not a group asking for help. */
+function printGroupHelp(typed) {
+  const group = typed.slice(0, -1).join(' ');
+  if (!group || !['--help', '-h'].includes(typed.at(-1))) return false;
+  const subcommands = commands.filter((c) => c.name.startsWith(`${group} `)).map(({ name, summary }) => ({ name, summary }));
+  if (!subcommands.length) return false;
+  const summary = `Commands of crew ${group} (crew ${group} <command> --help for one of them)`;
+  if (json) console.log(render(ok(summary, { artifacts: { group, subcommands } }), { json }));
+  else console.log([summary, '', ...subcommands.map((c) => `  crew ${c.name}  ${c.summary}`)].join('\n'));
+  return true;
+}
+
 const mcpCommand = { name: 'mcp', summary: 'Start the MCP server (for agents)' };
 
 async function main() {
@@ -50,6 +62,7 @@ async function main() {
     return console.log(JSON.parse(readFileSync(join(HARNESS_ROOT, 'package.json'), 'utf8')).version);
   }
   const cmd = words[0] === 'mcp' ? mcpCommand : findCommand(words);
+  if (!cmd && printGroupHelp(words)) return;
   if (!cmd) {
     const guess = suggestCommand(words);
     console.log(render(fail('unknown_command', `Unknown command: ${words.join(' ')}${guess ? `. Did you mean "crew ${guess}"?` : ''}`, {

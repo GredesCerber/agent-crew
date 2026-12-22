@@ -13,7 +13,7 @@ import { ok, warn, fail } from '../core/output.js';
 import { run } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
 import init from './init.js';
-import adapters, { loadAdapter } from './adapters.js';
+import adapters, { loadAdapter, splitHosts } from './adapters.js';
 import github, { DEFAULT_HARNESS, REPO_RE } from './github.js';
 import { mainProtected } from './pr.js';
 import { policyFrom } from './captain.js';
@@ -156,7 +156,7 @@ async function checkHosts(j, sh, hosts) {
 /** --hosts: only hosts crew has an adapter for (the names also reach a command line on Windows, so nothing else). */
 export function hostList(value = 'claude,codex') {
   const known = readdirSync(join(HARNESS_ROOT, 'adapters'));
-  const all = String(value ?? 'claude,codex').split(',').map((h) => h.trim()).filter(Boolean);
+  const all = splitHosts(value ?? 'claude,codex');
   return { hosts: all.filter((h) => known.includes(h)), bad: all.filter((h) => !known.includes(h)), known };
 }
 

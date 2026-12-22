@@ -18,9 +18,9 @@ No product code is written before the plan is approved: while `crew.config.json`
 2. `crew task claim <id>` — take it. Work **only** in the created worktree/branch. <!-- rule: enforced cmd:not_task_branch -->
 3. Read the task (`gh issue view <id>`), especially the **acceptance criteria**. <!-- rule: advice -->
 4. Tests for the acceptance criteria first, then the implementation. <!-- rule: detected guard:no_tests_changed -->
-5. `crew check` — until it is green. Only a full run counts: `crew check --only <step>` is for debugging. <!-- rule: enforced cmd:check_required -->
-6. `crew commit -m "feat: ..."` — a commit with trailers (do not use a bare `git commit`). Works only on the task's branch. <!-- rule: detected guard:agent_trailer -->
-7. `crew pr open` — submit the work. After review changes, `crew commit` and `crew pr open` again (a second PR is not created). Then `crew task next`. <!-- rule: detected guard:not_crew_pr -->
+5. `crew commit -m "feat: ..."` — a commit with trailers (do not use a bare `git commit`). Works only on the task's branch. <!-- rule: detected guard:agent_trailer -->
+6. `crew check` — until it is green on the committed HEAD (red: fix, `crew commit`, check again). Only a full run counts: `crew check --only <step>` is for debugging. <!-- rule: enforced cmd:check_required -->
+7. `crew pr open` — submit the work. After review changes, `crew commit`, `crew check` and `crew pr open` again (a second PR is not created). Then `crew task next`. <!-- rule: detected guard:not_crew_pr -->
 
 **Lease.** The task is yours while you are active: `crew check` and `crew commit` renew the lease themselves. If you think or wait for more than 30 minutes without them, run `crew task heartbeat <id>`. If a command returned `lease_lost`, the task was given to someone else: do not push your branch, leave a note in the issue about what you got done, and take a new task. <!-- rule: enforced cmd:lease_lost -->
 

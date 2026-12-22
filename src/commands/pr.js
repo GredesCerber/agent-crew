@@ -443,7 +443,7 @@ function openPr({ draft, summary, cwd }, deps = {}) {
       ...(draft ? [problem ? 'a draft without a receipt: crew check (green), then crew pr open without --draft marks it ready' : 'a draft: crew pr open without --draft marks it ready'] : []),
       ...(am.enabled ? [am.disable] : []),
       ...(need ? [`review: ${who}, approvals needed — ${need}${policy.risk === 'high' ? ' (one of them is a security review)' : ''}: skill crew-review → crew pr review <n> --verdict approve|changes`] : []),
-      ...(noShots ? [`UI files changed (${ui.slice(0, 3).join(', ')}${ui.length > 3 ? ', …' : ''}) but there are no before/after screenshots: crew shots after --url <page>, crew commit, crew pr open (and next time crew shots before at the start of the task)`] : []),
+      ...(noShots ? [`UI files changed (${ui.slice(0, 3).join(', ')}${ui.length > 3 ? ', …' : ''}) but there are no before/after screenshots: crew shots after --url <page>, crew commit, crew check, crew pr open (and next time crew shots before at the start of the task)`] : []),
       'crew task next',
     ],
   });

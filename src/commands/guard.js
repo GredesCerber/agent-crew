@@ -7,9 +7,9 @@ import { ok, warn, fail } from '../core/output.js';
 import { gh, ghJson, git, warm, dropWarm } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
 import { buildFiles } from './adapters.js';
-import { evaluateGuard, pinnedVersion, linkedIssue, taskOfBranch, taskMarkers, GUARD_CONTEXT, PENDING_DIR } from '../core/guard.js';
+import { evaluateGuard, reviewPolicy, needsHumanMerge, pinnedVersion, linkedIssue, taskOfBranch, taskMarkers, GUARD_CONTEXT, PENDING_DIR } from '../core/guard.js';
 
-const prViewArgs = (pr) => ['pr', 'view', String(pr), '--json', 'number,body,headRefOid,headRefName,baseRefOid,labels,createdAt,comments,state,author'];
+const prViewArgs = (pr) => ['pr', 'view', String(pr), '--json', 'number,body,headRefOid,headRefName,baseRefOid,labels,createdAt,comments,state,author,autoMergeRequest'];
 export const prFilesArgs = (pr) => ['api', '--paginate', `repos/{owner}/{repo}/pulls/${pr}/files`, '--jq', '.[] | {filename, status, previous_filename, additions, deletions, changes, patch}'];
 // login: the GitHub account of the commit's author (null when GitHub knows none); see #80 and reviewState
 export const prCommitsArgs = (pr) => ['api', '--paginate', `repos/{owner}/{repo}/pulls/${pr}/commits`, '--jq', '.[] | {sha, message: .commit.message, parents, login: .author.login}'];
@@ -82,6 +82,14 @@ export async function committedGenerated(root, config, build = buildFiles) {
   } catch (e) {
     return { files: [], unread: String(e?.message ?? e).split('\n')[0] || 'adapter build failed', fallback };
   }
+}
+
+/** #225: who merges a PR that passed. "auto-merge" only when GitHub really has it enabled on the PR. */
+function mergeNextAction({ risk, autoMergeRequest, config }) {
+  if (autoMergeRequest) return 'auto-merge will merge the PR itself';
+  if (needsHumanMerge(risk, reviewPolicy(config), config.solo)) return 'auto-merge is not enabled: the human merges';
+  if (risk === 'high') return 'integrator merges first: gh pr merge <n> --merge --delete-branch';
+  return 'auto-merge is not enabled: the PR waits for a merge: the human, or the agent `crew task next` hands kind: merge';
 }
 
 function runUrl() {
@@ -163,7 +171,7 @@ function decide({ pr, report, config, root, warmUp, generated }) {
   if (res.state === 'failure') {
     return fail('guard_failed', `PR #${pr}: ${res.problems.map((p) => p.message).join('; ')}`, {
       cause_hint: res.problems[0].message,
-      retry: res.problems.some((p) => p.rule === 'changes_requested') ? 'apply the reviewer changes, crew check, crew commit, git push' : 'remove the forbidden changes from the PR, crew commit, git push',
+      retry: res.problems.some((p) => p.rule === 'changes_requested') ? 'apply the reviewer changes, crew commit, crew check, git push' : 'remove the forbidden changes from the PR, crew commit, git push',
       stop_when: 'cannot be done without changing the rules or other people tests → crew task status <id> blocked --note "need a task that changes acceptance"',
       artifacts,
     });
@@ -177,6 +185,6 @@ function decide({ pr, report, config, root, warmUp, generated }) {
   return ok(`PR #${pr}: ${res.description}${exceptionNote}`, {
     status: res.advisories.length ? 'warning' : 'success',
     artifacts,
-    next_actions: [...advisoryActions, ...(risk === 'high' ? ['integrator merges first: gh pr merge <n> --merge --delete-branch'] : ['auto-merge will merge the PR itself'])],
+    next_actions: [...advisoryActions, mergeNextAction({ risk, autoMergeRequest: view.autoMergeRequest, config })],
   });
 }
