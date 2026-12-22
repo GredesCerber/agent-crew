@@ -12,6 +12,8 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - Draft PR [#106](https://github.com/GredesCerber/agent-crew/pull/106) for [#104](https://github.com/GredesCerber/agent-crew/issues/104): the Claude Code cloud-session report. Its three findings are already fixed (#108, #126, #127); the text still calls them open.
 
 ## Done recently
+- 2026-12-22 [#202](https://github.com/GredesCerber/agent-crew/issues/202): `crew help` shows the 12 daily names, `crew help advanced` the rest (`src/core/help.js`, ADR 0002 step 1). Unreleased.
+- 2026-12-22 [#237](https://github.com/GredesCerber/agent-crew/issues/237): each test file has a temp folder of its own and removes it; tests stay off npm.
 - 2026-12-22 0.26.0 released (npm `latest`, [GitHub Release](https://github.com/GredesCerber/agent-crew/releases/tag/v0.26.0)): everything below down to 0.25.0. PR [#235](https://github.com/GredesCerber/agent-crew/pull/235). Existing projects run `crew upgrade --apply`, then `crew adapters build`.
 - 2026-12-22 [#230](https://github.com/GredesCerber/agent-crew/issues/230): a review that may be the author's own under another name does not count (`src/core/reviewer.js`, one rule for `crew pr review`, crew-guard and the queue; people review with `--person`). 96 old PRs replayed, no result changed.
 - 2026-12-22 [#224](https://github.com/GredesCerber/agent-crew/issues/224): Codex and Antigravity without a window. The claim returns the task text, `crew adapters build` writes allow rules for `agy -p` (crew MCP tools only, used only with `--settings`), `crew doctor` shows Codex config lines that work. Checked live with the smallest Antigravity model.
@@ -47,7 +49,7 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 ## Next steps
 1. Bring the projects that use crew to 0.26.0, solo ones first: until then their `crew pr open` still turns on auto-merge (#221).
 2. Review PR #214 when Codex pushes its fixes; #134 when its PR comes.
-3. Small and ready: [#237](https://github.com/GredesCerber/agent-crew/issues/237) (tests leave their temp folders behind), [#202](https://github.com/GredesCerber/agent-crew/issues/202): group `crew help` (ready). [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
+3. [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
 4. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.
 5. Verify #178 in a real Claude Code web session, then decide PR #190; decide draft PR #106.
 

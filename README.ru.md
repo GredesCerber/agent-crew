@@ -303,6 +303,33 @@ bob: api
 
 ## Команды `crew`
 
+`crew help` показывает повседневные команды, `crew help advanced` — остальные (настройка, планирование, отчёты, автоматика), а `crew <команда> --help` — одну команду с её аргументами:
+
+```text
+Start
+  crew up      Set up a project, or join one, with one command
+  crew doctor  Check that this machine and project are ready
+
+Work
+  crew task    Take a task and see it through
+               next, claim, release, status, heartbeat, sweep, promote, cleanup, lint
+  crew check   Run the project's checks: linter, types, tests
+  crew commit  Commit the work of the task
+  crew pr      Submit, review and merge the work
+               open, review, waive, merge, logs
+  crew guard   See why a PR may or may not be merged
+
+Team
+  crew status  Who does what, and what is stuck
+  crew ask     Ask the owner of an area, or a person
+  crew inbox   Questions for you, and answers to yours
+  crew answer  Answer a question
+  crew idea    Record an idea outside your task for the captain
+               list, accept, reject
+```
+
+Основные команды подробнее:
+
 | Команда | Что делает |
 |---|---|
 | `crew task next [--area web] [--tier low] [--wait 20]` | следующее дело для вас: свой PR на правки, вопрос, на который надо ответить, или ответ на ваш, ваша незаконченная задача (`resume`), PR на мерж, ревью или свободная задача под вашу зону и уровень модели; с `--wait N` в простое опрашивает раз в минуту до N минут (цикл в чате для Codex) |
