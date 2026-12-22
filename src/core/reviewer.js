@@ -51,8 +51,9 @@ export function whoIs(id, names = vendorNames()) {
   const at = text.lastIndexOf('@');
   const dated = text.lastIndexOf('/', at) >= 0 && /@20\d{6}$/.test(text);
   const [name, machine] = at < 0 || dated ? [text, ''] : [text.slice(0, at), text.slice(at + 1)];
-  // vendor/model, and "claude (claude-haiku-5-5)" as some agents write themselves
-  const [, vendor = '', model = ''] = /^([^(/]*)[(/]*([^)]*)/.exec(name) ?? [];
+  // the first word is the vendor, the rest the model: vendor/model, or "vendor (model)" as some agents write themselves
+  const [vendor = '', ...rest] = name.split(/[\s/()]+/).filter(Boolean);
+  const model = rest.join('/');
   return {
     vendor: names.get(vendor) ?? vendor,
     known: names.has(vendor),

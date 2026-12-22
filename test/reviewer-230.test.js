@@ -33,6 +33,7 @@ const TABLE = [
   ['claude opus@pc', 'claude@pc', false, false, false],
   ['claude opus@20260101', 'claude/opus@20260101', false, false, false],
   ['claude/opus @pc', 'claude@pc', false, false, false],
+  ['claude (opus )@pc', 'claude/opus@pc', false, false, false],
   ['codex@123456', 'claude@123456', true, true, true],
   ['claude (claude-haiku-5-5)@pc', 'claude/opus@pc', false, true, true],
   ['codex@pc', 'human@pc', false, false, false],
@@ -188,6 +189,18 @@ test('any id reads the same before and after the marker', () => {
     const agent = /agent=(\S*) sha=/.exec(reviewMarker({ verdict: 'approve', agent: id, sha: SHA }))[1];
     assert.deepEqual(whoIs(agent), whoIs(id), JSON.stringify(id));
     if (id.trim()) assert.equal(mayBeAuthor(agent, id), true, JSON.stringify(id));
+  }
+});
+
+test('spaces, slashes and brackets between the words of a name make no second agent', () => {
+  const gaps = ['/', ' ', ' (', '( ', ' / ', '//', ') ', ' ( '];
+  let seed = 42;
+  const gap = () => gaps[(seed = (seed * 1103515245 + 12345) % 2147483648) % gaps.length];
+  for (const machine of ['pc', '123456', 'pc-w12']) {
+    for (let i = 0; i < 400; i++) {
+      const id = `claude${gap()}opus${gap()}5${['', ')', ' )', ' '][i % 4]}@${machine}`;
+      assert.deepEqual(whoIs(id), { vendor: 'claude', known: true, model: 'opus/5', machine }, id);
+    }
   }
 });
 
