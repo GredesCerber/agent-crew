@@ -30,9 +30,9 @@ crew init crew-tour --solo
     → gh repo create <you>/<name> --private --source . --push (or crew up for the whole setup)
 ```
 
-**One task, from start to finish.** You write an issue with acceptance criteria and tell your agent to work. These are the commands it runs. The output below is from a real run of crew 0.26.0 in a private test repo with several agents. Cuts are marked with `…`.
+**One task, from start to finish.** You write an issue with acceptance criteria, mark it ready (`crew task status 13 ready`) and tell your agent to work. These are the commands it runs. The output is from a real run of crew 0.26.0 in a test repo with several agents, shortened to the lines that matter.
 
-The agent takes the task. It gets a branch and a folder of its own, and nobody else can take the same task:
+The agent takes the task. While it works, nobody else can take the same one. It gets a branch and a folder of its own, and goes to that folder:
 
 ```text
 $ crew task claim 13
@@ -52,7 +52,7 @@ $ crew check
     → fix and run crew check again
 ```
 
-It writes the code, commits, and checks the commit. Only then does crew let it open a PR:
+It writes the code, commits, and checks the commit. Only then does crew let it open a PR that is ready for review:
 
 ```text
 $ crew commit -m "feat: greet a person by name (#13)"
@@ -60,7 +60,7 @@ $ crew commit -m "feat: greet a person by name (#13)"
 
 $ crew check
 ✔ All checks green (web-lint, web-test; …)
-  sha: 8a42661345bdacccf93eab1b5ef12cba347ef9e4
+  sha: 8a42661…
   verified: true
 
 $ crew pr open --summary "- hello(name) greets by name; hello() is unchanged"

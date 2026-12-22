@@ -6,7 +6,7 @@ Updated: 2026-12-23, Claude
 Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (ROADMAP "Next before 1.0"): every advertised host proven in a full loop ([#184](https://github.com/GredesCerber/agent-crew/issues/184)), a smaller command surface (ADR 0002, [#202](https://github.com/GredesCerber/agent-crew/issues/202)–[#208](https://github.com/GredesCerber/agent-crew/issues/208)) and a passed outside-team rehearsal (`docs/REHEARSAL.md`). No new features before 1.0 (see Decisions).
 
 ## In progress
-- [#134](https://github.com/GredesCerber/agent-crew/issues/134): taken over from Codex on 2026-12-23 (silent since 2026-12-19); its commit 27877b9 in the task branch is kept and continued.
+- [#134](https://github.com/GredesCerber/agent-crew/issues/134), taken over from Codex on 2026-12-23: the worker starts the crew MCP server for each Codex run itself, so project trust and `gh` in the sandbox no longer matter. Checked live with gpt-6-luna; its PR follows.
 - The sandbox repo `GredesCerber/crew-sandbox-184` (private) still exists; the human deletes it, then its trust entry in `~/.codex/config.toml` goes too.
 - [#178](https://github.com/GredesCerber/agent-crew/issues/178): draft PR [#190](https://github.com/GredesCerber/agent-crew/pull/190) wires this source checkout for Claude Code web (a SessionStart hook that runs `npm link`, a project `.mcp.json` that starts the MCP server from the checkout). The committed `.claude/settings.json` grants nothing and sets no `CREW_AGENT`. Stays draft until a real Claude Code web session shows its agent id in `crew doctor` and lists the crew MCP tools.
 - Draft PR [#106](https://github.com/GredesCerber/agent-crew/pull/106) for [#104](https://github.com/GredesCerber/agent-crew/issues/104): the Claude Code cloud-session report. Its three findings are already fixed (#108, #126, #127); the text still calls them open.
@@ -49,7 +49,7 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 
 ## Next steps
 1. Bring the projects that use crew to 0.26.0, solo ones first: until then their `crew pr open` still turns on auto-merge (#221).
-2. Finish [#134](https://github.com/GredesCerber/agent-crew/issues/134) (`crew worker --host codex`).
+2. [#241](https://github.com/GredesCerber/agent-crew/issues/241): PR diff and review notes over MCP, so Codex and Antigravity can review and fix where `gh` is blocked. Small: [#242](https://github.com/GredesCerber/agent-crew/issues/242) (the task text in the terminal output of a claim).
 3. [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
 4. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.
 5. Verify #178 in a real Claude Code web session, then decide PR #190; decide draft PR #106.
