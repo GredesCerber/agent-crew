@@ -71,7 +71,7 @@ function claimedFolder(id) {
 export function notOwner(id, owner, me, cmd, { folder = claimedFolder(id), ...deps } = {}) {
   const said = `#${id} is held by ${owner}, not you (${me})`;
   if (claimedUnderOtherName({ folder, owner, me, ...deps })) {
-    return fail('not_owner', said, { ...otherNameRecovery(id, folder, owner, me), next_actions: [`if #${id} is yours: ${cmd} in a terminal inside ${folder}`, 'if it is not: crew task next'] });
+    return fail('not_owner', said, { ...otherNameRecovery(id, folder, owner, me), next_actions: [`if #${id} is yours: ${cmd} in a terminal inside ${folder} (unset CREW_AGENT_ID if it is set there)`, 'if it is not: crew task next'] });
   }
   return fail('not_owner', said, {
     cause_hint: 'wrong task number, or CREW_AGENT differs from the one used at claim',

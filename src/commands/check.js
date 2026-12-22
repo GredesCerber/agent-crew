@@ -288,7 +288,7 @@ export default {
           ...leaseNote,
           ...staleLines,
           ...(uncovered.length ? [`changed code that no crew check step looks at (${uncoveredDirs.join(', ')}): a human adds a step for it to crew.config.json → check, e.g. { "name": "...", "run": "...", "cwd": "${uncoveredDirs[0]}" } (agents do not change that file). Reported now; it becomes a failure in a later release (#13)`] : []),
-          ...(outcome === 'deferred' ? ['the PR can be opened: CI (or crew tick on a machine with the tool) runs the deferred steps; do not merge before they pass'] : []),
+          ...(outcome === 'deferred' && !leaseNote.length ? ['the PR can be opened: CI (or crew tick on a machine with the tool) runs the deferred steps; do not merge before they pass'] : []),
           ...(!base && results.some((r) => r.skipped && /is missing$/.test(r.reason ?? '')) ? ['no base commit to compare with (no origin/main, no CREW_BASE_SHA): crew could not check that this change keeps every check step running; git fetch origin and run crew check again'] : []),
           ...(noTests.length ? [`no acceptance tests yet (${noTests.join(', ')}) — per AGENTS.md they are written in the task first commit`] : []),
           ...(partial ? ['crew check (full run)'] : leaseNote.length ? [] : dirty ? ['crew commit -m "..."', 'crew check (again, after the commit)', 'crew pr open'] : ['crew pr open']),

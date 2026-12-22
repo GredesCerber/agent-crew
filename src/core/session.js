@@ -197,9 +197,9 @@ export function claimedUnderOtherName({ folder, owner, me, pin = pinnedId, live 
 /** What to do about it, for the lease errors: the terminal inside the folder acts under the folder's name. */
 export const otherNameRecovery = (id, folder, owner, me) => ({
   cause_hint: `this task folder was claimed as ${owner}, and this call runs as ${me}: the crew MCP server has its own name from its config, whatever CREW_AGENT is in your terminal`,
-  retry: `if you claimed #${id} yourself: run crew in a terminal inside ${folder} (there it acts as ${owner}, unless CREW_AGENT_ID is set); do not claim the task again`,
+  retry: `if you claimed #${id} yourself: run crew in a terminal inside ${folder} (there it acts as ${owner}); do not claim the task again`,
   stop_when: `you did not claim #${id}: another agent works in this folder, leave it alone and run crew task next`,
-  next_actions: [`if #${id} is yours: cd ${JSON.stringify(folder)} in a terminal and repeat this crew command there, then go on with the task there`, 'if it is not: crew task next'],
+  next_actions: [`if #${id} is yours: cd ${JSON.stringify(folder)} in a terminal (unset CREW_AGENT_ID if it is set there: it would override the folder's name) and repeat this crew command there, then go on with the task there`, 'if it is not: crew task next'],
 });
 
 export function pinId(worktree, id) {

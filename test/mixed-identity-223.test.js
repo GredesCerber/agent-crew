@@ -43,7 +43,7 @@ test('crew check warns about it before commit refuses', async (t) => {
   actAs(t, ME);
   const r = await check.run({ cwd: dir }, { checkLease: () => ({ state: 'lost', owner: OWNER, heartbeat: false }) });
   assert.match(r.next_actions[0], /claimed as antigravity\/some-model@pc, and this call runs as gemini@pc/);
-  assert.match(r.next_actions[1], /in a terminal and repeat/);
+  assert.match(r.next_actions[1], /in a terminal \(unset CREW_AGENT_ID.*repeat this crew command/);
   assert.doesNotMatch(text(r), /crew task claim 5/);
   assert.ok(!r.next_actions.includes('crew pr open'), 'it would refuse here');
   writeFileSync(join(dir, 'crew.config.json'), JSON.stringify({ check: [{ name: 'red', run: 'node -e "process.exit(1)"' }] }));
@@ -88,7 +88,7 @@ test('task status / release name the folder too, and never suggest --force there
   const dir = folder(t);
   const r = notOwner(5, OWNER, ME, 'crew task status 5 blocked', { folder: dir });
   assert.equal(r.error.code, 'not_owner');
-  assert.match(r.next_actions[0], /crew task status 5 blocked in a terminal inside/);
+  assert.match(r.next_actions[0], /crew task status 5 blocked in a terminal inside .*unset CREW_AGENT_ID/);
   assert.doesNotMatch(text(r), /--force/);
   assert.match(text(notOwner(5, OWNER, ME, 'crew task status 5 blocked', { folder: null })), /--force/);
 });
