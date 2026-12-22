@@ -139,6 +139,7 @@ Task folders are in `<CREW_WORKTREES>/<project>` when that variable is set, else
 
 - This means "no prompts", not "isolated": `crew check` runs the project's own check commands outside Antigravity's sandbox, with your access. Use it only where you trust the tasks and the code.
 - Do not add `command(...)` rules. Antigravity compares only the start of the line: with `command(git --version)` allowed, `git --version; <anything>` runs too, outside the sandbox (checked with agy 1.6.1). Such a rule gives the agent your whole terminal.
+- An agent that cannot finish says so in its last message; `crew task status` is not in the list, because it can also change other agents' tasks. The task goes back to the queue when its lease ends.
 - Reviews and merges are left out on purpose. A person, or an agent that can ask, gives the verdict.
 
 A member **never plans**: no PRD, no `crew kickoff`. If the repo has no tasks yet, they wait for the captain.
