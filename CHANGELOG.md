@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- `crew help` shows the 12 daily names, grouped around the task loop, one short line each. `crew help advanced` shows the rest: setup, planning, reports, automation. No command is renamed or removed (ADR 0002, step 1, #202).
+
 ## [0.26.0] — 2026-12-22
 
 After installing it, run `crew upgrade --apply` in each project (it opens a PR with the new rules and skills), then `crew adapters build` for the local host files.

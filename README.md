@@ -303,6 +303,33 @@ It never merges, never changes branch protection, never installs anything on a m
 
 ## `crew` commands
 
+`crew help` shows the daily commands, `crew help advanced` the rest (setup, planning, reports, automation), and `crew <command> --help` one command with its arguments:
+
+```text
+Start
+  crew up      Set up a project, or join one, with one command
+  crew doctor  Check that this machine and project are ready
+
+Work
+  crew task    Take a task and see it through
+               next, claim, release, status, heartbeat, sweep, promote, cleanup, lint
+  crew check   Run the project's checks: linter, types, tests
+  crew commit  Commit the work of the task
+  crew pr      Submit, review and merge the work
+               open, review, waive, merge, logs
+  crew guard   See why a PR may or may not be merged
+
+Team
+  crew status  Who does what, and what is stuck
+  crew ask     Ask the owner of an area, or a person
+  crew inbox   Questions for you, and answers to yours
+  crew answer  Answer a question
+  crew idea    Record an idea outside your task for the captain
+               list, accept, reject
+```
+
+The most used ones in detail:
+
 | Command | What it does |
 |---|---|
 | `crew task next [--area web] [--tier low] [--wait 20]` | the next item for you: own PR to fix, a question to answer or an answer to read, your unfinished task (`resume`), a PR to merge, a review, or a free task for your area and model tier; with `--wait N` it polls once a minute for up to N minutes when idle (the in-chat loop for Codex) |
