@@ -635,4 +635,4 @@ export function waivedRules(comments = [], headSha = '') {
 export const waiveMarker = ({ rule, sha }) => `<!-- crew:waive rule=${rule} sha=${sha} -->`;
 
 /** Review marker text for a comment. */
-export const reviewMarker = ({ verdict, agent, sha, person = false }) => `<!-- crew:review verdict=${verdict} agent=${String(agent).replace(/\s+/g, '')} sha=${sha}${person ? ' via=person' : ''} -->`;
+export const reviewMarker = ({ verdict, agent, sha, person = false }) => `<!-- crew:review verdict=${verdict} agent=${String(agent).trim().replace(/\s+/g, '/')} sha=${sha}${person ? ' via=person' : ''} -->`;

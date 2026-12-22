@@ -44,14 +44,17 @@ export function vendorNames(dir = null) {
  */
 export function whoIs(id, names = vendorNames()) {
   const text = String(id ?? '').toLowerCase().replace(/#\d+$/, '');
-  // the last @ starts the machine: a model id may hold one of its own, with a date (claude-x@20260101)
-  const [, name, machine = ''] = /^(.*?)(?:@(?!\d{6,8}$)([^@]*))?$/s.exec(text);
+  // the last @ starts the machine, unless it belongs to a model id with a date (vendor/model@20260101)
+  const at = text.lastIndexOf('@');
+  const dated = text.lastIndexOf('/', at) >= 0 && /@20\d{6}$/.test(text);
+  const [name, machine] = at < 0 || dated ? [text, ''] : [text.slice(0, at), text.slice(at + 1)];
   // vendor/model, and "claude (claude-haiku-5-5)" as some agents write themselves
   const [, vendor = '', model = ''] = /^\s*([^\s(/]*)[\s(/]*([^)]*)/.exec(name) ?? [];
+  const named = model.trim().replace(/\s+/g, '/'); // as reviewMarker writes it
   return {
     vendor: names.get(vendor) ?? vendor,
     known: names.has(vendor),
-    model: model.trim() === 'default' ? '' : model.trim(),
+    model: named === 'default' ? '' : named,
     machine: machine.trim(),
   };
 }

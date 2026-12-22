@@ -197,10 +197,14 @@ export const prReview = {
     const body = [reviewMarker({ verdict, agent: me, sha, person }), `${head} (commit ${sha.slice(0, 7)})`, '', safeText(note ?? '')].join('\n').trim() + '\n';
     (deps.gh ?? gh)(['pr', 'comment', String(pr), '--body', body], { cwd: root });
     // counted_now: the same decision crew-guard makes (#4), every writer and the fallback included
-    const countsWith = (comments) => reviewCountsNow({ comments, headSha: sha, author, commits: view.commits ?? [], me, person, verdict, policy, prCreatedAt: view.createdAt, now: Date.now() });
-    const notCounted = !countsWith(view.comments ?? []);
+    const countsWith = (comments, login = null) => reviewCountsNow({ comments, headSha: sha, author, commits: view.commits ?? [], me, person, login, verdict, policy, prCreatedAt: view.createdAt, now: Date.now() });
+    const others = view.comments ?? [];
+    const alone = countsWith([]);
+    // an approval already there may be mine under another name, or another person's: the GitHub account tells
+    const myLogin = () => (deps.login ?? (() => gh(['api', 'user', '--jq', '.login'], { cwd: root, allowFail: true }).stdout?.trim() || null))();
+    const notCounted = !countsWith(others) && !(alone && countsWith(others, myLogin()));
     const why = !notCounted ? ''
-      : countsWith([]) ? ' (adds no approval: one already there may be yours under another name, unless it is from another GitHub account; the next one has to come from another agent)'
+      : alone ? ' (adds no approval: one already there may be yours under another name; the next one has to come from another agent)'
         : ` (not counted yet: ${notOtherVendor(me, writers)} — it counts only if no reviewer from another vendor appears within ${policy.fallback_minutes} min)`;
     const strange = whoIs(me).known ? [] : [`crew does not know the vendor in your name (${me}): check CREW_AGENT, it should start with your agent's vendor`];
     return ok(`Review of PR #${pr} recorded: ${verdict}${why}${expected === null ? ' (legacy call: no --expected-head; reviewed revision not independently established)' : ''}`, {

@@ -3,7 +3,7 @@
 // and what the person can do next, so the page itself stays a thin renderer.
 import { labelValue, parseMarkers, currentOwner, ownerActivityAt } from './issues.js';
 import { prChecks, prQueue, riskOfPr, prRiskOf } from './queue.js';
-import { linkedIssue, authorAgent, principalOf } from './guard.js';
+import { linkedIssue, authorAgent, commitWriters, principalOf } from './guard.js';
 import { QUESTION_LABEL, HUMAN_LABEL, questionMeta } from './questions.js';
 import { IDEA_LABEL, ideaMeta } from './ideas.js';
 import { handoverPolicy, explainPolicy } from './captain.js';
@@ -245,10 +245,10 @@ export function prsView(prs = [], { config = {}, now = Date.now() } = {}) {
     const c = prChecks(p);
     const reviews = new Map();
     // as crew-guard counts them: the author's own review is shown, but marked, because it does not count
-    const author = authorAgent(p.body);
+    const writers = [authorAgent(p.body), ...commitWriters(p.commits)].filter(Boolean);
     for (const m of parseMarkers(p.comments ?? [])) {
       const r = review(m, p.headRefOid ?? '');
-      if (r) reviews.set(principalOf(m.agent), { ...r, own: !!author && mayBeAuthor(m.agent, author, { person: r.person }) });
+      if (r) reviews.set(principalOf(m.agent), { ...r, own: writers.some((w) => mayBeAuthor(m.agent, w, { person: r.person })) });
     }
     return {
       number: p.number,

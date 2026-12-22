@@ -28,6 +28,10 @@ const TABLE = [
   ['claude/default@pc', 'claude/opus@pc', false, false, false],
   ['claude/opus', 'claude@pc', false, false, false],
   ['claude#2', 'claude/opus@pc', false, false, false],
+  ['claude/opus@123456', 'claude@123456', false, false, false],
+  ['claude@20260101', 'claude/opus@20260101', false, false, false],
+  ['claude opus@pc', 'claude@pc', false, false, false],
+  ['codex@123456', 'claude@123456', true, true, true],
   ['claude (claude-haiku-5-5)@pc', 'claude/opus@pc', false, true, true],
   ['codex@pc', 'human@pc', false, false, false],
   ['claude@pc', 'claude@pc#2', false, false, false],
@@ -95,6 +99,8 @@ test('a person who says so may review an agent\'s PR on the same machine, but no
   assert.deepEqual([run('codex@pc', false).posted, run('codex@pc', true, { person: false }).posted], [[], []]);
   const board = prsView([{ number: 7, title: 't', body: '**Agent:** `codex@pc`', headRefOid: SHA, comments: [{ ...said('human@pc'), body: posted[0] }], createdAt: ago(1), labels: [], statusCheckRollup: [], commits: [] }], { config: TWO });
   assert.equal(board[0].reviews[0].own, false, 'the board shows it as a real review');
+  const viaCommit = prsView([{ number: 8, title: 't', body: '**Agent:** `codex@pc`', headRefOid: SHA, comments: [said('claude@pc')], createdAt: ago(1), labels: [], statusCheckRollup: [], commits: [{ messageHeadline: 'x', messageBody: 'Agent: claude/opus@pc' }] }], { config: TWO });
+  assert.equal(viaCommit[0].reviews[0].own, true, 'a writer named only in a commit, as crew-guard sees it');
   assert.equal(run('human@pc', true).r.error.code, 'self_review');
 });
 
@@ -133,8 +139,10 @@ test('two approvals need two agents', () => {
 
 test('a second approval that adds nothing says so, in crew pr review and in the queue', () => {
   const pr = { number: 7, title: 't', state: 'OPEN', body: '**Agent:** `codex@pc`', headRefOid: SHA, commits: [], comments: [said('claude/opus@pc')], createdAt: ago(1), author: { login: 'dev' }, labels: [{ name: 'risk:med' }], statusCheckRollup: [] };
-  const r = prReview.run({ pr: 7, verdict: 'approve', expected_head: SHA }, { agentId: () => 'claude@pc', tty: () => false, loadConfig: () => ({ config: TWO, root: '.' }), ghJson: () => pr, gh: () => {} });
+  const r = prReview.run({ pr: 7, verdict: 'approve', expected_head: SHA }, { agentId: () => 'claude@pc', tty: () => false, login: () => 'dev', loadConfig: () => ({ config: TWO, root: '.' }), ghJson: () => pr, gh: () => {} });
   assert.match(r.summary, /adds no approval/);
+  const petya = prReview.run({ pr: 7, verdict: 'approve', expected_head: SHA }, { agentId: () => 'claude@pc', tty: () => false, login: () => 'petya', loadConfig: () => ({ config: TWO, root: '.' }), ghJson: () => pr, gh: () => {} });
+  assert.equal(petya.artifacts.counted_now, true, 'as crew-guard will count it');
   assert.doesNotMatch(r.summary, /same vendor as a writer/);
   const q = (me) => prQueue([pr], { me, login: 'dev', config: { ...TWO, review: { approvals: 2 } } })[0];
   assert.match(q('claude@pc').why_not, /may be yours under another name/);
@@ -162,6 +170,11 @@ test('a name with a space survives the marker', () => {
   const state = reviewState([said('claude (claude-haiku-5-5)@pc')], { headSha: SHA, author: 'codex@pc', policy: reviewPolicy(TWO), prCreatedAt: ago(1) });
   assert.equal(state.approvals.length, 1);
   assert.equal(mayBeAuthor(state.approvals[0], 'claude (claude-haiku-5-5)@pc'), true);
+  for (const id of ['claude opus@pc', 'claude (haiku 5)@pc', ' claude (x)@pc', 'claude/opus@pc']) {
+    const agent = /agent=(\S+) sha=/.exec(reviewMarker({ verdict: 'approve', agent: id, sha: SHA }))[1];
+    assert.deepEqual(whoIs(agent), whoIs(id), id);
+  }
+  assert.equal(distinctReviewers([{ agent: 'claude/opus@pc', login: 'dev' }, { agent: 'claude@pc', login: 'dev' }]).length, 1);
 });
 
 test('Codex keeps its name where it reads no project config', () => {
