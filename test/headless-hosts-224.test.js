@@ -21,7 +21,7 @@ test('Antigravity rules: crew tools one by one, no terminal rules, no verdicts o
   assert.deepEqual(allow, HEADLESS_TOOLS.map((t) => `mcp(crew_crew/${t})`));
   for (const c of agentCommands.filter((x) => HEADLESS_TOOLS.includes(toolName(x)))) assert.ok(!(c.args ?? []).some((a) => a.name === 'force'), `${c.name} takes force`);
   assert.ok(allow.every((r) => /^mcp\(crew_crew\/crew_[a-z_]+\)$/.test(r)), 'no command(...), no wildcard, no paths');
-  for (const t of ['crew_pr_review', 'crew_kickoff', 'crew_captain', 'crew_captain_handoff', 'crew_idea_accept', 'crew_guard', 'crew_task_status', 'crew_task_release', 'crew_answer']) assert.ok(!HEADLESS_TOOLS.includes(t), t);
+  for (const t of ['crew_pr_review', 'crew_kickoff', 'crew_captain', 'crew_captain_handoff', 'crew_idea_accept', 'crew_guard', 'crew_task_status', 'crew_task_release', 'crew_answer', 'crew_inbox']) assert.ok(!HEADLESS_TOOLS.includes(t), t);
   assert.equal(file.content, gen('linux', '/srv/p').find((f) => f.path === HEADLESS_FILE).content);
   assert.deepEqual(ignoreEntries([file]), ['.agents/plugins/crew/'], 'existing projects already ignore it');
 });

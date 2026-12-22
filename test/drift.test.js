@@ -549,7 +549,7 @@ test('Codex and Antigravity get no hook in this pilot: what they generate is byt
   // (antigravity: #155 reworded the terminal-identity rule, #224 added headless-settings.json; codex: #223 forwards CREW_WORKTREES)
   const BEFORE = {
     codex: { linux: '8d4f009e182c117b85ba91357e26c5eb6805403dee8a51188bfc51f75ae634da', win32: '1c8f2bc6078b3f741d618828273a7e4e8f9dbaffb7300fab34e38323fdd29e86' },
-    antigravity: { linux: 'a4aec99d83f40bcc02ec591e59298f8d5fd4c957e716e74e8c1ccffb9de20f82', win32: '4a7bf1c1607e47a30c37d89e179ea313b762ebf47807f495c8eb62fe7ec0c4d9' },
+    antigravity: { linux: 'f9e0ea27f424eed78af3d0390e6c57fdb324d23ded421e02b168c025c273ab8d', win32: '343e5fc8c57dd1f6330732844e48cd91763513b019038687422e2dfdfb8c9c4f' },
   };
   for (const [name, adapter] of [['codex', codex], ['antigravity', antigravity]]) {
     for (const platform of ['linux', 'win32']) {

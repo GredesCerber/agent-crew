@@ -11,12 +11,12 @@ const IDENTITY = 'gemini'; // the vendor of the model behind Antigravity by defa
  * #224: allow rules for a run with nobody to click Allow (agy -p denies every tool without a rule). The file does
  * nothing until a person passes it: agy --settings <file>. Only the crew tools an agent needs for its own task, one
  * by one, so a new command never joins by itself; no verdicts, merges, captain commands, nor task status,
- * release and answer: they can also change other agents' work (status and release take force).
+ * release, answer and inbox: they can also change other agents' tasks and questions.
  * No command(...) rules: agy matches the start of the line and runs whatever is chained after it, outside its sandbox.
  */
 export const HEADLESS_FILE = '.agents/plugins/crew/headless-settings.json';
 export const HEADLESS_TOOLS = [
-  'task_next', 'task_claim', 'task_heartbeat', 'status', 'check', 'commit', 'pr_open', 'pr_logs', 'ask', 'inbox',
+  'task_next', 'task_claim', 'task_heartbeat', 'status', 'check', 'commit', 'pr_open', 'pr_logs', 'ask',
 ].map((t) => `crew_${t}`);
 
 const mcpEntry = (srv, platform) => {
