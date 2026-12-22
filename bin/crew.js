@@ -3,29 +3,16 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { commands, findCommand, parseArgs, validate, suggestCommand, commandHelp, wantsCommandHelp, flagName } from '../src/core/registry.js';
-import { CrewError, fail, render } from '../src/core/output.js';
+import { CrewError, ok, fail, render } from '../src/core/output.js';
 import { HARNESS_ROOT, identityProblem } from '../src/core/config.js';
 import { recordCommand } from '../src/core/metrics.js';
+import { helpText } from '../src/core/help.js';
 
 const argv = process.argv.slice(2);
 // Every command that writes under the agent's name must know exactly which session is calling; these do not.
 const NO_IDENTITY = new Set(['status', 'idea list', 'captain', 'discover status', 'doctor', 'board', 'digest', 'pr logs', 'task lint', 'metrics', 'eval', 'labels sync', 'github setup', 'init', 'up', 'adapters build', 'upgrade', 'guard', 'merge-ready', 'pr merge', 'task sweep', 'task promote', 'task cleanup', 'worker', 'compliance check', 'compliance disclosure', 'shots', 'drift']);
 const json = argv.includes('--json') || process.env.CREW_JSON === '1' || !process.stdout.isTTY;
 const words = argv.filter((a) => a !== '--json');
-
-function help() {
-  const width = Math.max(...commands.map((c) => c.name.length));
-  return [
-    'crew: control panel for an agent team (Claude Code, Codex, ...)',
-    '',
-    'Commands:',
-    ...commands.map((c) => `  crew ${c.name.padEnd(width)}  ${c.summary}`),
-    `  crew ${'mcp'.padEnd(width)}  Start the MCP server (for agents)`,
-    '',
-    'Flags: --json (machine output; enabled automatically when output is not a terminal)',
-    'Environment: CREW_AGENT=claude/opus: who is working (recorded in commits and tasks)',
-  ].join('\n');
-}
 
 function printCommandHelp(cmd) {
   const result = commandHelp(cmd);
@@ -42,14 +29,29 @@ function printCommandHelp(cmd) {
   ].join('\n'));
 }
 
+/** #227: `crew task --help` lists the commands of the group. false when the words are not a group asking for help. */
+function printGroupHelp(typed) {
+  const group = typed.slice(0, -1).join(' ');
+  if (!group || !['--help', '-h'].includes(typed.at(-1))) return false;
+  const subcommands = commands.filter((c) => c.name.startsWith(`${group} `)).map(({ name, summary }) => ({ name, summary }));
+  if (!subcommands.length) return false;
+  const summary = `Commands of crew ${group} (crew ${group} <command> --help for one of them)`;
+  if (json) console.log(render(ok(summary, { artifacts: { group, subcommands } }), { json }));
+  else console.log([summary, '', ...subcommands.map((c) => `  crew ${c.name}  ${c.summary}`)].join('\n'));
+  return true;
+}
+
 const mcpCommand = { name: 'mcp', summary: 'Start the MCP server (for agents)' };
+/** Is this a call for the list of commands? crew, crew help, crew --help; with "advanced" the second list. */
+const wantsHelp = !words.length || ['help', '--help', '-h'].includes(words[0]);
 
 async function main() {
-  if (!words.length || ['help', '--help', '-h'].includes(words[0])) return console.log(help());
+  if (wantsHelp) return console.log(helpText([...commands, mcpCommand], { advanced: words[1] === 'advanced' }));
   if (['--version', '-v', 'version'].includes(words[0])) {
     return console.log(JSON.parse(readFileSync(join(HARNESS_ROOT, 'package.json'), 'utf8')).version);
   }
   const cmd = words[0] === 'mcp' ? mcpCommand : findCommand(words);
+  if (!cmd && printGroupHelp(words)) return;
   if (!cmd) {
     const guess = suggestCommand(words);
     console.log(render(fail('unknown_command', `Unknown command: ${words.join(' ')}${guess ? `. Did you mean "crew ${guess}"?` : ''}`, {

@@ -17,8 +17,17 @@ export default {
   name: 'commit',
   summary: 'Commit everything with Agent/Issue trailers (task branch only, no secrets)',
   usesCwd: true,
-  args: [{ name: 'm', type: 'string', required: true, description: 'commit message (Conventional Commits: feat: ..., fix: ...)' }],
-  run({ m, cwd }, deps = {}) {
+  // m is required, or its alias message (#227): checked in validateArgs, so that an MCP client does not insist on m
+  args: [
+    { name: 'm', type: 'string', description: 'commit message, required (Conventional Commits: feat: ..., fix: ...)' },
+    { name: 'message', type: 'string', description: 'alias of m' },
+  ],
+  validateArgs({ m, message }) {
+    if (m && message && m !== message) return 'give the commit message as m or message, not both';
+    return m || message ? null : 'missing argument: m (the commit message; alias: message)';
+  },
+  run({ m: short, message, cwd }, deps = {}) {
+    const m = short || message;
     const { root } = loadConfig(cwd);
     const branch = currentBranch(root);
     const id = issueFromBranch(branch);
@@ -31,7 +40,7 @@ export default {
     }
     const me = agentId();
     const lease = (deps.checkLease ?? checkLease)({ id, me });
-    if (lease.state === 'lost') return leaseLostError(fail, id, lease, me);
+    if (lease.state === 'lost') return leaseLostError(fail, id, lease, me, { folder: root });
 
     git(['add', '-A'], { cwd: root });
     // .crew/ is gitignored (local state), but before/after screenshots belong to the PR (crew shots).

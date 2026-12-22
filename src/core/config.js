@@ -60,7 +60,8 @@ export const DEFAULT_CONFIG = {
   //   any other agent counts (so PRs do not hang).
   //   captain_rule_changes: true lets a PR that changes the protected files (this file, .github/, AGENTS.md, ...) pass
   //   when the captain's GitHub account opened it and another member's account approved it. Off unless set (#84).
-  review: { approvals: 1, approvals_high: 1, fallback_minutes: 30 },
+  //   auto_merge: true allows low/med PRs to merge without a required review.
+  review: { approvals: 1, approvals_high: 1, fallback_minutes: 30, auto_merge: false },
   event: null, // path to events/<name>.json when a hackathon is running
 };
 
@@ -134,9 +135,10 @@ export function agentId(env = process.env) {
 export function baseAgentId(env = process.env) {
   // A shell inside Claude Code (CLAUDECODE=1, also in cloud sessions) is the Claude agent, not a person, even where
   // no crew config set CREW_AGENT (a cloud session that only has the repo). The same for the terminal of Antigravity's
-  // agent (ANTIGRAVITY_AGENT=1, #155): its name there is the adapter's, gemini.
+  // agent (ANTIGRAVITY_AGENT=1, #155): its name there is the adapter's, gemini. Codex sets CODEX_THREAD_ID for every
+  // command it runs, also in a project whose .codex/config.toml it does not read (#230).
   const raw = env.CREW_AGENT || (env.CLAUDE_CODE_REMOTE === 'true' || env.CLAUDECODE === '1' ? 'claude'
-    : env.ANTIGRAVITY_AGENT === '1' ? 'gemini' : 'human');
+    : env.ANTIGRAVITY_AGENT === '1' ? 'gemini' : env.CODEX_THREAD_ID ? 'codex' : 'human');
   return raw.includes('@') ? raw : `${raw}@${machineName(env)}`;
 }
 

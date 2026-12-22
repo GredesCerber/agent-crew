@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import { ok, fail } from '../core/output.js';
 import { git } from '../core/exec.js';
 import { HARNESS_ROOT, DEFAULT_CONFIG, isHarnessSource, harnessRepoRefusal } from '../core/config.js';
-import { buildFiles, ignoreEntries } from './adapters.js';
+import { buildFiles, ignoreEntries, splitHosts } from './adapters.js';
 
 export const STACKS_DIR = join(HARNESS_ROOT, 'templates', 'stacks');
 
@@ -38,7 +38,9 @@ export default {
     // An existing README.md is the user's own: --force refreshes crew files, not their project description.
     const templateReadme = join(HARNESS_ROOT, 'templates', 'product', 'README.md');
     const keepReadme = existsSync(join(root, 'README.md'));
-    cpSync(join(HARNESS_ROOT, 'templates', 'product'), root, { recursive: true, force: true, filter: (src) => !(keepReadme && resolve(src) === resolve(templateReadme)) });
+    // docs/STATUS.md is the team's own notes once it exists (#227)
+    const own = ['README.md', join('docs', 'STATUS.md')].filter((p) => existsSync(join(root, p))).map((p) => resolve(HARNESS_ROOT, 'templates', 'product', p));
+    cpSync(join(HARNESS_ROOT, 'templates', 'product'), root, { recursive: true, force: true, filter: (src) => !own.includes(resolve(src)) });
     if (keepReadme) {
       // keep their text, add only the newcomer line (once) under the first heading
       const own = readFileSync(join(root, 'README.md'), 'utf8');
@@ -60,7 +62,7 @@ export default {
       areas: preset.areas ?? DEFAULT_CONFIG.areas,
       check: preset.check ?? [],
       scaffold: preset.scaffold ?? [],
-      hosts: hosts ? hosts.split(',').map((h) => h.trim()) : solo ? ['claude'] : DEFAULT_CONFIG.hosts,
+      hosts: hosts ? splitHosts(hosts) : solo ? ['claude'] : DEFAULT_CONFIG.hosts,
       // a new team project researches first: no product code until the plan (crew kickoff --apply switches to build).
       // Solo: one person decides alone, so no discovery gate and no second agent to review: CI checks and the
       // protected-file rules stay, a PR merges when they are green; risk:high still waits for the person to merge.

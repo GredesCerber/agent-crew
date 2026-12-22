@@ -17,6 +17,7 @@ description: Review another agent's PR (preferably from a different vendor) agai
 4. Check that every acceptance criterion is covered by a test in `tests/acceptance/` and that the test is not fitted to the code.
 5. Do not discuss style and formatting - `crew check` does that.
 6. Result: `crew pr review <n> --expected-head <reviewed-sha> --verdict approve --note "<verdicts per item>"` or `crew pr review <n> --expected-head <reviewed-sha> --verdict changes --note "<specific changes>"`.
+   `self_review` means the author may be you under another name (`claude` and `claude/opus` on one machine): leave the PR to someone else, never change your name to get past it, and never pass `--person`: it is for people.
    Only this counts (a marker on the current commit -> `crew-guard` status). A new push to the PR requires a new review.
 
 If ECC is available: `orch-review`, `silent-failure-hunter`, `security-reviewer` (for `risk:high`).

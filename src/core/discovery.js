@@ -180,7 +180,7 @@ export function researchBody(item, phase = 'discovery') {
   const build = phase === 'build';
   return [
     `## Question\n${item.question}`,
-    `## Deliverable\nA document at \`${item.output}\`, through a normal PR (\`crew check\` → \`crew commit\` → \`crew pr open\`). ${build
+    `## Deliverable\nA document at \`${item.output}\`, through a normal PR (\`crew commit\` → \`crew check\` → \`crew pr open\`). ${build
       ? 'This is follow-up research: the project is in the build phase and the rest of the team keeps building; only tasks that explicitly wait for this one are held. The PR holds the research document only, no product code.'
       : 'No product code: this is the discovery phase.'}`,
     `## Time budget\n${item.budget_hours} h. Running over? Write down what you found so far and what is left, open the PR, and say so; the digest shows research over budget.`,

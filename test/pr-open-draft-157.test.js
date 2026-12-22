@@ -16,7 +16,7 @@ const CFG = { check: [{ name: 'test', run: 'x' }], review: { approvals: 1 } };
 const BODY = ['Closes #7', '', '**Agent:** `claude/opus@pc`', '<!-- crew:pr version=0.1.0 -->', '', '## What was done', '- x', '', '## Checks', '- [ ] crew check on aaaaaaa: not verified (crew check has not been run yet)', '', '## Review checklist', '- [ ] a'].join('\n');
 
 /** A fake world: a temp root with an optional receipt, scripted git/gh, and a log of every call. */
-function world({ receipt = RECEIPT, existing = null, lookup, mergeError, risk = 'med', dirty = false, conflicts = [], pin = null, protectedMain = true, visibility = 'PRIVATE' } = {}) {
+function world({ receipt = RECEIPT, existing = null, lookup, mergeError, risk = 'med', dirty = false, conflicts = [], pin = null, protectedMain = true, visibility = 'PRIVATE', config = CFG } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'crew-157-'));
   if (receipt) { mkdirSync(join(root, '.crew')); writeFileSync(join(root, '.crew', 'last-check.json'), JSON.stringify(receipt)); }
   const calls = [];
@@ -38,7 +38,7 @@ function world({ receipt = RECEIPT, existing = null, lookup, mergeError, risk = 
     return { code: 0, stdout: '', stderr: '' };
   };
   const deps = {
-    loadConfig: () => ({ config: CFG, root }),
+    loadConfig: () => ({ config, root }),
     git, gh,
     currentBranch: () => 'crew/7-thing',
     viewIssue: () => ({ title: 'Thing', labels: [{ name: `risk:${risk}` }] }),
@@ -74,6 +74,38 @@ test('#170: a failed or unreadable branch lookup cannot authorize an unchecked d
 });
 
 const open = { url: 'u', state: 'OPEN', number: 9, body: BODY, labels: [], isDraft: false };
+
+for (const existing of [null, { ...open, isDraft: true }]) {
+  const path = existing ? 'draft to ready' : 'new PR';
+  test(`#221: ${path} with no required review waits for the human by default`, (t) => {
+    const w = world({ existing, config: { ...CFG, solo: true, review: { approvals: 0 } } });
+    t.after(w.done);
+    const r = run(w);
+    assert.equal(r.status, 'success', actions(r));
+    assert.ok(!w.has('pr', 'merge'));
+    assert.equal(r.artifacts.auto_merge, false);
+    assert.ok(r.summary.includes(`no review required — auto-merge not enabled; the human merges (after their yes: crew pr merge 9 --expected-head ${SHA})`));
+    assert.doesNotMatch(r.summary + actions(r), /new review|crew pr review|--disable-auto/);
+  });
+
+  test(`#221: ${path} reports the actual auto-merge gate and how to disable it`, (t) => {
+    for (const [review, gate] of [
+      [{ approvals: 0, auto_merge: true }, 'green checks'],
+      [{ approvals: 1 }, 'green checks and 1 review'],
+      [{ approvals: 2 }, 'green checks and 2 reviews'],
+    ]) {
+      const w = world({ existing, risk: 'low', config: { ...CFG, review } });
+      t.after(w.done);
+      const r = run(w);
+      assert.equal(r.status, 'success', actions(r));
+      assert.ok(w.has('pr', 'merge').includes('--auto'));
+      assert.equal(r.artifacts.auto_merge, true);
+      assert.ok(r.summary.includes(`(auto-merge after ${gate})`), r.summary);
+      assert.ok(r.next_actions.includes('gh pr merge 9 --disable-auto'));
+      if (!review.approvals) assert.doesNotMatch(r.summary + actions(r), /review/);
+    }
+  });
+}
 
 test('#170: a hold warns when an existing PR still has auto-merge on', (t) => {
   for (const hold of [{ pin: '99.0.0' }, { conflicts: ['a.js'] }]) {

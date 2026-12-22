@@ -3,6 +3,7 @@
 // 2) Checks the task is still mine: if sweep returned it to the queue and another agent took it,
 //    committing and opening a PR is not allowed, otherwise two agents would open two PRs for one task.
 import { viewIssue, comment, currentOwner, ownerActivityAt, marker } from './issues.js';
+import { claimedUnderOtherName, otherNameRecovery } from './session.js';
 
 /** At most one heartbeat comment per this many minutes. */
 export const HEARTBEAT_EVERY_MIN = 5;
@@ -37,8 +38,11 @@ export function checkLease({ id, me, view = viewIssue, post = comment, now = Dat
   return { state: 'ok', owner: owner.agent, heartbeat: beat };
 }
 
-/** Shared "task was taken" response for commit / pr open. */
-export function leaseLostError(fail, id, lease, me) {
+/** Shared "task was taken" response for commit / pr open / heartbeat. folder: the task's worktree, when known (#223). */
+export function leaseLostError(fail, id, lease, me, { folder = null, ...deps } = {}) {
+  if (claimedUnderOtherName({ folder, owner: lease.owner, me, ...deps })) {
+    return fail('lease_lost', `#${id} is held by ${lease.owner}, and this call runs as ${me}`, otherNameRecovery(id, folder, lease.owner, me));
+  }
   return fail('lease_lost', `#${id} is no longer your task${lease.owner ? ` - held by ${lease.owner}` : ' - it was returned to the queue'}`, {
     cause_hint: `the lease expired (no activity for a long time) and the task went back to the queue; or CREW_AGENT (${me}) differs from the one used at claim`,
     retry: `crew task claim ${id} - if the task is status:ready again; otherwise crew task next`,

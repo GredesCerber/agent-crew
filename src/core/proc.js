@@ -2,20 +2,25 @@
 // spawnSync with timeout only kills the direct child (cmd.exe / sh), while grandchildren (npm test, dev server,
 // claude under cmd /c) keep the pipes open: spawnSync hangs and the processes stay alive.
 // So the synchronous call goes through supervisor.js: it launches the command itself, kills the
-// tree on timeout and exits, so the pipes to us are guaranteed to close.
+// tree on timeout (reporting Windows cleanup failures) and exits without waiting for descendant pipes.
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const SUPERVISOR = fileURLToPath(new URL('./supervisor.js', import.meta.url));
 const MAX_BUFFER = 64 * 1024 * 1024;
 
-/** Kill a process along with its children. On POSIX the process must be started with detached: true (own group). */
+/** Null on success; keep an OS refusal distinct from a successfully terminated Windows tree. */
+export function killWindowsTree(pid, run = spawnSync) {
+  const r = run('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true, timeout: 5000 });
+  if (!r.error && r.status === 0) return null;
+  const why = r.error?.code ?? r.error?.message ?? (r.signal ? `signal ${r.signal}` : `exit ${r.status}`);
+  return `Cannot confirm process-tree termination (taskkill ${why}); descendants may still be running.`;
+}
+
+/** On Windows return a cleanup diagnostic if the OS refuses. POSIX requires a detached process group. */
 export function killTree(child, { graceMs = 10_000 } = {}) {
   if (!child?.pid) return;
-  if (process.platform === 'win32') {
-    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true });
-    return;
-  }
+  if (process.platform === 'win32') return killWindowsTree(child.pid);
   try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { /* already exited */ } }
   setTimeout(() => {
     try { process.kill(-child.pid, 'SIGKILL'); } catch { /* already exited */ }

@@ -4,7 +4,7 @@
 
 **A vendor-neutral Agent Development Harness: it enforces engineering discipline for coding agents (Claude Code, Codex, Antigravity, more through adapters) in code and CI, on top of GitHub Issues and Pull Requests.**
 
-It makes any coding agent a predictable participant in a GitHub engineering process. The right way to work is the shortest path: `crew task claim`, `crew check`, `crew commit`, `crew pr open`. On the wrong way the command refuses, or a required check blocks the merge, or the deviation is detected and reported.
+It makes any coding agent a predictable participant in a GitHub engineering process. The right way to work is the shortest path: `crew task claim`, `crew commit`, `crew check`, `crew pr open`. On the wrong way the command refuses, or a required check blocks the merge, or the deviation is detected and reported.
 
 It works with one agent as well as with a team. Leases, a worktree per task and the review queue let several agents follow the same rules without colliding; they are a means, not the point. The decision, the evidence behind it and what the project will not do are in [ADR 0001](docs/adr/0001-agent-discipline-harness.md). The hackathon features of the predecessor `hk` are an optional [event mode](#event-mode).
 
@@ -12,33 +12,67 @@ It works with one agent as well as with a team. Leases, a worktree per task and 
 
 ## Five-minute tour
 
-Start with Node.js 22+, Git and an authenticated GitHub CLI (`gh auth login`). From a scratch directory, link the CLI from source and try the scaffold **locally**:
+You need Node.js 22+, git and a logged-in GitHub CLI (`gh auth login`). Install crew, check the machine and make a throwaway project. Nothing is created on GitHub yet:
 
-```sh
-git clone https://github.com/GredesCerber/agent-crew
-cd agent-crew
-npm link
-crew doctor --json
-cd ..
-crew init crew-tour --solo --json
+```bash
+npm install -g @gredescerber/agent-crew
+crew doctor
+crew init crew-tour --solo
 ```
 
-Here are selected JSON fields from real runs of crew 0.24.0. On the test machine, GitHub authentication worked but doctor warned about agent setup; read your own `summary`. The init command created a directory and a local Git repository, not a GitHub repository.
+```text
+✔ Project created: …/crew-tour (stack web-fastapi, hosts claude, solo)
+  files: 18
+  solo: true
+  next:
+    → cd crew-tour
+    → git add -A && git commit -m "chore: crew init"
+    → gh repo create <you>/<name> --private --source . --push (or crew up for the whole setup)
+```
 
-| Command | JSON excerpt |
-|---|---|
-| `crew doctor --json` | `{"status":"warning","artifacts":{"gh_auth":"ok","crew":"0.24.0"}}` |
-| `crew init crew-tour --solo --json` | `{"status":"success","artifacts":{"solo":true,"phase":"build"}}` |
+**One task, from start to finish.** You write an issue with acceptance criteria and tell your agent to work. These are the commands it runs. The output below is from a real run of crew 0.26.0 in a private test repo with several agents. Cuts are marked with `…`.
 
-**What one task looks like.** In a project already connected to GitHub, run `crew task next`, then `crew task claim <number> --json`. Change into the returned `artifacts.worktree`, write the test and make the change there. Here is the recorded finish of [task #179](https://github.com/GredesCerber/agent-crew/pull/191), not a task to claim in your throwaway project:
+The agent takes the task. It gets a branch and a folder of its own, and nobody else can take the same task:
 
-| Command run | JSON excerpt |
-|---|---|
-| `crew check --json` | `{"summary":"All checks green (test)","artifacts":{"partial":false,"green":true}}` |
-| `crew commit -m "docs: explain unknown-flag errors for scripts (#179)" --json` | `{"summary":"Commit 554ec80: docs: explain unknown-flag errors for scripts (#179)","artifacts":{"issue":179,"lease":"ok"}}` |
-| `crew check --json` | `{"artifacts":{"sha":"554ec8097d8c055d6b0134ab3ba95a0e71bdc05c","verified":true}}` |
+```text
+$ crew task claim 13
+✔ Claimed #13: Greet a person by name
+  branch: crew/13-greet-a-person-by-name
+  worktree: …/13
+```
 
-The second check verifies the **committed** revision; `crew pr open` then hands that revision to a reviewer. To try this with your own issue, follow the [one-issue pilot](docs/PILOT.md); to set up a new team project, see [Quick start](#quick-start).
+It writes the test from the acceptance criteria first. The code is not there yet, so the check is red:
+
+```text
+$ crew check
+✖ Failed: web-test
+    actual: 'hello',
+    expected: 'hello, Ann',
+  next:
+    → fix and run crew check again
+```
+
+It writes the code, commits, and checks the commit. Only then does crew let it open a PR:
+
+```text
+$ crew commit -m "feat: greet a person by name (#13)"
+✔ Commit 8a42661: feat: greet a person by name (#13)
+
+$ crew check
+✔ All checks green (web-lint, web-test; …)
+  sha: 8a42661345bdacccf93eab1b5ef12cba347ef9e4
+  verified: true
+
+$ crew pr open --summary "- hello(name) greets by name; hello() is unchanged"
+! PR opened: …/pull/14 (… auto-merge not enabled; the agent that crew task next hands the merge to will merge after checks and required reviews pass)
+  reviews_needed: 1
+  next:
+    → review: an agent from another vendor (not claude), approvals needed — 1: …
+```
+
+The author cannot approve this PR: another agent, or you, reviews it. If the agent skips the check, `crew pr open` refuses and says what to do.
+
+**Next:** the [one-issue pilot](docs/PILOT.md) tries this on a repository you already have. [Quick start](#quick-start) sets up a new project, alone or with a team. When you are done with the tour, delete the `crew-tour` folder.
 
 ## Why
 
@@ -167,7 +201,7 @@ crew doctor
 git config --global core.longpaths true
 ```
 
-If the project sits under a long path or one with non-ASCII folder names (such as `OneDrive\Документы\...`), put task folders on a short path. It is a per-machine setting: `setx CREW_WORKTREES C:\crew`, then open a new terminal. The project's own default goes in `crew.config.json` as `"worktrees": {"dir": "C:/crew"}`. Task folders then go to `C:\crew\<project>\<id>`. An admin can also turn on Windows long paths (`LongPathsEnabled`). Neither helps when the project's own path is too long: git keeps each task folder's data in `<project>\.git\worktrees\<id>` and refuses it above 220 bytes (a non-ASCII letter takes 2 or more) with `'$GIT_DIR' too big`. Then the project itself has to move to a short path; `crew doctor` says so before the first claim. `crew doctor` warns when task folders are at risk.
+If the project sits under a long path or one with non-ASCII folder names (such as `OneDrive\Документы\...`), put task folders on a short path. It is a per-machine setting: `setx CREW_WORKTREES C:\crew`, then open a new terminal and restart the agent apps (an MCP server gets the environment its host started with). The project's own default goes in `crew.config.json` as `"worktrees": {"dir": "C:/crew"}`. Task folders then go to `C:\crew\<project>\<id>`. An admin can also turn on Windows long paths (`LongPathsEnabled`). Neither helps when the project's own path is too long: git keeps each task folder's data in `<project>\.git\worktrees\<id>` and refuses it above 220 bytes (a non-ASCII letter takes 2 or more) with `'$GIT_DIR' too big`. Then the project itself has to move to a short path; `crew doctor` says so before the first claim. `crew doctor` warns when task folders are at risk.
 
 ### 2. Create the project (captain)
 
@@ -269,7 +303,9 @@ Members never plan; only the captain runs `crew kickoff`.
 
 ### Solo: one person, one agent
 
-`crew init <dir> --solo` (or `crew up ... --solo`) keeps the useful part and drops the team machinery: no discovery gate, no second agent to review (`review.approvals: 0`), one host (Claude unless `--hosts`), no captain handover. CI checks, the protected-file and acceptance-test rules of crew-guard and the protected `main` stay; a PR merges once they are green, and `risk:high` still waits for you. Tasks are issues with Given/When/Then criteria (`crew task status <n> ready`) or a PRD with `crew kickoff`.
+`crew init <dir> --solo` (or `crew up ... --solo`) skips discovery and second-agent review (`review.approvals: 0`), uses one host (Claude unless you set `--hosts`) and disables captain handover. CI checks, crew-guard's protected-file and acceptance-test rules and protection for `main` stay in place. You merge after checks pass. Tasks are issues with Given/When/Then criteria (`crew task status <n> ready`) or a PRD with `crew kickoff`.
+
+With `review.approvals: 0`, `crew task next` and `crew merge-ready` leave low- and medium-risk PRs to you. Set `review.auto_merge: true` (default `false`) in `crew.config.json` to allow automatic merging after green checks. When reviews are required, `crew pr open` still requests auto-merge on protected `main` after checks and reviews pass. In solo mode, `risk:high` always waits for you.
 
 ## Concepts
 
@@ -310,7 +346,7 @@ Claude's code is reviewed by Codex or Antigravity (Gemini), and the other way ro
 - how a PR was made is reported and never fails the status. The four paperwork advisories: `not_crew_pr` (opened with `gh pr create` or in the browser instead of `crew pr open`), `closes` (no `Closes #N` in the description), `agent_trailer` (a commit without an `Agent:` trailer) and `outdated_crew` (opened with a crew older than the repo pins in `CREW_HARNESS`). A red status for paperwork is answered with an admin merge, and an admin merge skips every rule above. What protects the code does not get weaker: the task of a PR without `Closes #N` is taken from its branch (`crew/<number>-...`), so the task's rules still apply; and a review cannot come from the GitHub account behind work that names no agent (the account that opened a PR with no agent anywhere, the account that wrote a commit without a trailer). `crew digest` lists PRs not opened by `crew pr open`;
 - a human can waive a paperwork advisory (`closes`, `agent_trailer`, `not_crew_pr`) for one commit with `crew pr waive`: it leaves the report, and waiving `agent_trailer` lets a review from that commit's account count again. Protected files, acceptance tests and the review itself cannot be waived;
 - for `risk:high`, tests and code are written by **different agents**: the tests task (`tests_for`) puts them into `tests/pending/<T>/`, and the main task must move them into `tests/acceptance/` without a single edit (otherwise `failure`); `crew task claim` does not let the test author take the code;
-- who reviews is set in `crew.config.json -> review`: by default an agent of another vendor, and if none shows up within 30 minutes, any other agent. A Claude-only team uses `"require": "other-agent"` or `"hosts": ["claude"]`;
+- who reviews is set in `crew.config.json -> review`: by default an agent of another vendor, and if none shows up within 30 minutes, any other agent. A Claude-only team uses `"require": "other-agent"` or `"hosts": ["claude"]`. A review that may be the author's own under another name never counts: on one machine, the same vendor with no model named on one side (`claude` and `claude/opus`), or an agent whose terminal lost its name (`human`). You can review an agent's PR yourself: type `crew pr review <n> ... --person` in a terminal window. A vendor name crew does not know is not taken for another vendor;
 - the `crew-guard.yml` workflow is taken from `main`, not from the PR branch (`pull_request_target`), and never runs PR code, so a PR cannot weaken its own check. In a **public** repository GitHub blocks `pull_request_target` by default (since 2 December 2026): the run ends as `startup_failure` and a new PR gets its `crew-guard` status only when the scheduled job recomputes it, every 15 minutes. `crew github setup --apply` (run by a repo admin) allows it with one [Actions event policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target) for `crew-guard.yml` only and the events that workflow starts from; it never changes policies the repo already has, and `--no_guard_policy` leaves the step to the admin. The unattended upgrade pass (`crew upgrade --auto`) sets the same policy when it moves `CREW_HARNESS` to a new version. `crew doctor` says when the trigger is blocked. Private repositories are not affected;
 - on a PR, `crew check` in CI uses the `crew.config.json` of the base commit, not of the PR branch; on push to `main` it uses its own.
 
@@ -330,6 +366,33 @@ A member installs the new crew (`npm i -g @gredescerber/agent-crew@<version>`; `
 It never merges, never changes branch protection, never installs anything on a machine, and never moves a project to an older crew: when the repo pins a newer crew than the installed one, `crew upgrade --apply` refuses and names the install command. `crew upgrade --apply` does the same as the pass on request; running it twice opens one PR.
 
 ## `crew` commands
+
+`crew help` shows the daily commands, `crew help advanced` the rest (setup, planning, reports, automation), and `crew <command> --help` one command with its arguments:
+
+```text
+Start
+  crew up      Set up a project, or join one, with one command
+  crew doctor  Check that this machine and project are ready
+
+Work
+  crew task    Take a task and see it through
+               next, claim, release, status, heartbeat, sweep, promote, cleanup, lint
+  crew check   Run the project's checks: linter, types, tests
+  crew commit  Commit the work of the task
+  crew pr      Submit, review and merge the work
+               open, review, waive, merge, logs
+  crew guard   See why a PR may or may not be merged
+
+Team
+  crew status  Who does what, and what is stuck
+  crew ask     Ask the owner of an area, or a person
+  crew inbox   Questions for you, and answers to yours
+  crew answer  Answer a question
+  crew idea    Record an idea outside your task for the captain
+               list, accept, reject
+```
+
+The most used ones in detail:
 
 | Command | What it does |
 |---|---|
