@@ -169,6 +169,12 @@ export async function buildFiles(root, config, sources = readSources(root)) {
   return { files: [...byPath.values()], missing };
 }
 
+/**
+ * A --hosts value as a list. Spaces separate too (#227): PowerShell splits an unquoted claude,codex, and the
+ * npm .ps1 shim hands it over as one string "claude codex".
+ */
+export const splitHosts = (value) => String(value).split(/[,\s]+/).filter(Boolean);
+
 export default {
   name: 'adapters build',
   summary: 'Generate configs for agent hosts (Claude Code, Codex, Antigravity) from AGENTS.md, roles and skills',

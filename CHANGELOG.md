@@ -5,15 +5,49 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- `crew help` shows the 12 daily names, grouped around the task loop, one short line each. `crew help advanced` shows the rest: setup, planning, reports, automation. No command is renamed or removed (ADR 0002, step 1, #202).
+
+### Fixed
+- `crew worker --host codex` finishes its tasks where `gh` is blocked in Codex's sandbox, as on Windows: the worker gives each run its own crew MCP server, with only the tools the station needs, and puts the task text into the prompt. The sandbox stays on, and Codex refuses anything that would need approval. In a project Codex does not trust the worker stops before it takes a task and says how to trust it once (#134).
+
+## [0.26.0] — 2026-12-22
+
+After installing it, run `crew upgrade --apply` in each project (it opens a PR with the new rules and skills), then `crew adapters build` for the local host files.
+
+### Changed
+- `crew pr open` no longer turns on GitHub auto-merge when no review is required (solo, `review.approvals: 0`) unless `review.auto_merge: true` opts in, and `crew task next` leaves such PRs to the human (#221).
+- One agent under two names can no longer approve its own PR, now or after the fallback time: on one machine a review does not count when the names are one vendor and one of them has no model (`claude` and `claude/opus`, `gemini` and `antigravity/...`), or when the reviewer is an agent whose terminal lost its name (`human`). A person reviews with the new `crew pr review --person`, in a terminal window. Codex is recognised by `CODEX_THREAD_ID`, so it no longer turns into `human`. `crew pr review` refuses it and says why, crew-guard and `crew task next` follow the same rule. An unknown vendor name no longer passes for another vendor, and two names that may be one agent give one approval. **Open PRs:** an approval that relied on this returns to "waiting for review" when crew-guard next runs (#230).
+
+### Added
+- Antigravity without a window (`agy -p`): `crew adapters build` writes allow rules for the crew steps of one task to `.agents/plugins/crew/headless-settings.json`. They apply only when passed with `--settings` (#224).
+
+### Fixed
+- `crew task claim`, and `crew task next` when it hands back an unfinished task, return the task text in `artifacts.task`: an agent whose sandbox blocks `gh` (Codex, Antigravity) can read its task (#224).
+- `crew doctor` no longer advises `codex --trust`, which Codex does not have: it shows the config lines that work, also for `codex exec` (#224).
+- When a task was claimed under another agent name on this machine (for example in the terminal, then continued over MCP), `lease_lost`, `not_owner` and `crew check` name both identities and say how to finish the task (#223).
+- Codex passes `CREW_WORKTREES` to the crew MCP server, so task folders go where the machine says (#223). Run `crew adapters build` to get it.
+- `crew guard` says "auto-merge will merge the PR" only when auto-merge is enabled on the PR; otherwise it says who merges (#225).
+- `crew pr open` no longer asks for UI screenshots for package manifests, lockfiles, tests and plain JS/TS modules under `web/` (#226).
+- Docs and `next_actions` give the working loop order: `crew commit`, `crew check`, `crew pr open` (#227).
+- `crew commit` (`crew_commit`) accepts `message` as an alias of `m` (#227).
+- `crew init` creates `docs/STATUS.md` and `--force` keeps an existing one (#227).
+- `crew <group> --help` (for example `crew task --help`) lists the subcommands (#227).
+- The PRD approval hint no longer points to the `crew:prd-approval` issue before it exists (#227).
+- `--hosts` accepts a list that arrives as one space-separated value, which is what PowerShell and the npm shim make of an unquoted `claude,codex` (#227).
+- `crew check` warns that descendants may still be running if Windows refuses to terminate a timed-out step's process tree (#137).
+
+## [0.25.0] — 2026-12-19
+
 ### Added
 - `crew worker` checks subscription quota before taking a task or review and stops when 5% or less remains by default (`worker.quota_stop_percent`) (#197).
-- The Codex build worker includes an issue snapshot in its prompt and declines non-interactive escalation; GitHub writes still require existing authorization (partial #134).
 
 ### Changed
 - Unknown flags now return an error instead of being silently ignored. Remove unsupported flags from scripts. Use `crew <command> --help` or `-h` to see accepted arguments without running the command; `idea` and `ask` reject the literal text `help` (#179).
 - Updated the roadmap and both READMEs with the 0.22–0.24 milestones and the remaining steps before 1.0 (#180).
 
 ### Fixed
+- README.ru.md matches the English README again, including the section on how new crew releases reach a project (#215).
 - `crew worker` ignores per-model Codex quotas, no longer treats a five-hour limit as a weekly stop and disables the quota check with a warning for invalid thresholds (#211).
 - `crew worker` stops on a Claude or Codex usage limit, reports the reset time when known and preserves local work without counting a failure (#196).
 - `crew pr merge` shows the full current head SHA and the exact `--expected-head` value when they do not match (#182).
