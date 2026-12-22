@@ -18,10 +18,12 @@ const MANIFEST_RE = /(^|\/)(package\.json|package-lock\.json|npm-shrinkwrap\.jso
 const MODULE_RE = /\.[cm]?[jt]s$/i;
 const VISUAL_MODULE_RE = /(^|\/)(components?|pages|views|layouts?|styles?|themes?|public|static|assets)\/|(^|\/)(tailwind\.config|theme|styles|tokens)\.[cm]?[jt]s$|\.(component|styled|styles?|css)\.[cm]?[jt]s$/i;
 const COMPONENT_FILE_RE = /(^|\/)[A-Z][A-Za-z0-9]*\.[cm]?[jt]s$/;
+/** Next.js App Router: these names under app/ render a page (route.js there does not). */
+const APP_ROUTER_RE = /(^|\/)app\/(.+\/)?(page|layout|template|default|loading|error|global-error|not-found)\.[jt]s$/;
 export const isUiFile = (p) => {
   const f = String(p).replace(/\\/g, '/');
   if (/(^|\/)(tests?|__tests__|e2e)\//.test(f) || /\.(test|spec)\.[cm]?[jt]sx?$/.test(f)) return false;
-  if (MANIFEST_RE.test(f) || (MODULE_RE.test(f) && !VISUAL_MODULE_RE.test(f) && !COMPONENT_FILE_RE.test(f))) return false;
+  if (MANIFEST_RE.test(f) || (MODULE_RE.test(f) && !VISUAL_MODULE_RE.test(f) && !COMPONENT_FILE_RE.test(f) && !APP_ROUTER_RE.test(f))) return false;
   return UI_RE.some((re) => re.test(f));
 };
 export const uiFiles = (files = []) => files.filter(isUiFile);

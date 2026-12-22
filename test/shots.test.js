@@ -105,7 +105,8 @@ test('crew commit takes .crew/shots although .crew/ is gitignored (otherwise the
 
 test('#226: manifests, lockfiles, tests and plain modules under UI folders need no screenshots', () => {
   for (const f of ['web/package.json', 'web/package-lock.json', 'web/pnpm-lock.yaml', 'web/yarn.lock', 'web/bun.lock', 'web/hello.js',
-    'web/hello.mjs', 'web/src/api.ts', 'web/hello.test.js', 'web/hello.spec.mjs', 'frontend/src/utils/date.cts', 'app/server.js']) {
+    'web/hello.mjs', 'web/src/api.ts', 'web/hello.test.js', 'web/hello.spec.mjs', 'frontend/src/utils/date.cts', 'app/server.js',
+    'app/api/users/route.js', 'web/src/page.js']) {
     assert.ok(!isUiFile(f), f);
   }
 });
@@ -113,7 +114,8 @@ test('#226: manifests, lockfiles, tests and plain modules under UI folders need 
 test('#226: components, pages, styles, templates and static assets still do', () => {
   for (const f of ['web/src/App.tsx', 'web/a.css', 'web/index.html', 'web/src/components/Card.js', 'web/src/pages/index.ts',
     'web/src/styles/colors.js', 'web/public/logo.svg', 'web/static/app.js', 'web/tailwind.config.js', 'web/src/theme.ts',
-    'web/src/card.component.ts', 'web/src/card.styles.ts', 'web/src/App.js', 'web/src/card.styled.ts', 'web/logo.png', 'design/tokens.md', 'web/templates/index.j2']) {
+    'web/src/card.component.ts', 'web/src/card.styles.ts', 'web/src/App.js', 'web/src/card.styled.ts', 'web/logo.png', 'design/tokens.md', 'web/templates/index.j2',
+    'app/page.js', 'app/layout.js', 'app/products/[id]/page.js', 'web/app/loading.js', 'web/src/app/not-found.ts']) {
     assert.ok(isUiFile(f), f);
   }
 });
