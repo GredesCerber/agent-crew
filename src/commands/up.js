@@ -431,7 +431,7 @@ async function member(o, sh) {
   checkHkOnPath(j, sh);
   const hosts = loadConfig(root).config.hosts ?? [];
   await checkHosts(j, sh, hosts);
-  if (hosts.includes('codex')) j.human.push('Codex: on the first run in the project folder confirm trust (otherwise it will not read .codex/config.toml)');
+  if (hosts.includes('codex')) j.human.push('Codex: on the first run in the project folder confirm trust (otherwise it will not read .codex/config.toml); codex exec never asks: crew doctor shows the lines to add');
 
   // 5. The crew version this repo pins: crew pr open refuses to run with an older one, and crew-guard reports its PRs (outdated_crew).
   // #128: an unreadable pin (a cloud session's proxy answers 403) is not "the repo pins nothing"

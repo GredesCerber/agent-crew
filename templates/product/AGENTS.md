@@ -16,7 +16,7 @@ No product code is written before the plan is approved: while `crew.config.json`
 ## The work cycle (mandatory)
 1. `crew task next [--area <area>] [--tier <low|mid|high>]` — what to do. It first hands out work that unblocks the team: `artifacts.kind: resume` (your own unfinished task on this machine), `fix` (your PR is waiting for you: reviewer changes, red check — `crew pr logs <pr>` shows why, conflict with main), `merge` (merge a ready PR) or `review` (review per the skill `crew-review`), then tasks — first from your area (the `crew-team` block in `docs/prd.md`). Do what `next_actions` says. <!-- rule: advice -->
 2. `crew task claim <id>` — take it. Work **only** in the created worktree/branch. <!-- rule: enforced cmd:not_task_branch -->
-3. Read the task (`gh issue view <id>`), especially the **acceptance criteria**. <!-- rule: advice -->
+3. Read the task (`artifacts.task` of the claim, or `gh issue view <id>`), especially the **acceptance criteria**. <!-- rule: advice -->
 4. Tests for the acceptance criteria first, then the implementation. <!-- rule: detected guard:no_tests_changed -->
 5. `crew commit -m "feat: ..."` — a commit with trailers (do not use a bare `git commit`). Works only on the task's branch. <!-- rule: detected guard:agent_trailer -->
 6. `crew check` — until it is green on the committed HEAD (red: fix, `crew commit`, check again). Only a full run counts: `crew check --only <step>` is for debugging. <!-- rule: enforced cmd:check_required -->

@@ -6,6 +6,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Fixed
+- `crew task claim`, and `crew task next` when it hands back an unfinished task, return the task text in `artifacts.task`: an agent whose sandbox blocks `gh` (Codex, Antigravity) can read its task (#224).
+- Antigravity without a window (`agy -p`): `crew adapters build` writes allow rules for the crew steps of one task to `.agents/plugins/crew/headless-settings.json`. They apply only when passed with `--settings` (#224).
+- `crew doctor` no longer advises `codex --trust`, which Codex does not have: it shows the config lines that work, also for `codex exec` (#224).
 - When a task was claimed under another agent name on this machine (for example in the terminal, then continued over MCP), `lease_lost`, `not_owner` and `crew check` name both identities and say how to finish the task (#223).
 - Codex passes `CREW_WORKTREES` to the crew MCP server, so task folders go where the machine says (#223). Run `crew adapters build` to get it.
 - `crew guard` says "auto-merge will merge the PR" only when auto-merge is enabled on the PR; otherwise it says who merges (#225).

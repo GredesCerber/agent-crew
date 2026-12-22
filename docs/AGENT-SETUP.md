@@ -109,7 +109,7 @@ Possible stops:
 
 It also checks that the local crew is the version the repo pins (`CREW_HARNESS`) and says what to install if it is older.
 
-**Start right away, in the same session:** `cd` into the project folder and run `crew task next`; no restart is needed (the CLI works as is; restarting the agent inside the folder later adds the crew MCP tools). Codex gets `CREW_AGENT=codex` from the project's `.codex/config.toml`, but only once the project is trusted in Codex (open Codex in the project folder and accept the prompt, or `codex --trust`; `crew doctor` shows `codex_trust`). On Windows, shell `crew` does not run inside Codex's sandbox: there crew works only through the `crew_*` MCP tools, which need that trust.
+**Start right away, in the same session:** `cd` into the project folder and run `crew task next`; no restart is needed (the CLI works as is; restarting the agent inside the folder later adds the crew MCP tools). Codex gets `CREW_AGENT=codex` from the project's `.codex/config.toml`, but only once the project is trusted in Codex (open Codex in the project folder and accept the prompt; `codex exec` never asks, so for it `crew doctor` shows the lines to add to the Codex config). On Windows, shell `crew` does not run inside Codex's sandbox: there crew works only through the `crew_*` MCP tools, which need that trust.
 
 Then relay `human_steps` and `next_actions` to the human:
 - **Claude Code**: open the project folder.
@@ -128,6 +128,18 @@ The first message to the agent in a new session (Claude Code, with `/loop`, so t
 > Work the crew-workflow loop without stopping and do not ask me between tasks. One lap: run `crew task next --wait 20` in the terminal and do what its next_actions say (fix: your own PR, merge: merge it, review: review per the crew-review skill, task: claim it, build to the acceptance criteria, crew commit, crew check, crew pr open), then run `crew task next --wait 20` again. If it answers "no free tasks" three times in a row, write me a short summary and stop. Do not plan or run kickoff; the captain does that.
 
 If Codex nevertheless ends its turn, tell it "continue the loop".
+
+**Antigravity without a window** (`agy -p`) denies every tool that has no allow rule. `crew adapters build` writes the rules for the crew steps of one task to `.agents/plugins/crew/headless-settings.json`. The file does nothing until you pass it. From the project folder:
+
+```
+agy -p "Take one task with crew_task_next (tasks_only: true) and do it by the crew-workflow skill, with the crew MCP tools for every crew step. Stop when the PR is open." --mode auto --settings .agents/plugins/crew/headless-settings.json --add-dir <folder with the task folders>
+```
+
+Task folders are in `<CREW_WORKTREES>/<project>` when that variable is set, else in `<dir>/<project>` when `crew.config.json` has `worktrees.dir`, else in `<project>.worktrees`.
+
+- This means "no prompts", not "isolated": `crew check` runs the project's own check commands outside Antigravity's sandbox, with your access. Use it only where you trust the tasks and the code.
+- Do not add `command(...)` rules. Antigravity compares only the start of the line: with `command(git --version)` allowed, `git --version; <anything>` runs too, outside the sandbox (checked with agy 1.6.1). Such a rule gives the agent your whole terminal.
+- Reviews and merges are left out on purpose. A person, or an agent that can ask, gives the verdict.
 
 A member **never plans**: no PRD, no `crew kickoff`. If the repo has no tasks yet, they wait for the captain.
 
