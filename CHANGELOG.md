@@ -6,6 +6,8 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Fixed
+- When a task was claimed under another agent name on this machine (for example in the terminal, then continued over MCP), `lease_lost`, `not_owner` and `crew check` name both identities and say how to finish the task (#223).
+- Codex passes `CREW_WORKTREES` to the crew MCP server, so task folders go where the machine says (#223). Run `crew adapters build` to get it.
 - `crew guard` says "auto-merge will merge the PR" only when auto-merge is enabled on the PR; otherwise it says who merges (#225).
 - `crew pr open` no longer asks for UI screenshots for package manifests, lockfiles, tests and plain JS/TS modules under `web/` (#226).
 - Docs and `next_actions` give the working loop order: `crew commit`, `crew check`, `crew pr open` (#227).

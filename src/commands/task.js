@@ -54,16 +54,31 @@ export function syncLocalFiles(root, worktree) {
 
 import { sectionEntries } from './adapters.js';
 import { pruneLogs } from '../core/logs.js';
-import { liveSlots, repoSlotsDir, baseId, sameAgent } from '../core/session.js';
+import { liveSlots, repoSlotsDir, baseId, sameAgent, claimedUnderOtherName, otherNameRecovery } from '../core/session.js';
+import { leaseLostError } from '../core/lease.js';
 import { taskMarkers } from '../core/guard.js';
 
-/** The "task is not yours" response for release / heartbeat / status. */
-const notOwner = (id, owner, me, cmd) =>
-  fail('not_owner', `#${id} is held by ${owner}, not you (${me})`, {
+/** The folder of task id on this machine, or null (#223): these commands get a task number, not a folder. */
+function claimedFolder(id) {
+  try {
+    return taskWorktrees(git(['worktree', 'list', '--porcelain'], { allowFail: true }).stdout ?? '').find((w) => w.id === id)?.path ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** The "task is not yours" response for release / status. */
+export function notOwner(id, owner, me, cmd, { folder = claimedFolder(id), ...deps } = {}) {
+  const said = `#${id} is held by ${owner}, not you (${me})`;
+  if (claimedUnderOtherName({ folder, owner, me, ...deps })) {
+    return fail('not_owner', said, { ...otherNameRecovery(id, folder, owner, me), next_actions: [`if #${id} is yours: ${cmd} in a terminal inside ${folder}`, 'if it is not: crew task next'] });
+  }
+  return fail('not_owner', said, {
     cause_hint: 'wrong task number, or CREW_AGENT differs from the one used at claim',
     retry: 'crew status — check your task number',
     stop_when: `the captain triages a stuck task, or a human clears a backlog — ${cmd} --force; an owner silent for the lease loses the task to crew task claim ${id}`,
   });
+}
 
 /**
  * Emergency stop in code, not only in the AGENTS.md text: while an issue crew:pause is open,
@@ -677,7 +692,7 @@ const status = {
     }
     if (!force) {
       const owner = currentOwner(issue?.comments ?? []);
-      if (owner && owner.agent !== me) return notOwner(id, owner.agent, me, `crew task status ${id} ${state}`);
+      if (owner && owner.agent !== me) return notOwner(id, owner.agent, me, `crew task status ${id} ${state}${['blocked', 'needs-spec'].includes(state) ? ' --note "..."' : ''}`);
     }
     if (['blocked', 'needs-spec'].includes(state) && !note) {
       return fail('note_required', `status ${state} requires --note`, {
@@ -699,6 +714,8 @@ const heartbeat = {
     const me = agentId();
     const owner = currentOwner(viewIssue(id)?.comments ?? []);
     if (!owner || owner.agent !== me) {
+      const folder = claimedFolder(id);
+      if (claimedUnderOtherName({ folder, owner: owner?.agent, me })) return leaseLostError(fail, id, { owner: owner.agent }, me, { folder });
       return fail('lease_lost', `#${id} is not your task${owner ? ` — held by ${owner.agent}` : ' — it was returned to the queue'}, nothing to extend`, {
         retry: `crew task claim ${id} (if it is ready again) or crew task next`,
         stop_when: 'another agent claimed the task — do not push your branch',

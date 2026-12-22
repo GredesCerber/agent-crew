@@ -1,18 +1,20 @@
 # Status
 
-Updated: 2026-12-21, Claude
+Updated: 2026-12-22, Claude
 
 ## Goal
 Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (ROADMAP "Next before 1.0"): every advertised host proven in a full loop ([#184](https://github.com/GredesCerber/agent-crew/issues/184)), a smaller command surface (ADR 0002, [#202](https://github.com/GredesCerber/agent-crew/issues/202)–[#208](https://github.com/GredesCerber/agent-crew/issues/208)) and a passed outside-team rehearsal (`docs/REHEARSAL.md`). No new features before 1.0 (see Decisions).
 
 ## In progress
 - A Codex orchestrator batch (GPT-6.2 Astra subagents, crew loop, the human merges) holds [#134](https://github.com/GredesCerber/agent-crew/issues/134) and [#183](https://github.com/GredesCerber/agent-crew/issues/183). PR [#214](https://github.com/GredesCerber/agent-crew/pull/214) (#183) waits for the fixes from its review; #134 is still claimed with no PR (new evidence from #184 is in its comments).
-- Bugs found by experiment 0003 (#184), not yet claimed: [#223](https://github.com/GredesCerber/agent-crew/issues/223) shell crew and the MCP server act as different agents (`lease_lost`), [#224](https://github.com/GredesCerber/agent-crew/issues/224) `crew up` does not prepare Codex and Antigravity for a headless loop, [#225](https://github.com/GredesCerber/agent-crew/issues/225) crew-guard promises auto-merge that is off, [#226](https://github.com/GredesCerber/agent-crew/issues/226) screenshot warning for non-UI files, [#227](https://github.com/GredesCerber/agent-crew/issues/227) small loop papercuts.
+- Bugs from experiment 0003 (#184) still open: [#224](https://github.com/GredesCerber/agent-crew/issues/224) `crew up` does not prepare Codex and Antigravity for a headless loop; [#230](https://github.com/GredesCerber/agent-crew/issues/230) one agent under two vendor names can approve its own PR (changes review rules: needs the maintainer).
 - The sandbox repo `GredesCerber/crew-sandbox-184` (private) still exists; the human deletes it, then its trust entry in `~/.codex/config.toml` goes too.
 - [#178](https://github.com/GredesCerber/agent-crew/issues/178): draft PR [#190](https://github.com/GredesCerber/agent-crew/pull/190) wires this source checkout for Claude Code web (a SessionStart hook that runs `npm link`, a project `.mcp.json` that starts the MCP server from the checkout). The committed `.claude/settings.json` grants nothing and sets no `CREW_AGENT`. Stays draft until a real Claude Code web session shows its agent id in `crew doctor` and lists the crew MCP tools.
 - Draft PR [#106](https://github.com/GredesCerber/agent-crew/pull/106) for [#104](https://github.com/GredesCerber/agent-crew/issues/104): the Claude Code cloud-session report. Its three findings are already fixed (#108, #126, #127); the text still calls them open.
 
 ## Done recently
+- 2026-12-22 [#223](https://github.com/GredesCerber/agent-crew/issues/223): a task claimed in the terminal and continued over MCP runs under two names; `lease_lost`, `not_owner` and `crew check` now name both and say how to finish. Codex passes `CREW_WORKTREES` to the MCP server. Unreleased.
+- 2026-12-22 [#225](https://github.com/GredesCerber/agent-crew/issues/225), [#226](https://github.com/GredesCerber/agent-crew/issues/226), [#227](https://github.com/GredesCerber/agent-crew/issues/227): crew-guard names who really merges, no screenshot hint for non-UI files, loop papercuts (order commit, check, pr open everywhere). PR [#229](https://github.com/GredesCerber/agent-crew/pull/229). Unreleased.
 - 2026-12-21 [#184](https://github.com/GredesCerber/agent-crew/issues/184): experiment 0003 (`docs/experiments/0003-hosts-full-loop.md`): the full loop with the smallest model of each host (Claude Haiku, Codex gpt-6-luna, Antigravity CLI hydrogen-low) in a sandbox repo; three tasks went claim → PR → cross-vendor review → merge. The loop holds; host setup and the shell/MCP identity split break it (#223, #224).
 - 2026-12-21 [#221](https://github.com/GredesCerber/agent-crew/issues/221): `crew pr open` no longer turns on auto-merge when no review is required unless `review.auto_merge: true`, and the queue leaves such PRs to the human. Reported by the employee-feedback session. PR [#222](https://github.com/GredesCerber/agent-crew/pull/222). Unreleased.
 - 2026-12-21 [#137](https://github.com/GredesCerber/agent-crew/issues/137): `crew check` warns when Windows refuses to kill a timed-out step's process tree. PR [#213](https://github.com/GredesCerber/agent-crew/pull/213). Unreleased.
@@ -36,9 +38,10 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - 2026-12-18 - Repository wiring for agents does not widen what they may do without a prompt - a committed `.claude/settings.json` applies to every local session too (PR #190 review).
 - 2026-12-18 - No new features before 1.0 unless one gives a big boost - with the author as the only user the project kept growing; "done" is an outside team passing the loop. New ideas become issues for after 1.0.
 - 2026-12-19 - Usage limits are the worker's concern, not a separate tool - the quota reader moved into crew (#196, #197); the orchestration-router repository that held the first version is being archived.
+- 2026-12-22 - The MCP server never acts under a task folder's pinned name - a running worker or another session could then be impersonated, and the `Agent:` trailer would lie about the vendor; the error explains the way out instead (#223).
 
 ## Next steps
-1. [#223](https://github.com/GredesCerber/agent-crew/issues/223) and [#224](https://github.com/GredesCerber/agent-crew/issues/224) before the rehearsal: a new team hits them on day one. Then #225–#227.
+1. [#224](https://github.com/GredesCerber/agent-crew/issues/224) before the rehearsal: a new team hits it on day one. Then #230.
 2. Review PR #214 when Codex pushes its fixes; #134 when its PR comes. Release 0.26.0 after #221 and the #184 bugs land.
 3. [#202](https://github.com/GredesCerber/agent-crew/issues/202): group `crew help` (ready). [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
 4. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.

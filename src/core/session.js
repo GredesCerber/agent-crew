@@ -177,6 +177,31 @@ export function pinnedId(cwd = process.cwd()) {
   return null;
 }
 
+/**
+ * #223: the task folder was claimed under another name on this machine. A terminal crew takes the name from the folder
+ * (or CREW_AGENT); the crew MCP server always has its own, so a task claimed in the terminal looks foreign over MCP.
+ * A live session or a running crew worker with the owner's name means it really is someone else's work: then false.
+ */
+export function claimedUnderOtherName({ folder, owner, me, pin = pinnedId, live = (dir) => liveSlots(null, { dir: repoSlotsDir(dir) }), isAlive = alive }) {
+  if (!folder || !owner || owner === me) return false;
+  try {
+    // crew worker takes no slot; its name carries its process: codex/x@pc-w1234
+    const worker = Number(/-w(\d+)$/.exec(owner)?.[1]);
+    if (worker && isAlive(worker)) return false;
+    return pin(folder) === owner && !live(folder).includes(owner);
+  } catch {
+    return false;
+  }
+}
+
+/** What to do about it, for the lease errors: the terminal inside the folder acts under the folder's name. */
+export const otherNameRecovery = (id, folder, owner, me) => ({
+  cause_hint: `this task folder was claimed as ${owner}, and this call runs as ${me}: the crew MCP server has its own name from its config, whatever CREW_AGENT is in your terminal`,
+  retry: `if you claimed #${id} yourself: run crew in a terminal inside ${folder} (there it acts as ${owner}, unless CREW_AGENT_ID is set); do not claim the task again`,
+  stop_when: `you did not claim #${id}: another agent works in this folder, leave it alone and run crew task next`,
+  next_actions: [`if #${id} is yours: cd ${JSON.stringify(folder)} in a terminal and repeat this crew command there, then go on with the task there`, 'if it is not: crew task next'],
+});
+
 export function pinId(worktree, id) {
   mkdirSync(join(worktree, '.crew'), { recursive: true });
   writeFileSync(join(worktree, PIN_FILE), `${id}\n`);

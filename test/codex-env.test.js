@@ -12,7 +12,7 @@ for (const platform of ['win32', 'darwin', 'linux']) {
     const content = generate(platform);
     const crew = content.split('[mcp_servers.crew]')[1].split('[mcp_servers.optional]')[0];
     const forwarded = JSON.parse(crew.match(/^env_vars = (.+)$/m)?.[1] ?? '[]');
-    for (const key of ['CREW_AGENT_ID', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_HOST', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) {
+    for (const key of ['CREW_AGENT_ID', 'CREW_WORKTREES', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_HOST', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) {
       assert.ok(forwarded.includes(key), `${key} must reach the MCP child`);
     }
     assert.match(crew, /CREW_AGENT = "codex"/); // interactive sessions without a worker still have a host

@@ -305,7 +305,7 @@ function openPr({ draft, summary, cwd }, deps = {}) {
   const vendor = vendorOf(agent);
   // Is the task still mine? Otherwise (the lease was taken away, someone else claimed it) — two PRs for one task.
   const lease = checkLease({ id, me: agent, view: () => issue });
-  if (lease.state === 'lost') return leaseLostError(fail, id, lease, agent);
+  if (lease.state === 'lost') return leaseLostError(fail, id, lease, agent, { folder: root });
   // An outdated local crew opened PRs that bypassed review at the hackathon. Now a warning (crew-guard in CI reports it
   // too), and we do not request auto-merge until the PR is made with the pinned version.
   // #128: a pin that cannot be read (a cloud session's proxy answers 403) is not "no pin": say so and leave the check to CI.
