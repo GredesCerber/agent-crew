@@ -5,7 +5,7 @@
 // fail for reasons that have nothing to do with the code (#126, #136). Clear them here, once, so every
 // test file and every crew process it spawns starts from the same environment as CI. A test that needs
 // one of these variables sets it explicitly in the env it passes.
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -39,27 +39,33 @@ process.env.CREW_METRICS = 'off';
  * Its name is short, because fixtures inside it meet Windows path limits, and holds the process id: see sweep.
  */
 export const RUN_PREFIX = 'ctest-';
-const DAY_MS = 24 * 60 * 60_000;
+export const MARK = '.agent-crew-test';
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
 
 /** A folder something still holds open on Windows must not fail the run: the next test file sweeps it. */
 const remove = (dir) => { try { rmSync(dir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); } catch { /* sweep */ } };
 
-/** Folders whose process has ended (killed, or a child still held a file). A day old: whatever its process id says. */
-export function sweep(base, { now = Date.now(), isAlive = alive } = {}) {
+/**
+ * Folders whose process has ended (killed, or a child still held a file). The temp folder is shared, so only a real
+ * folder with exactly our kind of name and our mark inside goes, and never one whose process is alive, however old.
+ */
+export function sweep(base, { isAlive = alive } = {}) {
   for (const name of readdirSync(base)) {
-    const pid = Number(/^ctest-(\d+)-/.exec(name)?.[1]);
+    const pid = Number(/^ctest-(\d+)-[A-Za-z0-9]{6}$/.exec(name)?.[1]);
     if (!pid) continue;
-    try { if (!isAlive(pid) || now - statSync(join(base, name)).mtimeMs > DAY_MS) remove(join(base, name)); } catch { /* gone already */ }
+    const dir = join(base, name);
+    try { if (lstatSync(dir).isDirectory() && existsSync(join(dir, MARK)) && !isAlive(pid)) remove(dir); } catch { /* gone already */ }
   }
 }
 
 const base = tmpdir();
 sweep(base);
 const own = mkdtempSync(join(base, `${RUN_PREFIX}${process.pid}-`));
+writeFileSync(join(own, MARK), '');
 for (const key of ['TEMP', 'TMP', 'TMPDIR']) process.env[key] = own;
 process.on('exit', () => remove(own));
 
-// crew asks npm for its latest version once an hour and keeps the answer in the temp folder. Tests stay off the network.
+// crew asks npm for its latest version once an hour and keeps the answer in the temp folder. Tests stay off the network,
+// however long they run: the answer is dated a day ahead.
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
-writeFileSync(join(own, 'crew-latest-npm.json'), JSON.stringify({ latest: version, at: Date.now() }));
+writeFileSync(join(own, 'crew-latest-npm.json'), JSON.stringify({ latest: version, at: Date.now() + 24 * 60 * 60_000 }));
