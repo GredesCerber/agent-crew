@@ -17,7 +17,7 @@
 
 import { compareSemver } from './semver.js';
 import { isTrustedComment } from './issues.js';
-import { sameAgent, baseId } from './session.js';
+import { distinctReviewers, isOtherVendor, mayBeAuthor, plainId, reviewerKey } from './reviewer.js';
 import { phaseProblems, spikesBeforeBuild } from './discovery.js';
 import { scanPrFiles } from './secrets.js';
 import { pathInArea } from './prd.js';
@@ -146,8 +146,8 @@ export function authorAgent(body = '') {
 /** Vendor from an agent id: claude/opus@petya -> claude. */
 export const vendorOf = (agent) => String(agent ?? '').split(/[/@]/)[0] || null;
 
-/** The reviewer principal behind an agent id: its sessions (#2) and case variants are one reviewer (#4). */
-export const principalOf = (agent) => baseId(agent).toLowerCase();
+/** The reviewer principal behind an agent id: its sessions (#2), case variants (#4) and second vendor names are one reviewer. */
+export const principalOf = (agent) => reviewerKey(agent);
 
 /**
  * Who wrote a PR's commits: their Agent: trailers. Accepts both shapes crew reads commits in: { agent } (crew guard,
@@ -161,10 +161,15 @@ export function commitWriters(commits = []) {
  * Would a verdict by `me` on this head count right now? The same decision crew-guard makes (#4): every writer (PR body
  * author and commit writers), the vendor policy and its fallback. crew pr review reports it as counted_now.
  */
-export function reviewCountsNow({ comments = [], headSha, author, commits = [], me, verdict, policy, prCreatedAt, now = Date.now() }) {
-  const mine = { body: reviewMarker({ verdict, agent: me, sha: headSha }), author: { login: null }, authorAssociation: 'MEMBER', createdAt: new Date(now).toISOString() };
-  const rs = reviewState([...comments, mine], { headSha, author, authors: commitWriters(commits), policy, prCreatedAt, now });
-  return (verdict === 'approve' ? rs.approvals : rs.changes).some((a) => principalOf(a) === principalOf(me));
+export function reviewCountsNow({ comments = [], headSha, author, commits = [], me, person = false, login = null, verdict, policy, prCreatedAt, now = Date.now() }) {
+  const mine = { body: reviewMarker({ verdict, agent: me, sha: headSha, person }), author: { login }, authorAssociation: 'MEMBER', createdAt: new Date(now).toISOString() };
+  const state = (list) => reviewState(list, { headSha, author, authors: commitWriters(commits), policy, prCreatedAt, now });
+  const isMe = (a) => principalOf(a) === principalOf(me);
+  const rs = state([...comments, mine]);
+  if (verdict !== 'approve') return rs.changes.some(isMe);
+  // an approval next to one that may be mine under another name adds nothing (#230); renewing my own is fine
+  const before = state(comments).approvals;
+  return rs.approvals.some(isMe) && (rs.approvals.length > before.length || before.some(isMe));
 }
 
 /**
@@ -219,8 +224,10 @@ export function fileViolations(files = [], { allowedAcceptance = [], protect = {
 }
 
 /**
- * Review markers: <!-- crew:review verdict=approve|changes agent=<id> sha=<commit> -->.
- * The last verdict of each agent is taken; only verdicts on the current head count.
+ * Review markers: <!-- crew:review verdict=approve|changes agent=<id> sha=<commit> [via=person] -->. via=person:
+ * crew pr review --person, so a nameless reviewer is a person and not an agent that lost its name (#230).
+ * The last verdict of each agent is taken; only verdicts on the current head count. A reviewer that may be a writer
+ * under another name does not count, also after the fallback time: that relaxes the vendor, not who the author is (#230).
  * authors: every agent that wrote this PR (the **Agent:** line and the commits' Agent: trailers). Sibling sessions
  * of an author (claude@pc#2 for claude@pc) are the author too. Work that names no agent is held against its GitHub
  * account instead: with no known author at all (a PR made outside crew) a review from the account that opened the PR
@@ -240,24 +247,26 @@ export function reviewState(comments = [], { headSha, author, authors = [], prLo
       const f = Object.fromEntries([...m[1].matchAll(/(\w+)=(\S+)/g)].map((x) => [x[1], x[2]]));
       if (!f.agent || !f.verdict || !f.sha) continue;
       // one principal per reviewer (#4): its sessions (claude@pc#2) and case variants share one slot, the latest verdict wins
-      latest.set(principalOf(f.agent), { agent: f.agent, verdict: f.verdict, sha: f.sha, at: c.createdAt, login: c.author?.login ?? null });
+      latest.set(principalOf(f.agent), { agent: f.agent, verdict: f.verdict, sha: f.sha, at: c.createdAt, login: c.author?.login ?? null, person: f.via === 'person' });
     }
   }
   const onHead = [...latest.values()].filter((r) => headSha && r.sha.length >= 7 && headSha.startsWith(r.sha));
-  const byWriter = (r) => writers.some((w) => sameAgent(r.agent, w));
+  const byWriter = (r) => writers.some((w) => mayBeAuthor(r.agent, w, { person: r.person }));
   const notAuthor = onHead.filter((r) => !byWriter(r));
-  const vendors = new Set(writers.map(vendorOf));
-  const otherVendor = notAuthor.filter((r) => !vendors.has(vendorOf(r.agent)));
+  const otherVendor = notAuthor.filter((r) => isOtherVendor(r.agent, writers));
   const created = Date.parse(prCreatedAt ?? '');
   const fallback = policy.require === 'other-vendor' && Number.isFinite(created) && now - created > policy.fallback_minutes * 60_000;
   const eligible = policy.require === 'other-agent' || fallback ? notAuthor : otherVendor;
+  const approved = distinctReviewers(eligible.filter((r) => r.verdict === 'approve'));
   return {
-    approvals: eligible.filter((r) => r.verdict === 'approve').map((r) => r.agent),
+    approvals: approved.map((r) => r.agent),
     // the GitHub account each counted approval was written from, in the same order (#53); null when unknown
-    accounts: eligible.filter((r) => r.verdict === 'approve').map((r) => r.login),
+    accounts: approved.map((r) => r.login),
     changes: eligible.filter((r) => r.verdict === 'changes').map((r) => r.agent),
     stale: [...latest.values()].filter((r) => !onHead.includes(r)).map((r) => r.agent),
     self: onHead.some(byWriter),
+    // verdicts on this head that may be the author's own, so nobody wonders why they do not count
+    maybe_self: onHead.filter(byWriter).map((r) => r.agent),
     fallback,
   };
 }
@@ -587,7 +596,9 @@ export function evaluateGuard({ files = [], body = '', headRef = null, issueBody
       ? `ok: review ${review.approvals.join(', ') || 'not required'}`
       : needsOutside
         ? `${OUTSIDE_REVIEW} (the PR changes rules or CI): 0/1`
-        : `waiting for review by ${who}: ${review.approvals.length}/${need}`) + (waived.length && !fail ? ` (waived: ${waived.join(', ')})` : '');
+        : `waiting for review by ${who}: ${review.approvals.length}/${need}`) + (waived.length && !fail ? ` (waived: ${waived.join(', ')})` : '')
+    // last, because the status text is cut at 140 characters
+    + (state === 'pending' && review.maybe_self.length ? `; not counted, may be the author: ${review.maybe_self[0]}` : '');
   const told = advisories.length && !fail ? `advisory: ${advisories.map(a => a.rule).join(', ')}` : '';
   return {
     state,
@@ -624,4 +635,4 @@ export function waivedRules(comments = [], headSha = '') {
 export const waiveMarker = ({ rule, sha }) => `<!-- crew:waive rule=${rule} sha=${sha} -->`;
 
 /** Review marker text for a comment. */
-export const reviewMarker = ({ verdict, agent, sha }) => `<!-- crew:review verdict=${verdict} agent=${agent} sha=${sha} -->`;
+export const reviewMarker = ({ verdict, agent, sha, person = false }) => `<!-- crew:review verdict=${verdict} agent=${plainId(agent)} sha=${sha}${person ? ' via=person' : ''} -->`;

@@ -6,6 +6,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Fixed
+- One agent under two names can no longer approve its own PR, now or after the fallback time: on one machine a review does not count when the names are one vendor and one of them has no model (`claude` and `claude/opus`, `gemini` and `antigravity/...`), or when the reviewer is an agent whose terminal lost its name (`human`). A person reviews with the new `crew pr review --person`, in a terminal window. Codex is recognised by `CODEX_THREAD_ID`, so it no longer turns into `human`. `crew pr review` refuses it and says why, crew-guard and `crew task next` follow the same rule. An unknown vendor name no longer passes for another vendor, and two names that may be one agent give one approval. **Open PRs:** an approval that relied on this returns to "waiting for review" when crew-guard next runs (#230).
 - `crew task claim`, and `crew task next` when it hands back an unfinished task, return the task text in `artifacts.task`: an agent whose sandbox blocks `gh` (Codex, Antigravity) can read its task (#224).
 - Antigravity without a window (`agy -p`): `crew adapters build` writes allow rules for the crew steps of one task to `.agents/plugins/crew/headless-settings.json`. They apply only when passed with `--settings` (#224).
 - `crew doctor` no longer advises `codex --trust`, which Codex does not have: it shows the config lines that work, also for `codex exec` (#224).

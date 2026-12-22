@@ -7,12 +7,12 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 
 ## In progress
 - A Codex orchestrator batch (GPT-6.2 Astra subagents, crew loop, the human merges) holds [#134](https://github.com/GredesCerber/agent-crew/issues/134) and [#183](https://github.com/GredesCerber/agent-crew/issues/183). PR [#214](https://github.com/GredesCerber/agent-crew/pull/214) (#183) waits for the fixes from its review; #134 is still claimed with no PR (new evidence from #184 is in its comments).
-- Bug from experiment 0003 (#184) still open: [#230](https://github.com/GredesCerber/agent-crew/issues/230) one agent under two vendor names can approve its own PR (changes review rules: needs the maintainer).
 - The sandbox repo `GredesCerber/crew-sandbox-184` (private) still exists; the human deletes it, then its trust entry in `~/.codex/config.toml` goes too.
 - [#178](https://github.com/GredesCerber/agent-crew/issues/178): draft PR [#190](https://github.com/GredesCerber/agent-crew/pull/190) wires this source checkout for Claude Code web (a SessionStart hook that runs `npm link`, a project `.mcp.json` that starts the MCP server from the checkout). The committed `.claude/settings.json` grants nothing and sets no `CREW_AGENT`. Stays draft until a real Claude Code web session shows its agent id in `crew doctor` and lists the crew MCP tools.
 - Draft PR [#106](https://github.com/GredesCerber/agent-crew/pull/106) for [#104](https://github.com/GredesCerber/agent-crew/issues/104): the Claude Code cloud-session report. Its three findings are already fixed (#108, #126, #127); the text still calls them open.
 
 ## Done recently
+- 2026-12-22 [#230](https://github.com/GredesCerber/agent-crew/issues/230): a review that may be the author's own under another name does not count (`src/core/reviewer.js`, one rule for `crew pr review`, crew-guard and the queue; people review with `--person`). 96 old PRs replayed, no result changed. Unreleased.
 - 2026-12-22 [#224](https://github.com/GredesCerber/agent-crew/issues/224): Codex and Antigravity without a window. The claim returns the task text, `crew adapters build` writes allow rules for `agy -p` (crew MCP tools only, used only with `--settings`), `crew doctor` shows Codex config lines that work. Checked live with the smallest Antigravity model. Unreleased.
 - 2026-12-22 [#223](https://github.com/GredesCerber/agent-crew/issues/223): a task claimed in the terminal and continued over MCP runs under two names; `lease_lost`, `not_owner` and `crew check` now name both and say how to finish. Codex passes `CREW_WORKTREES` to the MCP server. Unreleased.
 - 2026-12-22 [#225](https://github.com/GredesCerber/agent-crew/issues/225), [#226](https://github.com/GredesCerber/agent-crew/issues/226), [#227](https://github.com/GredesCerber/agent-crew/issues/227): crew-guard names who really merges, no screenshot hint for non-UI files, loop papercuts (order commit, check, pr open everywhere). PR [#229](https://github.com/GredesCerber/agent-crew/pull/229). Unreleased.
@@ -41,10 +41,11 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - 2026-12-19 - Usage limits are the worker's concern, not a separate tool - the quota reader moved into crew (#196, #197); the orchestration-router repository that held the first version is being archived.
 - 2026-12-22 - The MCP server never acts under a task folder's pinned name - a running worker or another session could then be impersonated, and the `Agent:` trailer would lie about the vendor; the error explains the way out instead (#223).
 - 2026-12-22 - No `command(...)` allow rules for Antigravity, crew MCP tools only - such a rule compares only the start of the line and lets a chained command run outside the sandbox (#224).
+- 2026-12-22 - A review needs names that show two agents: on one machine, one vendor with a model missing on either side is treated as one agent; a worker's `-w<pid>` name is its own agent (its terminal and MCP server share it). An agent that lies on purpose is out of scope (#230).
 
 ## Next steps
-1. [#230](https://github.com/GredesCerber/agent-crew/issues/230): decide the review rule for vendor names crew does not know, then fix.
-2. Review PR #214 when Codex pushes its fixes; #134 when its PR comes. Release 0.26.0 after #221 and the #184 bugs land.
+1. Release 0.26.0: everything since 0.25.0, #221 and #230 first in the notes (they change who merges and which reviews count).
+2. Review PR #214 when Codex pushes its fixes; #134 when its PR comes.
 3. [#202](https://github.com/GredesCerber/agent-crew/issues/202): group `crew help` (ready). [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
 4. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.
 5. Verify #178 in a real Claude Code web session, then decide PR #190; decide draft PR #106.

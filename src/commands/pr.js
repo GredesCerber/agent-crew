@@ -9,6 +9,7 @@ import { WAIVABLE, readPinVar, pinnedVersion, pinUnreadableNote, waiveMarker, ta
 import { checkLease, leaseLostError } from '../core/lease.js';
 import { isFullRun, SUBMITTABLE, checkLine, resolveBase, changedFiles, isNonCode } from './check.js';
 import { sameAgent } from '../core/session.js';
+import { mayBeAuthor, notOtherVendor, whoIs } from '../core/reviewer.js';
 import { safeText } from '../core/issues.js';
 import { REQUIRED_CHECKS } from './github.js';
 import { uiFiles, listShots, shotsSection } from '../core/shots.js';
@@ -135,8 +136,9 @@ export const prReview = {
     { name: 'verdict', type: 'string', required: true, enum: ['approve', 'changes'], description: 'approve — OK to merge; changes — fixes needed' },
     { name: 'note', type: 'string', description: 'summary of the crew-review checklist; for changes — the specific fixes (required)' },
     { name: 'expected_head', type: 'string', description: 'full SHA of the commit actually reviewed (required for external reviews; legacy local calls warn)' },
+    { name: 'person', type: 'boolean', description: 'you are a person reviewing by hand, not an agent (only in a terminal window)' },
   ],
-  run({ pr, verdict, note, expected_head }, deps = {}) {
+  run({ pr, verdict, note, expected_head, person = false }, deps = {}) {
     const { config, root } = (deps.loadConfig ?? loadConfig)();
     const me = (deps.agentId ?? agentId)();
     const expected = expected_head == null ? null : String(expected_head).toLowerCase();
@@ -168,17 +170,47 @@ export const prReview = {
         stop_when: 'there are no other PRs to review',
       });
     }
+    // A person has no CREW_AGENT, and neither has an agent that lost it: only the person can tell them apart, by saying so.
+    const nameless = whoIs(me).vendor === 'human';
+    if (person && !(nameless && (deps.tty ?? (() => !!(process.stdin.isTTY && process.stdout.isTTY)))())) {
+      return fail('bad_input', `--person is for someone typing in a terminal window; this call runs as ${me}${nameless ? ' without one' : ''}`, {
+        cause_hint: 'an agent reviews under its own name, and its own PR is reviewed by another agent or a person',
+        retry: 'an agent: crew pr review without --person; a person: open a terminal window without CREW_AGENT and type it there',
+        stop_when: 'you are an agent: never pass --person',
+      });
+    }
+    const twin = writers.find((w) => mayBeAuthor(me, w, { person }));
+    if (twin) {
+      return fail('self_review', `PR #${pr} was written by ${twin}, and you are ${me}: on one machine these names can be one agent, so the review would not count`, {
+        cause_hint: nameless
+          ? 'this terminal has no agent name (CREW_AGENT is not set), so crew cannot tell a person from the agent that wrote the PR'
+          : 'one agent often has two names: vendor/model in its terminal and the bare vendor in its crew MCP server',
+        retry: nameless
+          ? `an agent: use your crew MCP tools, or set CREW_AGENT to your own vendor/model; a person: type it yourself in a terminal window and add --person`
+          : 'crew task next: leave this PR to a reviewer from another vendor, or to one whose name and whose author name both say the model',
+        stop_when: 'you wrote this PR: do not change your name to review it',
+      });
+    }
     const policy = reviewPolicy(config);
     const sha = expected ?? view.headRefOid; // never re-read and substitute a later head when posting the marker
     const head = verdict === 'approve' ? `✅ **Review by ${me}: OK to merge**` : `❌ **Review by ${me}: changes needed**`;
-    const body = [reviewMarker({ verdict, agent: me, sha }), `${head} (commit ${sha.slice(0, 7)})`, '', safeText(note ?? '')].join('\n').trim() + '\n';
+    const body = [reviewMarker({ verdict, agent: me, sha, person }), `${head} (commit ${sha.slice(0, 7)})`, '', safeText(note ?? '')].join('\n').trim() + '\n';
     (deps.gh ?? gh)(['pr', 'comment', String(pr), '--body', body], { cwd: root });
     // counted_now: the same decision crew-guard makes (#4), every writer and the fallback included
-    const notCounted = !reviewCountsNow({ comments: view.comments ?? [], headSha: sha, author, commits: view.commits ?? [], me, verdict, policy, prCreatedAt: view.createdAt, now: Date.now() });
-    return ok(`Review of PR #${pr} recorded: ${verdict}${notCounted ? ` (not counted yet: same vendor as a writer of this PR — it counts only if no reviewer from another vendor appears within ${policy.fallback_minutes} min)` :''}${expected === null ? ' (legacy call: no --expected-head; reviewed revision not independently established)' : ''}`, {
+    const countsWith = (comments, login = null) => reviewCountsNow({ comments, headSha: sha, author, commits: view.commits ?? [], me, person, login, verdict, policy, prCreatedAt: view.createdAt, now: Date.now() });
+    const others = view.comments ?? [];
+    const alone = countsWith([]);
+    // an approval already there may be mine under another name, or another person's: the GitHub account tells
+    const myLogin = () => (deps.login ?? (() => gh(['api', 'user', '--jq', '.login'], { cwd: root, allowFail: true }).stdout?.trim() || null))();
+    const notCounted = !countsWith(others) && !(alone && countsWith(others, myLogin()));
+    const why = !notCounted ? ''
+      : alone ? ' (adds no approval: one already there may be yours under another name; the next one has to come from another agent)'
+        : ` (not counted yet: ${notOtherVendor(me, writers)} — it counts only if no reviewer from another vendor appears within ${policy.fallback_minutes} min)`;
+    const strange = whoIs(me).known ? [] : [`crew does not know the vendor in your name (${me}): check CREW_AGENT, it should start with your agent's vendor`];
+    return ok(`Review of PR #${pr} recorded: ${verdict}${why}${expected === null ? ' (legacy call: no --expected-head; reviewed revision not independently established)' : ''}`, {
       status: notCounted || expected === null ? 'warning' : 'success',
       artifacts: { pr, verdict, agent: me, sha, author, counted_now: !notCounted, head_pinned: expected !== null },
-      next_actions: verdict === 'approve' ? [`crew guard --pr ${pr} (status)`, 'crew task next'] : ['the author applies the fixes and pushes; then a new review is needed', 'crew task next'],
+      next_actions: verdict === 'approve' ? [...strange, `crew guard --pr ${pr} (status)`, 'crew task next'] : [...strange, 'the author applies the fixes and pushes; then a new review is needed', 'crew task next'],
     });
   },
 };

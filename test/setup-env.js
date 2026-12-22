@@ -10,6 +10,7 @@ export const SESSION_VARS = [
   'CLAUDECODE',
   'CLAUDE_CODE_REMOTE',
   'CLAUDE_CODE_REMOTE_SESSION_ID',
+  'CODEX_THREAD_ID', // #230: the same for Codex
   'ANTIGRAVITY_AGENT', // #155: a test run from Antigravity's terminal would otherwise be the gemini agent
   'GH_REPO',
 ];
