@@ -31,6 +31,8 @@ const TABLE = [
   ['claude/opus@123456', 'claude@123456', false, false, false],
   ['claude@20260101', 'claude/opus@20260101', false, false, false],
   ['claude opus@pc', 'claude@pc', false, false, false],
+  ['claude opus@20260101', 'claude/opus@20260101', false, false, false],
+  ['claude/opus @pc', 'claude@pc', false, false, false],
   ['codex@123456', 'claude@123456', true, true, true],
   ['claude (claude-haiku-5-5)@pc', 'claude/opus@pc', false, true, true],
   ['codex@pc', 'human@pc', false, false, false],
@@ -175,6 +177,18 @@ test('a name with a space survives the marker', () => {
     assert.deepEqual(whoIs(agent), whoIs(id), id);
   }
   assert.equal(distinctReviewers([{ agent: 'claude/opus@pc', login: 'dev' }, { agent: 'claude@pc', login: 'dev' }]).length, 1);
+});
+
+test('any id reads the same before and after the marker', () => {
+  const parts = ['claude', 'opus', 'human', 'cloude', 'pc', '123456', '20260101', 'default', ' ', '  ', '/', '@', '(', ')', '#2', '-w12', ''];
+  let seed = 230;
+  const pick = () => parts[(seed = (seed * 1103515245 + 12345) % 2147483648) % parts.length];
+  for (let i = 0; i < 4000; i++) {
+    const id = Array.from({ length: 1 + (i % 7) }, pick).join('');
+    const agent = /agent=(\S*) sha=/.exec(reviewMarker({ verdict: 'approve', agent: id, sha: SHA }))[1];
+    assert.deepEqual(whoIs(agent), whoIs(id), JSON.stringify(id));
+    if (id.trim()) assert.equal(mayBeAuthor(agent, id), true, JSON.stringify(id));
+  }
 });
 
 test('Codex keeps its name where it reads no project config', () => {

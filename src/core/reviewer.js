@@ -37,25 +37,27 @@ export function vendorNames(dir = null) {
   return names;
 }
 
+/** An id as one word, the form a review marker holds and whoIs reads: "claude opus @pc" is claude/opus@pc. */
+export const plainId = (id) => String(id ?? '').trim().replace(/\s*([/@#])\s*/g, '$1').replace(/\s+/g, '/');
+
 /**
  * The parts of an id that matter for a review. A session number (#2) is no proof of another agent. A worker's machine
  * part (pc-w1234) is: crew worker gives its agent one fixed name for the terminal and the MCP server alike, so another
  * name belongs to another process. "default" is what crew worker writes when no model was named.
  */
 export function whoIs(id, names = vendorNames()) {
-  const text = String(id ?? '').toLowerCase().replace(/#\d+$/, '');
+  const text = plainId(id).toLowerCase().replace(/#\d+$/, '');
   // the last @ starts the machine, unless it belongs to a model id with a date (vendor/model@20260101)
   const at = text.lastIndexOf('@');
   const dated = text.lastIndexOf('/', at) >= 0 && /@20\d{6}$/.test(text);
   const [name, machine] = at < 0 || dated ? [text, ''] : [text.slice(0, at), text.slice(at + 1)];
   // vendor/model, and "claude (claude-haiku-5-5)" as some agents write themselves
-  const [, vendor = '', model = ''] = /^\s*([^\s(/]*)[\s(/]*([^)]*)/.exec(name) ?? [];
-  const named = model.trim().replace(/\s+/g, '/'); // as reviewMarker writes it
+  const [, vendor = '', model = ''] = /^([^(/]*)[(/]*([^)]*)/.exec(name) ?? [];
   return {
     vendor: names.get(vendor) ?? vendor,
     known: names.has(vendor),
-    model: named === 'default' ? '' : named,
-    machine: machine.trim(),
+    model: model === 'default' ? '' : model,
+    machine,
   };
 }
 
