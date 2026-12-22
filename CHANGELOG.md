@@ -5,10 +5,19 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
-### Fixed
+## [0.26.0] — 2026-12-22
+
+After installing it, run `crew upgrade --apply` in each project (it opens a PR with the new rules and skills), then `crew adapters build` for the local host files.
+
+### Changed
+- `crew pr open` no longer turns on GitHub auto-merge when no review is required (solo, `review.approvals: 0`) unless `review.auto_merge: true` opts in, and `crew task next` leaves such PRs to the human (#221).
 - One agent under two names can no longer approve its own PR, now or after the fallback time: on one machine a review does not count when the names are one vendor and one of them has no model (`claude` and `claude/opus`, `gemini` and `antigravity/...`), or when the reviewer is an agent whose terminal lost its name (`human`). A person reviews with the new `crew pr review --person`, in a terminal window. Codex is recognised by `CODEX_THREAD_ID`, so it no longer turns into `human`. `crew pr review` refuses it and says why, crew-guard and `crew task next` follow the same rule. An unknown vendor name no longer passes for another vendor, and two names that may be one agent give one approval. **Open PRs:** an approval that relied on this returns to "waiting for review" when crew-guard next runs (#230).
-- `crew task claim`, and `crew task next` when it hands back an unfinished task, return the task text in `artifacts.task`: an agent whose sandbox blocks `gh` (Codex, Antigravity) can read its task (#224).
+
+### Added
 - Antigravity without a window (`agy -p`): `crew adapters build` writes allow rules for the crew steps of one task to `.agents/plugins/crew/headless-settings.json`. They apply only when passed with `--settings` (#224).
+
+### Fixed
+- `crew task claim`, and `crew task next` when it hands back an unfinished task, return the task text in `artifacts.task`: an agent whose sandbox blocks `gh` (Codex, Antigravity) can read its task (#224).
 - `crew doctor` no longer advises `codex --trust`, which Codex does not have: it shows the config lines that work, also for `codex exec` (#224).
 - When a task was claimed under another agent name on this machine (for example in the terminal, then continued over MCP), `lease_lost`, `not_owner` and `crew check` name both identities and say how to finish the task (#223).
 - Codex passes `CREW_WORKTREES` to the crew MCP server, so task folders go where the machine says (#223). Run `crew adapters build` to get it.
@@ -20,7 +29,6 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 - `crew <group> --help` (for example `crew task --help`) lists the subcommands (#227).
 - The PRD approval hint no longer points to the `crew:prd-approval` issue before it exists (#227).
 - `--hosts` accepts a list that arrives as one space-separated value, which is what PowerShell and the npm shim make of an unquoted `claude,codex` (#227).
-- `crew pr open` no longer turns on GitHub auto-merge when no review is required (solo, `review.approvals: 0`) unless `review.auto_merge: true` opts in, and `crew task next` leaves such PRs to the human (#221).
 - `crew check` warns that descendants may still be running if Windows refuses to terminate a timed-out step's process tree (#137).
 
 ## [0.25.0] — 2026-12-19
