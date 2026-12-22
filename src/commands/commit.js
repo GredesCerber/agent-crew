@@ -40,7 +40,7 @@ export default {
     }
     const me = agentId();
     const lease = (deps.checkLease ?? checkLease)({ id, me });
-    if (lease.state === 'lost') return leaseLostError(fail, id, lease, me);
+    if (lease.state === 'lost') return leaseLostError(fail, id, lease, me, { folder: root });
 
     git(['add', '-A'], { cwd: root });
     // .crew/ is gitignored (local state), but before/after screenshots belong to the PR (crew shots).

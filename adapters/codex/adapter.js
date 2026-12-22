@@ -72,9 +72,9 @@ export default {
       '',
       serverBlock('crew', {
         command: 'crew', args: ['mcp'], env: { CREW_AGENT: 'codex' },
-        // Codex filters the MCP environment. Keep the worker's lease identity and gh auth,
+        // Codex filters the MCP environment. Keep the worker's lease identity, this machine's task folder (#223) and gh auth,
         // but serialize only variable names, never credentials or a machine-specific id.
-        env_from: ['CREW_AGENT_ID', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_HOST', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'],
+        env_from: ['CREW_AGENT_ID', 'CREW_WORKTREES', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_HOST', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'],
         // #12: codex exec (crew worker) runs with approval policy never; without this every crew_* call is rejected
         // ("MCP tool call requires approval, but approval policy is never"). We allow only the crew server:
         // over MCP it exposes only agent commands (agentCommands); dangerous init/labels/github setup are not included.

@@ -546,9 +546,9 @@ const digest = (files) => createHash('sha256').update(JSON.stringify(files.map((
 
 test('Codex and Antigravity get no hook in this pilot: what they generate is byte-identical to 0.16.0', () => {
   // digests of the output at 58def1e (before #29) for the fixed input above; a deliberate adapter change updates them
-  // (antigravity: #155 reworded the terminal-identity rule)
+  // (antigravity: #155 reworded the terminal-identity rule; codex: #223 forwards CREW_WORKTREES)
   const BEFORE = {
-    codex: { linux: '2a15b5a0f493e0ac60de78192e55f456b0b62b5e341a506c75612be6dc40370b', win32: '82af6f46ae7d83b00a9881bde543a756f2e87186bbeb2ebd29daa761c8cc3d2b' },
+    codex: { linux: '8d4f009e182c117b85ba91357e26c5eb6805403dee8a51188bfc51f75ae634da', win32: '1c8f2bc6078b3f741d618828273a7e4e8f9dbaffb7300fab34e38323fdd29e86' },
     antigravity: { linux: '777fd0a42642c083fc16d490c67b9beb580fec5e9149a1bf60bec00721311c8b', win32: 'bc67f71f4d6376148954303cb67fa273d28a1625ceaec80668ca5dc3309b7136' },
   };
   for (const [name, adapter] of [['codex', codex], ['antigravity', antigravity]]) {
