@@ -339,6 +339,10 @@ test('#134: a project Codex does not trust stops the worker before it takes a ta
     const r = await runWorker({ host: 'codex', station }, deps);
     assert.equal(r.error.code, 'host_untrusted');
     assert.match(r.error.cause_hint, /\[projects\.'\/srv\/app'\]/);
+    deps.adapters.codex = { ...deps.adapters.codex, trustState: () => ({ state: 'unknown', reason: 'could not read it: EACCES', config: '/home/u/.codex/config.toml' }) };
+    const unread = await runWorker({ host: 'codex', station }, deps);
+    assert.equal(unread.error.code, 'host_untrusted', 'not known is not trusted');
+    assert.match(unread.error.cause_hint, /could not read \/home\/u/);
     assert.deepEqual([calls.next, calls.claim, calls.spawn], [0, [], []]);
   }
 });

@@ -250,9 +250,10 @@ export async function runWorker(opts, deps = {}) {
   // #134: crew check runs the project's own commands outside the host's sandbox. Where the user has not told the host to
   // trust this project, the worker does not decide it for them, and stops before it takes anything.
   const trust = adapter.trustState?.({ root });
-  if (trust?.state === 'untrusted') {
-    return fail('host_untrusted', `Worker not started: ${host} does not trust this project (${trust.reason})`, {
-      cause_hint: codexTrustNote(trust),
+  if (trust && trust.state !== 'trusted') {
+    const unread = trust.state === 'unknown';
+    return fail('host_untrusted', unread ? `Worker not started: could not tell whether ${host} trusts this project (${trust.reason})` : `Worker not started: ${host} does not trust this project (${trust.reason})`, {
+      cause_hint: unread ? `crew could not read ${trust.config}: check that file, crew doctor shows codex_trust` : codexTrustNote(trust),
       retry: `crew worker --host ${host}, after a person has trusted the project once`,
       stop_when: 'you are an agent: trusting a project is a person\'s decision',
     });
