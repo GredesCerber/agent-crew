@@ -3,11 +3,11 @@
 // and what the person can do next, so the page itself stays a thin renderer.
 import { labelValue, parseMarkers, currentOwner, ownerActivityAt } from './issues.js';
 import { prChecks, prQueue, riskOfPr, prRiskOf } from './queue.js';
-import { linkedIssue, authorAgent } from './guard.js';
+import { linkedIssue, authorAgent, principalOf } from './guard.js';
 import { QUESTION_LABEL, HUMAN_LABEL, questionMeta } from './questions.js';
 import { IDEA_LABEL, ideaMeta } from './ideas.js';
 import { handoverPolicy, explainPolicy } from './captain.js';
-import { sameAgent } from './session.js';
+import { mayBeAuthor } from './reviewer.js';
 import { RESEARCH_LABEL, budgetOf, researchIdOf, researchState, phaseOf } from './discovery.js';
 
 const ms = (x) => { const t = Date.parse(x ?? ''); return Number.isFinite(t) ? t : null; };
@@ -44,7 +44,7 @@ const BOT = /\[bot\]$|^github-actions$/;
  * commit of at least 7 characters. current: on the PR head now.
  */
 const review = (m, head = '') => (m.kind === 'review' && m.agent && m.verdict && m.sha && m.sha.length >= 7 && !BOT.test(m.by ?? '')
-  ? { agent: m.agent, verdict: m.verdict, current: String(head).startsWith(m.sha) } : null);
+  ? { agent: m.agent, verdict: m.verdict, current: String(head).startsWith(m.sha), ...(m.via === 'person' ? { person: true } : {}) } : null);
 /** Issues that are not finished work: closing them is housekeeping (a question answered, an idea turned down, a resume). */
 const NOT_WORK = [QUESTION_LABEL, IDEA_LABEL, 'crew:pause', 'crew:digest', 'crew:prd-approval', 'crew:captain', 'epic'];
 /** A task closed as done (not "not planned", not an answered question or an idea). */
@@ -248,7 +248,7 @@ export function prsView(prs = [], { config = {}, now = Date.now() } = {}) {
     const author = authorAgent(p.body);
     for (const m of parseMarkers(p.comments ?? [])) {
       const r = review(m, p.headRefOid ?? '');
-      if (r) reviews.set(m.agent, { ...r, own: !!author && sameAgent(m.agent, author) });
+      if (r) reviews.set(principalOf(m.agent), { ...r, own: !!author && mayBeAuthor(m.agent, author, { person: r.person }) });
     }
     return {
       number: p.number,
