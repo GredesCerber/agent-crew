@@ -9,7 +9,7 @@ import { loadConfig, agentId } from '../core/config.js';
 import {
   listIssues, viewIssue, setStatus, comment, marker, currentOwner, parseMarkers, ownerState, safeText,
   labelValue, tierAllows, slugify, isStale, pauseIssues, PAUSE_LABEL, STATUS, TIERS,
-  afterIssues, decidePromotions, cancelledText, loadDependencies, claimGate, blockedNote, leaseOf, ownsLease,
+  taskText, afterIssues, decidePromotions, cancelledText, loadDependencies, claimGate, blockedNote, leaseOf, ownsLease,
 } from '../core/issues.js';
 import { staleReviews, linksTo } from '../core/stale-review.js';
 import { prQueue, taskOrder, readOpenPrs, prsUnreadLine } from '../core/queue.js';
@@ -217,9 +217,10 @@ const next = {
       if (u.adopt_from) (deps.adopt ?? adoptTask)(u, me);
       const toInstall = needsInstall((deps.depsState ?? depsState)(u.path, config));
       return ok(`Finish your own task first: #${u.id} (worktree ${u.path}, ${u.ahead} commit(s), no PR yet)${u.adopt_from ? `, taken over from your ended session ${u.adopt_from}` : ''}`, {
-        artifacts: { kind: 'resume', issue: u.id, worktree: u.path, branch: u.branch, commits: u.ahead, ...(u.adopt_from ? { adopted_from: u.adopt_from } : {}), ...(toInstall.length ? { deps: toInstall } : {}) },
+        artifacts: { kind: 'resume', issue: u.id, worktree: u.path, branch: u.branch, commits: u.ahead, ...(u.task ? { task: u.task } : {}), ...(u.adopt_from ? { adopted_from: u.adopt_from } : {}), ...(toInstall.length ? { deps: toInstall } : {}) },
         next_actions: [
           ...claimNextActions(u.id, u.path, toInstall).slice(0, 2 + toInstall.length),
+          ...(u.task ? [readTask(u.id, u.task)] : []),
           `crew task heartbeat ${u.id} — the lease may be close to expiring`,
           `see what is done: git -C ${JSON.stringify(u.path)} log --oneline origin/main..HEAD, and your last handoff in gh issue view ${u.id}`,
           'finish the task: crew commit → crew check → crew pr open',
@@ -358,18 +359,26 @@ function openPrs(root) {
  * What to do after claim. A CLI user does cd, while the MCP server lives in the project root —
  * so the crew_check / crew_commit / crew_pr_open tools must be passed cwd = worktree explicitly.
  */
-export function claimNextActions(id, worktree, deps = []) {
+export function claimNextActions(id, worktree, deps = [], task = null) {
   const cwdJson = JSON.stringify(worktree);
   return [
     `cd ${worktree}`,
     ...needsInstall(deps).map(installLine), // #92: right after cd; crew never runs the install itself
     `MCP: pass cwd: ${cwdJson} to every crew_check, crew_commit, crew_pr_open (otherwise they run in the project root, not on the task branch)`,
-    `read the task: gh issue view ${id}`,
+    readTask(id, task),
     'tests from the acceptance criteria first, then the implementation',
     'crew commit -m "..."',
     'crew check (green on the committed HEAD), then crew pr open',
   ];
 }
+
+/** Where the task text is (#224): in the response itself; gh only for what the response does not carry. */
+const readTask = (id, task) => {
+  if (!task) return `read the task: gh issue view ${id}`;
+  return task.truncated
+    ? `read the task in artifacts.task; it is CUT, the end may hold acceptance criteria: gh issue view ${id} has all of it (if gh does not work here: crew task status ${id} blocked --note "the task text is cut")`
+    : `read the task in artifacts.task (its comments: gh issue view ${id} --comments)`;
+};
 
 const claim = {
   name: 'task claim',
@@ -466,7 +475,8 @@ const claim = {
       });
     }
     const toInstall = needsInstall((deps.depsState ?? depsState)(ws.worktree, config));
-    const next_actions = claimNextActions(id, ws.worktree, toInstall);
+    const task = taskText(issue);
+    const next_actions = claimNextActions(id, ws.worktree, toInstall, task);
     if (ws.reused) {
       next_actions.unshift(ws.continued
         ? `this branch continues ${ws.continued}, the work the previous owner pushed — run git log origin/main..HEAD first, continue from what is there`
@@ -479,7 +489,7 @@ const claim = {
     }
     return ok(`Claimed #${id}: ${issue.title}${ws.reused ? ' (continuing a previous attempt)' : ''}`, {
       artifacts: {
-        issue: id, branch: ws.branch, worktree: ws.worktree, agent: me, reused: ws.reused, local_files: ws.copied ?? [],
+        issue: id, branch: ws.branch, worktree: ws.worktree, agent: me, reused: ws.reused, local_files: ws.copied ?? [], task,
         ...(gate.takeover ? { takeover: gate.takeover } : {}), ...(st === 'blocked' ? { was_blocked: true } : {}), ...(ws.continued ? { continued: ws.continued } : {}),
         ...(toInstall.length ? { deps: toInstall } : {}),
       },
@@ -885,7 +895,7 @@ export function unfinishedWork(root, me, {
     const owner = i && currentOwner(i.comments ?? []);
     if (!i || i.state === 'CLOSED' || labelValue(i, 'status') !== 'claimed' || owner?.agent !== w.pinned) continue;
     const { pinned, ...rest } = w;
-    out.push({ ...rest, ahead: ahead(w.path), adopt_from: pinned === me ? null : pinned, ...(pinned !== me && owner.at ? { adopt_at: owner.at } : {}) });
+    out.push({ ...rest, ahead: ahead(w.path), ...(i.body == null ? {} : { task: taskText(i) }), adopt_from: pinned === me ? null : pinned, ...(pinned !== me && owner.at ? { adopt_at: owner.at } : {}) });
   }
   return out;
 }

@@ -66,8 +66,8 @@ was correct.
 **What refused or confused it.**
 - First run: the project was not trusted, so `.codex/config.toml` (the MCP server) was ignored, and shell `gh` got
   HTTP 401 inside the sandbox. The agent stopped without changes. `crew up` does say "confirm trust for the
-  project" for an interactive `codex`, but `codex exec` has no trust prompt and nothing reports an untrusted project
-  (finding 5).
+  project" for an interactive `codex`, but `codex exec` has no trust prompt. `crew doctor` reports an untrusted
+  project, but advised a flag that does not exist (finding 5, corrected 2026-12-22).
 - The MCP route ran as `codex@<host>` while the shell had `CREW_AGENT=codex/gpt-6-luna`, and it ignored
   `CREW_WORKTREES` (worktree under `<repo>.worktrees/`) (finding 10).
 - As a reviewer it could not read the PR: sandboxed `gh` answered HTTP 401, and no `crew_*` tool returns a diff. It recorded `changes` with
@@ -86,7 +86,9 @@ shell (after a failed MCP attempt, below), and its note lists every failure belo
 - The first attempt went through `agentapi` and the desktop app; the CLI `agy` is the right entry point.
 - In print mode every terminal command and MCP call without an allow rule is denied silently; `--mode auto` does not
   allow them. Session-only rules (`--settings`, `command(crew task)` and so on, no `--dangerously-skip-permissions`)
-  fixed that (finding 9).
+  fixed that (finding 9). **Correction, 2026-12-22:** do not copy these rules. A `command(...)` rule compares only the
+  start of the line, so a command chained after it runs too, outside the sandbox. #224 ships rules for the crew MCP
+  tools only, and with them the same model opened its PR by itself.
 - Rules match the start of the command line, so the brief's `$env:CREW_AGENT=...; crew ...` never matched. Setting the
   environment before starting `agy` fixed it (finding 13).
 - Inside its terminal sandbox `gh` cannot read its own config ("Access is denied"). The agent re-ran commands with

@@ -111,6 +111,7 @@ export function projectRoots(root, git = gitIn(root)) {
  * Is `root` trusted in the user's Codex config?
  * -> { state: 'trusted' | 'untrusted' | 'unknown', config, reason }. 'unknown' when reading or parsing is uncertain.
  * A missing config or a project with no entry is 'untrusted': Codex has not been told to trust it.
+ * root: the folder whose entry decides, or where one is missing: the main checkout, also when asked from a worktree.
  * deps: env, home, platform, readFile (tests inject them; nothing here touches the real home).
  */
 export function trustState({ root, roots = [root], env = process.env, home, platform = process.platform, readFile = (p) => readFileSync(p, 'utf8') } = {}) {
@@ -119,7 +120,7 @@ export function trustState({ root, roots = [root], env = process.env, home, plat
   try {
     text = readFile(config);
   } catch (e) {
-    if (e?.code === 'ENOENT') return { state: 'untrusted', config, reason: 'no Codex config yet' };
+    if (e?.code === 'ENOENT') return { state: 'untrusted', config, reason: 'no Codex config yet', root: resolve(roots.at(-1)) };
     return { state: 'unknown', config, reason: `could not read it: ${e?.message ?? e}` };
   }
   const projects = parseProjects(text);
@@ -132,12 +133,12 @@ export function trustState({ root, roots = [root], env = process.env, home, plat
   // An entry on the folder itself decides, an explicit "untrusted" included; otherwise a trusted repository root does (#172).
   const own = levelOf(root);
   if (own !== null) {
-    return own === 'trusted' ? { state: 'trusted', config, reason: null } : { state: 'untrusted', config, reason: `trust_level is "${own}"` };
+    return own === 'trusted' ? { state: 'trusted', config, reason: null } : { state: 'untrusted', config, reason: `trust_level is "${own}"`, root: resolve(root) };
   }
   const others = [...new Set(roots.slice(1).map((r) => pathKey(r, platform)))].filter((k) => k !== pathKey(root, platform));
   const levels = others.map((k) => [k, levelOf(k)]).filter(([, l]) => l !== null);
   const trusted = levels.find(([, l]) => l === 'trusted');
   if (trusted) return { state: 'trusted', config, reason: null, via: trusted[0] };
-  if (levels.length) return { state: 'untrusted', config, reason: `trust_level of ${levels[0][0]} is "${levels[0][1]}"` };
-  return { state: 'untrusted', config, reason: 'the project has no entry' };
+  if (levels.length) return { state: 'untrusted', config, reason: `trust_level of ${levels[0][0]} is "${levels[0][1]}"`, root: resolve(roots.find((x) => pathKey(x, platform) === levels[0][0])) };
+  return { state: 'untrusted', config, reason: 'the project has no entry', root: resolve(roots.at(-1)) };
 }

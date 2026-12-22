@@ -7,6 +7,18 @@
 // path, so it is local and not committed.
 const IDENTITY = 'gemini'; // the vendor of the model behind Antigravity by default: what cross-vendor review compares
 
+/**
+ * #224: allow rules for a run with nobody to click Allow (agy -p denies every tool without a rule). The file does
+ * nothing until a person passes it: agy --settings <file>. Only the crew tools an agent needs for its own task, one
+ * by one, so a new command never joins by itself; no verdicts, merges, captain commands, nor task status,
+ * release, answer and inbox: they can also change other agents' tasks and questions.
+ * No command(...) rules: agy matches the start of the line and runs whatever is chained after it, outside its sandbox.
+ */
+export const HEADLESS_FILE = '.agents/plugins/crew/headless-settings.json';
+export const HEADLESS_TOOLS = [
+  'task_next', 'task_claim', 'task_heartbeat', 'status', 'check', 'commit', 'pr_open', 'pr_logs', 'ask',
+].map((t) => `crew_${t}`);
+
 const mcpEntry = (srv, platform) => {
   // Antigravity spawns stdio servers without a shell; npm's .cmd shims need cmd /c on Windows
   const winWrap = platform === 'win32' && ['npx', 'crew', 'npm'].includes(srv.command);
@@ -52,6 +64,7 @@ export default {
     const dir = '.agents/plugins/crew';
     files.push({ path: `${dir}/plugin.json`, commit: false, content: JSON.stringify({ name: 'crew', homepage: 'https://github.com/GredesCerber/agent-crew' }, null, 2) + '\n' });
     files.push({ path: `${dir}/mcp_config.json`, commit: false, content: JSON.stringify({ mcpServers: servers }, null, 2) + '\n' });
+    files.push({ path: HEADLESS_FILE, commit: false, content: JSON.stringify({ permissions: { allow: HEADLESS_TOOLS.map((t) => `mcp(crew_crew/${t})`) } }, null, 2) + '\n' });
     files.push({ path: `${dir}/rules/AGENTS.md`, commit: false, content: RULE(IDENTITY) });
 
     // skills and roles exactly as the Codex adapter writes them (same folder, same content): both hosts can be on
