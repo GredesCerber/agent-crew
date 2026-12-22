@@ -426,7 +426,7 @@ The most used ones in detail:
 | `crew task sweep` / `crew task promote` | return expired leases to the queue (never a claimed task that has an open linked PR) and move a `review` task back to `claimed` when its newest linked PR was closed without merging more than `lease_minutes` ago and no linked PR is open or merged / move `waiting` tasks to `ready` when their dependencies are closed as completed; a task whose dependency was closed as not planned stays `waiting` and is named with the captain's next step (run by CI) |
 | `crew kickoff [--apply]` | create issues and epics from the approved PRD (dry run by default) |
 | `crew status` | what is in the queue, who does what (a claimed task names the agent session that holds it, `claude/opus@host (@login)`, and its quiet time by the lease rule), what is blocked, review tasks no open PR links to, the captain and when they were last active (with a warning when captain-only steps wait for a silent captain) |
-| `crew worker --host codex [--station build\|review]` | **experimental** (#134): a headless loop that staffs one station of the line: `build` takes tasks and runs an agent on each, `review` reviews PRs one per session and counts once the verdict is on the PR (humans only) |
+| `crew worker --host codex [--station build\|review]` | **experimental**: a headless loop that staffs one station of the line: `build` takes tasks and runs an agent on each, `review` reviews PRs one per session and counts once the verdict is on the PR (humans only) |
 | `crew factory [--days 14]` | the line at a glance: each station (queue → build → review) with its work in progress, median time and skill kit, whether Actions run, the bottleneck and the worker to start for it |
 | `crew flow [--days 14]` | how work flows through the stations (queue → build → review), team-wide from GitHub: throughput, lead time, median time per station, the bottleneck and what to do about it, work in progress, merged PRs that closed no task |
 | `crew metrics`, `crew eval` | per-agent metrics from the event log / comparing agents on reference tasks |
@@ -475,7 +475,7 @@ crew kickoff --apply      # create tasks and epics, only if the PRD is approved
 
 ## crew worker
 
-> **Experimental.** It can still stall (#134). The supported path is an agent session working `crew task next`.
+> **Experimental.** It has had few live runs, so look at the PRs it opens. The supported path is an agent session working `crew task next`. `--host codex` cannot review yet where its sandbox blocks `gh`, as on Windows (#241).
 
 An agent can also work the queue headlessly: a human starts a worker and goes on with their own work.
 
@@ -508,7 +508,7 @@ Codex reads local session logs. For Claude, a status line command can save a sna
 - **Failure** includes a task that stayed `claimed` with a clean worktree and no unpushed commits. The worker runs `crew task release` with a note and a link to the log.
 - **Stops**: pause (`crew:pause`), empty queue, task limit, N failures in a row, 3 claim conflicts in a row, the agent will not start, the time or cost budget is used up.
 - Task progress goes to stderr, agent output to `.crew/logs/worker-<id>-*.log`, the result is a `crew/v1` answer with `artifacts: { done, failed, blocked, parked, stopped_reason, elapsed_min, cost_usd }`.
-- Codex is launched as `codex exec --json -s workspace-write -c sandbox_workspace_write.network_access=true -C <worktree> --add-dir <repo .git> -` (the prompt goes to stdin). Claude as `claude -p <prompt> --output-format json --permission-mode acceptEdits` with an explicit `--allowedTools` list.
+- Codex is launched as `codex exec --json -s workspace-write -c sandbox_workspace_write.network_access=true -c approval_policy="never" -c mcp_servers.crew.… -C <worktree> --add-dir <repo .git> -` (the prompt, with the text of the task, goes to stdin). The worker gives it its own crew MCP server with only the tools the station needs. That server works outside Codex's sandbox, and `crew_check` runs the project's check commands there, so the worker starts only in a project Codex trusts; otherwise it says what to do once. Claude as `claude -p <prompt> --output-format json --permission-mode acceptEdits` with an explicit `--allowedTools` list.
 - For humans only: the worker is not exposed over MCP.
 
 ## Metrics and eval
