@@ -41,6 +41,26 @@ export class CrewError extends Error {
   }
 }
 
+/** Other people's text for a terminal: control characters could move the cursor or hide lines, so they go. */
+const plain = (s) => String(s ?? '').replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b\u200e\u200f\u202a-\u202e\u2060-\u2069]/g, '');
+
+/** A list longer than this is shown by its count and its first names: a person needs the rest only in --json. */
+const LIST_WIDTH = 100;
+
+/** One artifact for a person (#242). The JSON output has every value whole. */
+function shown(value) {
+  if (value === null || typeof value !== 'object') return String(value);
+  if (typeof value.title === 'string' && typeof value.body === 'string') { // the task text of a claim (#224)
+    const text = `${plain(value.title)}\n\n${plain(value.body)}${value.truncated ? '\n[cut here: gh issue view shows the rest]' : ''}`;
+    return `\n${text.split('\n').map((l) => (l ? `    | ${l}` : '    |')).join('\n')}`;
+  }
+  const whole = JSON.stringify(value);
+  if (Array.isArray(value) && whole.length > LIST_WIDTH && value.every((x) => typeof x === 'string' && x.length < 60)) {
+    return `${value.length}: ${value.slice(0, 3).join(', ')}, ... (all with --json)`;
+  }
+  return whole;
+}
+
 export function render(result, { json }) {
   if (json) return JSON.stringify(result, null, 2);
   const icon = { success: '✔', warning: '!', error: '✖' }[result.status] ?? '?';
@@ -50,7 +70,8 @@ export function render(result, { json }) {
     if (result.error.stop_when) lines.push(`  stop if:    ${result.error.stop_when}`);
   }
   for (const [k, v] of Object.entries(result.artifacts ?? {})) {
-    lines.push(`  ${k}: ${typeof v === 'object' ? JSON.stringify(v) : v}`);
+    const text = shown(v);
+    lines.push(`  ${k}:${text.startsWith('\n') ? '' : ' '}${text}`);
   }
   if (result.next_actions?.length) {
     lines.push('  next:');

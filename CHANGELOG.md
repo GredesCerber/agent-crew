@@ -12,6 +12,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 - `crew help` shows the 12 daily names, grouped around the task loop, one short line each. `crew help advanced` shows the rest: setup, planning, reports, automation. No command is renamed or removed (ADR 0002, step 1, #202).
 
 ### Fixed
+- In a terminal window `crew task claim` shows the task text as text, and a long list of files by its count. The JSON output is unchanged (#242).
 - `crew worker --host codex` finishes its tasks where `gh` is blocked in Codex's sandbox, as on Windows: the worker gives each run its own crew MCP server, with only the tools the station needs, and puts the task text into the prompt. The sandbox stays on, and Codex refuses anything that would need approval. In a project Codex does not trust the worker stops before it takes a task and says how to trust it once (#134).
 
 ## [0.26.0] — 2026-12-22
