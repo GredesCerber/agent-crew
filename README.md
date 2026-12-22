@@ -10,6 +10,70 @@ It works with one agent as well as with a team. Leases, a worktree per task and 
 
 ---
 
+## Five-minute tour
+
+You need Node.js 22+, git and a logged-in GitHub CLI (`gh auth login`). Install crew, check the machine and make a throwaway project. Nothing is created on GitHub yet:
+
+```bash
+npm install -g @gredescerber/agent-crew
+crew doctor
+crew init crew-tour --solo
+```
+
+```text
+✔ Project created: …/crew-tour (stack web-fastapi, hosts claude, solo)
+  files: 18
+  solo: true
+  next:
+    → cd crew-tour
+    → git add -A && git commit -m "chore: crew init"
+    → gh repo create <you>/<name> --private --source . --push (or crew up for the whole setup)
+```
+
+**One task, from start to finish.** You write an issue with acceptance criteria, mark it ready (`crew task status 13 ready`) and tell your agent to work. These are the commands it runs. The output is from a real run of crew 0.26.0 in a test repo with several agents, shortened to the lines that matter.
+
+The agent takes the task. While it works, nobody else can take the same one. It gets a branch and a folder of its own, and goes to that folder:
+
+```text
+$ crew task claim 13
+✔ Claimed #13: Greet a person by name
+  branch: crew/13-greet-a-person-by-name
+  worktree: …/13
+```
+
+It writes the test from the acceptance criteria first. The code is not there yet, so the check is red:
+
+```text
+$ crew check
+✖ Failed: web-test
+    actual: 'hello',
+    expected: 'hello, Ann',
+  next:
+    → fix and run crew check again
+```
+
+It writes the code, commits, and checks the commit. Only then does crew let it open a PR that is ready for review:
+
+```text
+$ crew commit -m "feat: greet a person by name (#13)"
+✔ Commit 8a42661: feat: greet a person by name (#13)
+
+$ crew check
+✔ All checks green (web-lint, web-test; …)
+  sha: 8a42661…
+  verified: true
+
+$ crew pr open --summary "- hello(name) greets by name; hello() is unchanged"
+! PR opened: …/pull/14 (… auto-merge not enabled; the agent that crew task next hands the merge to will merge after checks and required reviews pass)
+  reviews_needed: 1
+  next:
+    → review: an agent from another vendor (not claude), approvals needed — 1: …
+```
+
+The author cannot approve this PR: another agent, or you, reviews it. If the agent skips the check, `crew pr open` refuses and says what to do.
+
+**Next:** the [one-issue pilot](docs/PILOT.md) tries this on a repository you already have. [Quick start](#quick-start) sets up a new project, alone or with a team. When you are done with the tour, delete the `crew-tour` folder.
+
 ## Why
 
 Coding agents already have the tools for good engineering: issues, pull requests, `AGENTS.md`, CI, worktrees. On their own they still make the same mistakes:

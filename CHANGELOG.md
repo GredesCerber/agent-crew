@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Added
+- A five-minute tour in both READMEs: install, a throwaway project, and one task from claim to PR with real output (#183).
+
 ### Changed
 - `crew help` shows the 12 daily names, grouped around the task loop, one short line each. `crew help advanced` shows the rest: setup, planning, reports, automation. No command is renamed or removed (ADR 0002, step 1, #202).
 

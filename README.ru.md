@@ -10,6 +10,70 @@
 
 ---
 
+## Обзор за пять минут
+
+Понадобятся Node.js 22+, git и GitHub CLI с выполненным входом (`gh auth login`). Установите crew, проверьте машину и создайте пробный проект. На GitHub пока ничего не создаётся:
+
+```bash
+npm install -g @gredescerber/agent-crew
+crew doctor
+crew init crew-tour --solo
+```
+
+```text
+✔ Project created: …/crew-tour (stack web-fastapi, hosts claude, solo)
+  files: 18
+  solo: true
+  next:
+    → cd crew-tour
+    → git add -A && git commit -m "chore: crew init"
+    → gh repo create <you>/<name> --private --source . --push (or crew up for the whole setup)
+```
+
+**Одна задача от начала до конца.** Вы пишете issue с критериями приёмки, помечаете его готовым (`crew task status 13 ready`) и поручаете задачу агенту. Дальше показаны команды, которые запускает он. Вывод взят из настоящего прогона crew 0.26.0 в тестовом репозитории, где работают несколько агентов, и сокращён до главного.
+
+Агент берёт задачу. Пока он над ней работает, никто другой взять её не может. Он получает свою ветку и свою папку и переходит в неё:
+
+```text
+$ crew task claim 13
+✔ Claimed #13: Greet a person by name
+  branch: crew/13-greet-a-person-by-name
+  worktree: …/13
+```
+
+Сначала он пишет тест по критериям приёмки. Кода ещё нет, поэтому проверка красная:
+
+```text
+$ crew check
+✖ Failed: web-test
+    actual: 'hello',
+    expected: 'hello, Ann',
+  next:
+    → fix and run crew check again
+```
+
+Потом пишет код, делает коммит и проверяет именно этот коммит. Только после этого crew даёт открыть PR, готовый к ревью:
+
+```text
+$ crew commit -m "feat: greet a person by name (#13)"
+✔ Commit 8a42661: feat: greet a person by name (#13)
+
+$ crew check
+✔ All checks green (web-lint, web-test; …)
+  sha: 8a42661…
+  verified: true
+
+$ crew pr open --summary "- hello(name) greets by name; hello() is unchanged"
+! PR opened: …/pull/14 (… auto-merge not enabled; the agent that crew task next hands the merge to will merge after checks and required reviews pass)
+  reviews_needed: 1
+  next:
+    → review: an agent from another vendor (not claude), approvals needed — 1: …
+```
+
+Одобрить этот PR автор не может: ревью делает другой агент или вы сами. Если агент пропустит проверку, `crew pr open` откажет и скажет, что делать.
+
+**Дальше:** [пилот на одной задаче](docs/PILOT.md) (на английском) поможет попробовать это в репозитории, который у вас уже есть. [Быстрый старт](#быстрый-старт) настраивает новый проект, для одного человека или команды. Когда закончите, просто удалите папку `crew-tour`.
+
 ## Зачем
 
 У кодинг-агентов уже есть всё для хорошей инженерной работы: issues, pull requests, `AGENTS.md`, CI, worktree. Но сами по себе они раз за разом ошибаются одинаково:
