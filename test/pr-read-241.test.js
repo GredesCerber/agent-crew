@@ -195,7 +195,7 @@ test('crew task next hands the note over with the fix', async () => {
   assert.equal(q[0].kind, 'fix');
   assert.match(q[0].notes[0].note, /Handle the empty name/);
   const next = commands.find((c) => c.name === 'task next');
-  const base = { me: 'codex@pc', login: 'dev', team: null, config: TWO, root: '.', ready: [], questions: { open: [], closed: [] }, leaseOwner: () => 'codex@pc', updateHint: () => null, pauseIssues: [], unfinished: () => [] };
+  const base = { me: 'codex@pc', login: 'dev', team: null, config: TWO, root: '.', ready: [], questions: { open: [], closed: [] }, leaseOwner: () => 'codex@pc', updateHint: () => null, pauseGuard: () => null, unfinished: () => [] };
   const r = await next.run({}, { ...base, prs: [pr([said('claude@pc', 'changes', 'Handle the empty name.')])] });
   assert.equal(r.artifacts.kind, 'fix', JSON.stringify(r).slice(0, 300));
   assert.match(r.artifacts.review_notes[0].note, /Handle the empty name/);
