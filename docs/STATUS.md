@@ -11,6 +11,8 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - Draft PR [#106](https://github.com/GredesCerber/agent-crew/pull/106) for [#104](https://github.com/GredesCerber/agent-crew/issues/104): the Claude Code cloud-session report. Its three findings are already fixed (#108, #126, #127); the text still calls them open.
 
 ## Done recently
+- 2026-12-23 0.28.0 prepared (task [#252](https://github.com/GredesCerber/agent-crew/issues/252)): only #241 below. It is out once `npm view @gredescerber/agent-crew dist-tags` shows it; after the merge come the tag `v0.28.0` and the maintainer's `npm stage approve`.
+- 2026-12-23 [#241](https://github.com/GredesCerber/agent-crew/issues/241): `crew pr read` gives a reviewer the task and the diff in pages pinned to one commit, and `crew task next` gives the author the review note, so both work where `gh` is blocked. PR [#251](https://github.com/GredesCerber/agent-crew/pull/251). Live: a Codex worker reviewed, a Codex agent fixed after a review, Antigravity reviewed (with a test-only allow list: reviews stay out of its unattended tool list).
 - 2026-12-23 0.27.0 released (npm `latest`, [GitHub Release](https://github.com/GredesCerber/agent-crew/releases/tag/v0.27.0)): everything below down to 0.26.0. PR [#248](https://github.com/GredesCerber/agent-crew/pull/248). A project already on 0.26.0 needs only the new package, its files do not change.
 - 2026-12-23 [#245](https://github.com/GredesCerber/agent-crew/issues/245): both READMEs start with a plain sentence and a picture; the repository description and topics match (approved by the maintainer).
 - 2026-12-23 [#134](https://github.com/GredesCerber/agent-crew/issues/134): `crew worker --host codex` gives each run its own crew MCP server with only the tools the station needs, and starts only in a project Codex trusts. Two live tasks reached a PR with gpt-6-luna. [#242](https://github.com/GredesCerber/agent-crew/issues/242): the task text reads as text in a terminal.
@@ -41,11 +43,10 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - 2026-12-22 - A review needs names that show two agents: on one machine, one vendor with a model missing on either side is treated as one agent; a worker's `-w<pid>` name is its own agent (its terminal and MCP server share it). An agent that lies on purpose is out of scope (#230).
 
 ## Next steps
-1. Bring the projects that use crew to 0.27.0, solo ones first: before 0.26.0 their `crew pr open` turns on auto-merge (#221). From 0.25.0 or older: `crew upgrade --apply`, then `crew adapters build`.
-2. [#241](https://github.com/GredesCerber/agent-crew/issues/241): PR diff and review notes over MCP, so Codex and Antigravity can review and fix where `gh` is blocked.
-3. [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
-4. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.
-5. Verify #178 in a real Claude Code web session, then decide PR #190; decide draft PR #106.
+1. Bring the projects that use crew to 0.28.0 (`crew upgrade --apply` for the new crew-review skill), solo ones first: before 0.26.0 their `crew pr open` turns on auto-merge (#221). From 0.25.0 or older: `crew upgrade --apply`, then `crew adapters build`.
+2. [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
+3. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.
+4. Verify #178 in a real Claude Code web session, then decide PR #190; decide draft PR #106.
 
 ## Open questions
 - [#185](https://github.com/GredesCerber/agent-crew/issues/185): may `crew commit` / `crew pr open` accept a non-task branch? A GPT-6.3 Astra analysis (2026-12-18) recommends keeping the refusal: zero `not_task_branch` refusals in 584 local metric events, and relaxing it widens what agents can do. Instead, a small task to make the refusal message explain how to get back to the task. Waiting for the maintainer.
@@ -59,6 +60,7 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - Source checkout: there are no dependencies and no package lock, so `npm ci` exits with `EUSAGE`. Use `npm link` from the checkout. A globally installed `crew` from npm can lag behind main (it stamps its own version into PR bodies).
 - Antigravity without a window: `agy -p <prompt> --mode auto --settings .agents/plugins/crew/headless-settings.json --add-dir <task folders>` (docs/AGENT-SETUP.md). Never add `command(...)` allow rules: only the start of the line is compared, and a chained command runs outside the sandbox. `--output-format stream-json` shows what was denied. The older `agentapi new-conversation` starts an agent with no workspace that works in the caller's current folder: never run it from this repository.
 - A full `npm test` is heavy; run `crew check` for several branches one after another, not in parallel, or timing tests fail spuriously. Other projects' test runs on the same machine can exhaust memory (`gh` then fails with "cannot allocate memory").
+- A test that reaches GitHub by mistake passes where `gh` is signed in and fails in CI. Run a new test once with `GH_CONFIG_DIR` set to an empty folder.
 - Parallel PRs all add CHANGELOG lines: after each merge the next branch needs a rebase; merge them one at a time.
 - `crew pr merge` removes the merged task's worktree. An agent still working in that folder has to start its next task from a fresh claim.
 - Running `crew pr open --summary ...` again on an open PR rewrites its "What was done" section with the new summary.
