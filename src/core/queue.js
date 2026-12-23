@@ -110,7 +110,7 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
     const fixWhy = rs.changes.length ? `reviewer requests changes (${rs.changes.join(', ')})` : conflict ? 'conflict with main'
       : checks.check === 'failure' ? 'red check' : checks.guard === 'failure' ? `crew-guard: ${checks.guardText || `a rule is broken (crew guard --pr ${pr.number} shows which)`}` : null;
     if (fixWhy) {
-      out.push({ kind: 'fix', number: pr.number, title: pr.title, issue: linkedIssue(pr.body), risk, ...flag, age, mine, reason: fixWhy, reviewable: false });
+      out.push({ kind: 'fix', number: pr.number, title: pr.title, issue: linkedIssue(pr.body), risk, ...flag, age, mine, reason: fixWhy, ...(rs.change_notes.length ? { notes: rs.change_notes } : {}), reviewable: false });
       continue;
     }
     // #53: the captain's PR that changes the rules needs an approval from another GitHub account, however many it has.

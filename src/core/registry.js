@@ -37,6 +37,7 @@ import prMerge from '../commands/pr-merge.js';
 import digest from '../commands/digest.js';
 import tick from '../commands/tick.js';
 import prLogs from '../commands/pr-logs.js';
+import prRead from '../commands/pr-read.js';
 import ideaCmds from '../commands/idea.js';
 import captainCmds from '../commands/captain.js';
 import discoverCmds from '../commands/discover.js';
@@ -60,7 +61,7 @@ export const CWD_ARG = {
 /** Command arguments including the shared ones (cwd). */
 export const argsOf = (cmd) => [...(cmd.args ?? []), ...(cmd.usesCwd && !(cmd.args ?? []).some((a) => a.name === 'cwd') ? [CWD_ARG] : [])];
 
-export const commands = [...task, ...kickoff, check, ...pr, prMerge, guard, status, commit, init, up, adapters, labels, ...compliance, doctor, worker, github, metrics, evalCmd, shots, board, upgrade, ...askCmds, mergeReady, digest, tick, prLogs, ...ideaCmds, ...captainCmds, ...discoverCmds, ...skillCmds, flowCmd, factoryCmd, drift];
+export const commands = [...task, ...kickoff, check, ...pr, prMerge, guard, status, commit, init, up, adapters, labels, ...compliance, doctor, worker, github, metrics, evalCmd, shots, board, upgrade, ...askCmds, mergeReady, digest, tick, prLogs, prRead, ...ideaCmds, ...captainCmds, ...discoverCmds, ...skillCmds, flowCmd, factoryCmd, drift];
 
 /** For MCP: only commands safe for agents (no init/labels/adapters; a human does those). */
 export const agentCommands = commands.filter((c) => c.agent !== false);

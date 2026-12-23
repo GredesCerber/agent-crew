@@ -223,6 +223,13 @@ export function fileViolations(files = [], { allowedAcceptance = [], protect = {
   return { protectedHits: [...new Set(protectedHits)], softHits: [...new Set(softHits)], acceptanceHits: [...new Set(acceptanceHits)] };
 }
 
+const NOTE_MAX = 8_000;
+/** What a reviewer wrote, without the marker, crew's own heading and hidden comments (#241). */
+function reviewNote(body) {
+  const text = String(body ?? '').replace(/<!--[\s\S]*?-->/g, '').replace(/\r\n/g, '\n').trim().replace(/^(?:✅|❌) \*\*Review by [^\n]*\n*/, '').trim();
+  return { note: text.slice(0, NOTE_MAX), truncated: text.length > NOTE_MAX };
+}
+
 /**
  * Review markers: <!-- crew:review verdict=approve|changes agent=<id> sha=<commit> [via=person] -->. via=person:
  * crew pr review --person, so a nameless reviewer is a person and not an agent that lost its name (#230).
@@ -247,7 +254,7 @@ export function reviewState(comments = [], { headSha, author, authors = [], prLo
       const f = Object.fromEntries([...m[1].matchAll(/(\w+)=(\S+)/g)].map((x) => [x[1], x[2]]));
       if (!f.agent || !f.verdict || !f.sha) continue;
       // one principal per reviewer (#4): its sessions (claude@pc#2) and case variants share one slot, the latest verdict wins
-      latest.set(principalOf(f.agent), { agent: f.agent, verdict: f.verdict, sha: f.sha, at: c.createdAt, login: c.author?.login ?? null, person: f.via === 'person' });
+      latest.set(principalOf(f.agent), { agent: f.agent, verdict: f.verdict, sha: f.sha, at: c.createdAt, login: c.author?.login ?? null, person: f.via === 'person', body: c.body });
     }
   }
   const onHead = [...latest.values()].filter((r) => headSha && r.sha.length >= 7 && headSha.startsWith(r.sha));
@@ -258,11 +265,14 @@ export function reviewState(comments = [], { headSha, author, authors = [], prLo
   const fallback = policy.require === 'other-vendor' && Number.isFinite(created) && now - created > policy.fallback_minutes * 60_000;
   const eligible = policy.require === 'other-agent' || fallback ? notAuthor : otherVendor;
   const approved = distinctReviewers(eligible.filter((r) => r.verdict === 'approve'));
+  const asked = eligible.filter((r) => r.verdict === 'changes');
   return {
     approvals: approved.map((r) => r.agent),
     // the GitHub account each counted approval was written from, in the same order (#53); null when unknown
     accounts: approved.map((r) => r.login),
-    changes: eligible.filter((r) => r.verdict === 'changes').map((r) => r.agent),
+    changes: asked.map((r) => r.agent),
+    // #241: their words, for the author; only of verdicts that count, so a stranger's comment never gets here
+    change_notes: asked.map((r) => ({ from: r.agent, sha: r.sha, ...reviewNote(r.body) })),
     stale: [...latest.values()].filter((r) => !onHead.includes(r)).map((r) => r.agent),
     self: onHead.some(byWriter),
     // verdicts on this head that may be the author's own, so nobody wonders why they do not count

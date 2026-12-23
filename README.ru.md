@@ -384,7 +384,7 @@ Work
   crew check   Run the project's checks: linter, types, tests
   crew commit  Commit the work of the task
   crew pr      Submit, review and merge the work
-               open, review, waive, merge, logs
+               open, review, waive, merge, logs, read
   crew guard   See why a PR may or may not be merged
 
 Team
@@ -481,7 +481,7 @@ crew kickoff --apply      # создать задачи и эпики, толь�
 
 ## crew worker
 
-> **Экспериментальная команда.** Живых прогонов пока было мало, поэтому просматривайте PR, которые она открывает. Для обычной работы используйте сессию агента с командой `crew task next`. С `--host codex` воркер пока не может делать ревью там, где песочница Codex не пускает к `gh`, например в Windows (#241).
+> **Экспериментальная команда.** Живых прогонов пока было мало, поэтому просматривайте PR, которые она открывает. Для обычной работы используйте сессию агента с командой `crew task next`.
 
 Агент может работать с очередью и без интерфейса. Человек запускает воркер и занимается своими делами.
 

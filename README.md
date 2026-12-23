@@ -384,7 +384,7 @@ Work
   crew check   Run the project's checks: linter, types, tests
   crew commit  Commit the work of the task
   crew pr      Submit, review and merge the work
-               open, review, waive, merge, logs
+               open, review, waive, merge, logs, read
   crew guard   See why a PR may or may not be merged
 
 Team
@@ -479,7 +479,7 @@ crew kickoff --apply      # create tasks and epics, only if the PRD is approved
 
 ## crew worker
 
-> **Experimental.** It has had few live runs, so look at the PRs it opens. The supported path is an agent session working `crew task next`. `--host codex` cannot review yet where its sandbox blocks `gh`, as on Windows (#241).
+> **Experimental.** It has had few live runs, so look at the PRs it opens. The supported path is an agent session working `crew task next`.
 
 An agent can also work the queue headlessly: a human starts a worker and goes on with their own work.
 
