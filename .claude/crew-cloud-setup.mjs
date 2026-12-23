@@ -1,8 +1,9 @@
 // Hand-written SessionStart hook for the crew source tree, not a product adapter.
 import { fileURLToPath } from 'node:url';
-import { run } from '../src/core/exec.js';
 
 if (process.env.CLAUDE_CODE_REMOTE === 'true') {
+  // loaded only in the cloud: a local session start runs nothing from src/
+  const { run } = await import('../src/core/exec.js');
   const cwd = fileURLToPath(new URL('../', import.meta.url));
   const linked = run('npm', ['link', '--offline', '--ignore-scripts', '--no-audit'], { cwd, allowFail: true });
   if (linked.code === 0) {

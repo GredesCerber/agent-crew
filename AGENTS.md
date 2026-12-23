@@ -22,7 +22,7 @@ The rules for a product built with it live in another file: `templates/product/A
 
 ### Agents in the cloud
 
-Claude Code on the web links crew from this checkout on startup. Its project MCP server also starts directly from the source, so the tools do not depend on a global install. The checkout does not pre-approve shell or MCP commands. Keep normal Claude Code approvals: a person decides whether to merge. The settings do not set a fixed agent name: crew honors an explicit vendor/model identity and otherwise recognizes Claude Code from its session environment.
+Claude Code on the web links crew from this checkout when a session starts or resumes. Its project MCP server also starts directly from the source, so the tools do not depend on a global install; start Claude Code in the repository root, from a subfolder the server is not found. The checkout does not pre-approve shell or MCP commands. Keep normal Claude Code approvals: a person decides whether to merge. The settings do not set a fixed agent name: crew honors an explicit vendor/model identity and otherwise recognizes Claude Code from its session environment.
 
 For Codex cloud and other hosts, run `npm link` from the checkout, not an install from npm. Set `CREW_AGENT` to your `vendor/model` (for example, `codex/gpt-6.2-astra`) in the environment that will run crew. Run `crew doctor --json`: fix the identity before claiming anything if `agent_id` starts with `human@`. Then use the normal crew loop below.
 

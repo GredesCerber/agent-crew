@@ -18,10 +18,9 @@ const mcpPath = '.mcp.json';
 
 test('#178: source checkout installs its startup hook without preapproving shell or MCP calls', () => {
   const settings = JSON.parse(read(settingsPath));
-  assert.deepEqual(settings.permissions?.allow ?? [], [], 'keep the caller permission prompts for shell and MCP, including merges');
-  const startup = settings.hooks.SessionStart.find((group) => group.matcher === 'startup');
-  assert.equal(startup.hooks[0].type, 'command');
-  assert.equal(startup.hooks[0].command, 'node "$' + '{CLAUDE_PROJECT_DIR}/.claude/crew-cloud-setup.mjs"');
+  // the whole file: no permissions, no mode, no approved MCP servers and no second hook can slip in
+  const command = 'node "$' + '{CLAUDE_PROJECT_DIR}/.claude/crew-cloud-setup.mjs"';
+  assert.deepEqual(settings, { hooks: { SessionStart: [{ matcher: 'startup|resume', hooks: [{ type: 'command', command, timeout: 120 }] }] } });
 });
 
 test('#178: CLI and MCP config preserve local vendor/model identity and detect a cloud session', () => {
@@ -55,6 +54,11 @@ test('#178: the configured MCP launches from the checkout without a linked crew'
   for (const name of ['crew_task_claim', 'crew_check', 'crew_commit', 'crew_pr_open']) {
     assert.ok(tools.includes(name), name);
   }
+});
+
+test('#178: a local SessionStart loads no code of the checkout', () => {
+  const hook = read('.claude/crew-cloud-setup.mjs');
+  assert.doesNotMatch(hook, /^import .*\.\.\//m, 'an import at the top would run src/ in every local session');
 });
 
 test('#178: a local SessionStart runs no npm command', () => {
@@ -94,7 +98,7 @@ test('#178: a cloud SessionStart links this checkout only; failures never imply 
     assert.match(failed.stdout, /node bin\/crew\.js doctor --json/);
   });
 
-test('#178: starting a cloud session leaves the checkout clean', () => {
+test('#178: npm link and an npm install leave nothing for git status', () => {
   // npm link makes the bin file executable, and the cloud runs npm install by itself: both showed up in git status
   const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
   assert.match(git('ls-files', '-s', 'bin/crew.js').stdout, /^100755 /);
