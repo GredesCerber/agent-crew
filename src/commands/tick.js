@@ -14,8 +14,11 @@ import { localChecks } from '../core/localci.js';
 
 const byName = (name) => taskCmds.find((c) => c.name === name);
 
-/** The latest workflow runs actionsHealth looks at first. */
-export const ACTIONS_RUNS_ARGS = ['run', 'list', '--limit', '5', '--json', 'databaseId,conclusion,status,createdAt'];
+/**
+ * The latest workflow runs actionsHealth looks at first. Many: in a private repository 15 of 16 scheduled runs are
+ * skipped on purpose (#256), and those say nothing.
+ */
+export const ACTIONS_RUNS_ARGS = ['run', 'list', '--limit', '40', '--json', 'databaseId,conclusion,status,createdAt'];
 
 /**
  * Are GitHub Actions running in this repo? Looks at the latest workflow runs: jobs that failed without running a
@@ -25,16 +28,21 @@ export function actionsHealth({ j = (args) => ghJson(args, { allowFail: true }) 
   const runs = j(ACTIONS_RUNS_ARGS);
   if (!Array.isArray(runs)) return { state: 'unknown', reason: 'gh could not list workflow runs' };
   if (!runs.length) return { state: 'unknown', reason: 'no workflow runs yet' };
-  const finished = runs.filter((r) => r.status === 'completed' && r.conclusion !== 'skipped');
-  if (finished.some((r) => r.conclusion === 'success')) return { state: 'ok', reason: null };
+  const finished = runs.filter((r) => r.status === 'completed' && !['skipped', 'cancelled'].includes(r.conclusion));
   const last = finished[0];
+  if (last?.conclusion === 'success') return { state: 'ok', reason: null };
   if (!last) return { state: 'unknown', reason: 'no finished runs among the latest' };
   // jobs a workflow skips by its own conditions say nothing; the ones that should have run but ran no step do
   const ran = (j(['run', 'view', String(last.databaseId), '--json', 'jobs'])?.jobs ?? []).filter((x) => x.conclusion !== 'skipped');
   const neverStarted = ran.length > 0 && ran.every((x) => (x.steps ?? []).length === 0);
-  if (!neverStarted) return { state: 'unknown', reason: `the latest runs failed (${last.conclusion}); see crew pr logs` };
-  const note = j(['api', `repos/{owner}/{repo}/check-runs/${ran[0].databaseId}/annotations`]);
+  const note = neverStarted ? j(['api', `repos/{owner}/{repo}/check-runs/${ran[0].databaseId}/annotations`]) : null;
   const said = Array.isArray(note) ? note.map((n) => n.message).find(Boolean) : null;
+  // With few runs an older success would hide for hours that Actions have stopped (#256), so the newest run decides alone
+  // when GitHub names the account as the cause. A job also fails without a step after a refused deployment or a broken
+  // matrix, and that says nothing about Actions.
+  const account = /billing|spending limit|payment/i.test(said ?? '');
+  if (!account && finished.slice(0, 5).some((r) => r.conclusion === 'success')) return { state: 'ok', reason: null };
+  if (!neverStarted) return { state: 'unknown', reason: `the latest runs failed (${last.conclusion}); see crew pr logs` };
   return { state: 'blocked', reason: said ?? 'jobs fail without running a step' };
 }
 
@@ -83,7 +91,7 @@ export default {
   summary: 'Run the scheduled CI job on this machine (leases, crew-guard, merges, promote, digest) when GitHub Actions do not run',
   agent: false,
   args: [
-    { name: 'every', type: 'number', description: 'repeat every N minutes until Ctrl+C (CI runs every 15)' },
+    { name: 'every', type: 'number', description: 'repeat every N minutes until Ctrl+C (CI runs every 15, in a private repo every 4 hours)' },
     { name: 'checks', type: 'boolean', description: 'also run crew check for open PRs here and post the check status (on by itself while Actions are blocked)' },
     { name: 'no_checks', type: 'boolean', description: 'never run PR checks on this machine' },
   ],

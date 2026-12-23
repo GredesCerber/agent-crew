@@ -11,7 +11,12 @@ on:
   push:
     branches: [main]
   schedule:
-    - cron: "*/15 * * * *" # return expired task leases
+    # The sweep job below: return expired task leases, merge ready PRs, update the digest.
+    # A public repository runs it every 15 minutes (free). A private one pays for every run, rounded up to a whole
+    # minute, so there it runs every 4 hours: about 180 minutes a month instead of about 2,900. To have it every
+    # 15 minutes in a private repository and pay for it: gh variable set CREW_SWEEP --body often
+    - cron: "*/15 * * * *"
+    - cron: "23 */4 * * *"
   # closing an issue → tasks that were waiting for it (status:waiting) move to ready (job promote)
   issues:
     types: [closed]
@@ -87,8 +92,14 @@ jobs:
         run: exit 1
 
   sweep:
-    if: github.event_name == 'schedule'
+    # One of the two schedules is this repository's; the run of the other one is skipped and costs nothing.
+    # When GitHub does not say whether the repository is private, the rare one is used.
+    if: >-
+      github.event_name == 'schedule' &&
+      (github.event.schedule == '*/15 * * * *') ==
+      (toJSON(github.event.repository.private) == 'false' || vars.CREW_SWEEP == 'often')
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write # crew merge-ready merges ready PRs
       issues: write # change status labels and write release markers
@@ -103,7 +114,7 @@ jobs:
       - env: { GH_TOKEN: "${{ github.token }}" }
         run: crew task sweep --json
       # A same-vendor review is counted via fallback_minutes, but the status will not recompute without an event.
-      # Every 15 minutes we recompute crew-guard for open PRs (code and config come from main, PR code is not executed).
+      # So each run recomputes crew-guard for open PRs (code and config come from main, PR code is not executed).
       - name: Recompute crew-guard for open PRs
         id: recompute
         env: { GH_TOKEN: "${{ github.token }}", CREW_HARNESS: "${{ vars.CREW_HARNESS }}" }

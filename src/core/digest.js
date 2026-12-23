@@ -1,5 +1,5 @@
 // Team digest without an LLM: what waits for a human, stale leases, PRs, idle members. `crew digest` prints it;
-// the sweep job posts it to one pinned issue every 15 minutes, so no agent session has to poll the repo.
+// the sweep job posts it to one pinned issue on its schedule, so no agent session has to poll the repo.
 import { reviewWithoutPr } from './stale-review.js';
 import { labelValue, ownerState, holderText, decidePromotions, cancelledText } from './issues.js';
 import { prQueue, OPEN_PRS_LIMIT, unlabeledText } from './queue.js';
@@ -126,7 +126,7 @@ export function renderDigest(model, { now = Date.now() } = {}) {
   const stamp = new Date(now).toISOString().replace('T', ' ').slice(0, 16);
   const out = [DIGEST_MARKER, `_Updated ${stamp} UTC by \`crew digest\` (no LLM). Edits here are overwritten._`, '',
     `**${c.ready}** ready · **${c.claimed}** in progress · **${c.human}** need a human · **${c.stale}** stale · ${model.prs_unread ? 'PRs: could not be read' : `**${c.prs}** PRs waiting`}`, ''];
-  // The issue is rewritten every 15 minutes: break @mentions (ours and any in titles) so nobody gets pinged each time.
+  // The issue is rewritten on every run: break @mentions (ours and any in titles) so nobody gets pinged each time.
   const quiet = (l) => l.replace(/@(?=[\w-])/g, '@​');
   if (model.phase === 'discovery') {
     const lc = model.lifecycle;

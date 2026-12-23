@@ -31,6 +31,15 @@ export const GUARD_RUNS_ARGS = ['api', 'repos/{owner}/{repo}/actions/workflows/c
 export { PRT_POLICY_URL };
 
 /**
+ * #256: a private repository that still has the old crew.yml, whose job runs every 15 minutes and is billed by the
+ * minute. yml: the project's workflow file, or null; isPrivate: false or unknown says nothing. → a note, or null
+ */
+export function scheduleCost(yml, isPrivate) {
+  if (isPrivate !== true || !/^[^#\n]*cron:\s*["']?\*\/15 \* \* \* \*/m.test(yml ?? '') || /CREW_SWEEP/.test(yml)) return null;
+  return 'the scheduled job in .github/workflows/crew.yml runs every 15 minutes, and in a private repo GitHub bills each run as a full minute: about 2,900 minutes a month (the Free plan includes 2,000). A newer crew.yml runs it every 4 hours: crew upgrade --apply';
+}
+
+/**
  * #70: does crew-guard still start when a PR opens? It starts from pull_request_target, and since 2 December 2026
  * GitHub blocks that event in public repositories that have no Actions event policy of their own: the run ends as
  * startup_failure before any job, and the PR has no crew-guard status until the scheduled job recomputes it.
@@ -314,10 +323,18 @@ async function checkup() {
   if (ahead) items[PIN_UNREADABLE.test(ahead) ? 'pin_unreadable' : 'pin_ahead'] = true;
   // #70: a crew-guard that GitHub does not start leaves new PRs without a status until the scheduled job
   const guardRuns = path && items.gh_auth ? run('gh', GUARD_RUNS_ARGS, { cwd: root, allowFail: true }) : null;
-  const trigger = guardTrigger(guardRuns?.code === 0 ? (() => { try { return JSON.parse(guardRuns.stdout); } catch { return null; } })() : null);
+  const guardList = guardRuns?.code === 0 ? (() => { try { return JSON.parse(guardRuns.stdout); } catch { return null; } })() : null;
+  const trigger = guardTrigger(guardList);
   if (trigger) items.guard_trigger = { cause: trigger.cause, runs: trigger.runs };
+  const crewYml = path ? join(root, '.github', 'workflows', 'crew.yml') : null;
+  const oldSchedule = crewYml && existsSync(crewYml) ? scheduleCost(readFileSync(crewYml, 'utf8'), true) : null;
+  // the crew-guard runs above say whether the repo is private; a project with none yet is asked for, only with the old file
+  const isPrivate = !oldSchedule || !items.gh_auth ? null : guardList?.[0]?.private
+    ?? run('gh', ['api', 'repos/{owner}/{repo}', '--jq', '.private'], { cwd: root, allowFail: true }).stdout?.trim() === 'true';
+  const cost = isPrivate === true ? oldSchedule : null;
+  if (cost) items.schedule_cost = 'every 15 minutes in a private repo';
   const localChecksNote = open.length ? [`main accepts ${open.join(' and ')} from any source (crew github setup --local_checks): any token can post them, agent sessions included; crew digest lists merges past the gates; run crew github setup --apply without --local_checks once GitHub Actions work`] : [];
-  const notes = [...(auth.note ? [auth.note] : []), ...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...trustNote, ...paths, ...localChecksNote, ...(ahead ? [ahead] : []), ...(trigger ? [trigger.note] : []), ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
+  const notes = [...(auth.note ? [auth.note] : []), ...(moved?.fix ? [moved.note] : []), ...(actions.state === 'blocked' ? [`GitHub Actions do not run in this repo (${actions.reason}): run crew tick --every 15 on one machine until the repo owner fixes it, or move the repo to an owner whose Actions run`] : []), ...rules, ...trustNote, ...paths, ...localChecksNote, ...(ahead ? [ahead] : []), ...(trigger ? [trigger.note] : []), ...(cost ? [cost] : []), ...(drift ? [`${drift} (crew discover status shows what blocks the build phase)`] : []), ...wiring.map((w) => `${w} (crew adapters build)`), hostsMissing.length ? `agents missing: ${hostsMissing.join(', ')}` : null, hint ? `crew is outdated (${LOCAL_VERSION})` : null].filter(Boolean);
   return ok(notes.length ? `Environment OK, but ${notes.join('; ')}` : 'Environment ready', {
     status: notes.length ? 'warning' : 'success',
     artifacts: items,
