@@ -2,6 +2,10 @@
 
 # agent-crew
 
+**AI coding agents say "done" too early. agent-crew does not take their word for it: no pull request goes to review until the checks are green, and no agent approves its own work.**
+
+![crew claims a task, shows a red check, then a green one, and opens a pull request that waits for another reviewer](https://raw.githubusercontent.com/GredesCerber/agent-crew/main/docs/images/tour.svg)
+
 **A vendor-neutral Agent Development Harness: it enforces engineering discipline for coding agents (Claude Code, Codex, Antigravity, more through adapters) in code and CI, on top of GitHub Issues and Pull Requests.**
 
 It makes any coding agent a predictable participant in a GitHub engineering process. The right way to work is the shortest path: `crew task claim`, `crew commit`, `crew check`, `crew pr open`. On the wrong way the command refuses, or a required check blocks the merge, or the deviation is detected and reported.
