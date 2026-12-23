@@ -5,6 +5,16 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- CI also installs npm dependencies in the root of the project, not only in `web/` and `api/`. A project with a `package.json` in the root had a red `check` on every PR although `crew check` was green locally. With a pnpm, yarn or bun lockfile in the root crew installs nothing there and says so. Arrives with `crew upgrade --apply`; a root lockfile that no longer matches its `package.json` will now turn `check` red (#266).
+
+### Fixed
+- The first PR of a project that adds crew is not red any more because `CREW_HARNESS` is not set yet: `check` runs the newest crew and names `crew github setup --apply`. The jobs that can write still wait for the pinned version; `crew-guard` says why it cannot run (#266).
+- `crew task status <n> ready` names the command that adds the missing `area:*` label, and the docs name the label at that step (#266).
+- `crew init` puts the name of the repository into the README of an existing project instead of `{{repo}}` (#266).
+- Without a GitHub sign-in every command answers `gh_auth` with `gh auth login`, not `command_failed` with "stop and report" (#266).
+- `crew doctor`, `crew github setup` and the READMEs no longer say that CI fails PRs over outdated generated files: it warns (#266).
+
 ## [0.28.1] — 2026-12-23
 
 **Private repositories: update soon.** Until a project merges the new workflow it uses up to 96 billed Actions minutes a day. Install this version, run `crew upgrade --apply` in each project (it opens a PR with the new `crew.yml`), then `crew adapters build` for the local host files.

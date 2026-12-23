@@ -290,6 +290,8 @@ export function run(cmd, args = [], { cwd, allowFail = false, input, spawn = spa
     // gets through. Say so instead of a bare 403, so the agent does not retry it or work around crew.
     const blocked = graphqlBlocked(cmd, args, out.stderr);
     if (blocked) throw blocked;
+    // gh's own exit code for "not signed in", whatever the command
+    if (cmd === 'gh' && out.code === 4) throw new CrewError('gh_auth', 'gh is not signed in to GitHub, and crew keeps its tasks and PRs there', authAdvice());
     const cause_hint = out.stderr.split('\n').slice(0, 5).join(' | ');
     throw new CrewError('command_failed', `${commandLabel(cmd, args)} exited with code ${out.code}`, networkFailure(out.stderr, cmd)
       ? {
@@ -321,6 +323,21 @@ export const cloudSession = (env = process.env) => env.CLAUDE_CODE_REMOTE === 't
  * A gh failure that is the cloud session's GitHub proxy refusing GraphQL (gh issue / gh pr), not a crew or GitHub
  * problem. → a CrewError saying so, or null.
  */
+/** What to do when gh is not signed in: a cloud session and a CI job cannot run gh auth login (#127, #266). */
+export function authAdvice(env = process.env) {
+  if (cloudSession(env)) {
+    return {
+      cause_hint: 'gh cannot reach GitHub from this cloud session: gh auth status and gh api user both fail',
+      retry: "check the session's GitHub connection (the repository access of this cloud environment), then re-run crew doctor",
+      stop_when: 'gh api user still fails after the connection is checked: stop and report; gh auth login does not help here',
+    };
+  }
+  if (env.GITHUB_ACTIONS === 'true') {
+    return { cause_hint: 'this step of the workflow has no token', retry: 'give the step env: { GH_TOKEN: "${{ github.token }}" }', stop_when: 'the step has GH_TOKEN and gh still answers this' };
+  }
+  return { cause_hint: 'gh is not authenticated', retry: 'gh auth login', stop_when: 'gh api user still fails after gh auth login: stop and report' };
+}
+
 export function graphqlBlocked(cmd, args = [], stderr = '', env = process.env) {
   if (cmd !== 'gh' || !cloudSession(env) || args[0] === 'api' || !/\b403\b|forbidden/i.test(stderr)) return null;
   return new CrewError('gh_graphql_blocked', `gh ${args.slice(0, 2).join(' ')} is blocked in this cloud session (GitHub GraphQL returns 403 here)`, {

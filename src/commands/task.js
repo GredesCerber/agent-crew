@@ -695,7 +695,10 @@ const status = {
       if (problems.length) {
         return fail('not_ready_spec', `#${id} is not ready: ${problems.join('; ')}`, {
           cause_hint: 'Definition of Ready (docs/playbooks/issues.md): an area and testable acceptance criteria',
-          retry: `complete the issue body (gh issue edit ${id} --body-file …), then crew task status ${id} ready`,
+          retry: `${[
+            ...(problems.some((p) => p.startsWith('no area:')) ? [`add the area label: gh issue edit ${id} --add-label area:<one of "areas" in crew.config.json>`] : []),
+            ...(problems.some((p) => !p.startsWith('no area:')) ? [`complete the issue body (gh issue edit ${id} --body-file …)`] : []),
+          ].join('; ')}, then crew task status ${id} ready`,
           stop_when: 'the criteria need a product decision: crew ask --human',
         });
       }

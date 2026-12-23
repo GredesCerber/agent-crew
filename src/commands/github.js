@@ -250,7 +250,7 @@ export function guardPolicy({ repo, root, sh = run }) {
 }
 
 /**
- * #59: may the variable step move CREW_HARNESS? CI installs that crew and fails every PR with adapters_stale while the
+ * #59: may the variable step move CREW_HARNESS? CI installs that crew and warns on every PR (adapters_stale) while the
  * project's files on origin's default branch are older, so an existing pin stays until they match the installed package.
  * No pin yet (a new project): nothing to compare. deps.differs: the comparison (tests); by default the one crew upgrade
  * --auto makes. → { hold, pin, warning }: hold leaves the step out; warning is null when there is nothing to say.
@@ -258,7 +258,7 @@ export function guardPolicy({ repo, root, sh = run }) {
 export async function pinGuard({ repo, root, sh = run, local = PKG.version, differs, tmp } = {}) {
   const read = readPinVar((a, o) => sh('gh', a, o), { args: ['variable', 'get', 'CREW_HARNESS', '--repo', repo], cwd: root });
   if (read.state === 'unreadable') {
-    return { hold: false, pin: null, warning: `${pinUnreadableNote(read.reason, `the project's files were not compared with agent-crew ${local}`)}: the variable is set as planned; if CI then fails with adapters_stale, run crew upgrade --apply and have a person merge its PR` };
+    return { hold: false, pin: null, warning: `${pinUnreadableNote(read.reason, `the project's files were not compared with agent-crew ${local}`)}: the variable is set as planned; if CI then warns about adapters_stale, run crew upgrade --apply and have a person merge its PR` };
   }
   const pin = read.state === 'set' ? read.pin : '';
   if (!pin) return { hold: false, pin: null, warning: null };
@@ -266,10 +266,10 @@ export async function pinGuard({ repo, root, sh = run, local = PKG.version, diff
   let d = null;
   try { d = await compare({ root, gh: (args, o) => sh('gh', args, o), tmp }); } catch { d = null; }
   if (d === null || d === undefined) {
-    return { hold: false, pin, warning: `the project's files on origin's default branch were not compared with agent-crew ${local} (no origin, or the fetch or a temporary worktree failed): CREW_HARNESS is set as planned; if CI then fails with adapters_stale, run crew upgrade --apply and have a person merge its PR` };
+    return { hold: false, pin, warning: `the project's files on origin's default branch were not compared with agent-crew ${local} (no origin, or the fetch or a temporary worktree failed): CREW_HARNESS is set as planned; if CI then warns about adapters_stale, run crew upgrade --apply and have a person merge its PR` };
   }
   if (!d) return { hold: false, pin, warning: null };
-  return { hold: true, pin, warning: `CREW_HARNESS stays at ${pin}: the project's files on origin's default branch are not at agent-crew ${local} yet, and with the newer pin CI would fail every PR with adapters_stale. The order: crew upgrade --apply, a person merges that PR, then the pin follows (crew upgrade --auto moves it, or run crew github setup --apply again)` };
+  return { hold: true, pin, warning: `CREW_HARNESS stays at ${pin}: the project's files on origin's default branch are not at agent-crew ${local} yet, and with the newer pin CI would warn on every PR (adapters_stale). The order: crew upgrade --apply, a person merges that PR, then the pin follows (crew upgrade --auto moves it, or run crew github setup --apply again)` };
 }
 
 function detectRepo(cwd, sh = run) {

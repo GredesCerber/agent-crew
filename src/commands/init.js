@@ -3,11 +3,18 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { ok, fail } from '../core/output.js';
-import { git } from '../core/exec.js';
+import { git, repoFromRemote } from '../core/exec.js';
 import { HARNESS_ROOT, DEFAULT_CONFIG, isHarnessSource, harnessRepoRefusal } from '../core/config.js';
 import { buildFiles, ignoreEntries, splitHosts } from './adapters.js';
 
 export const STACKS_DIR = join(HARNESS_ROOT, 'templates', 'stacks');
+
+/** owner/name from the folder's own origin, or null: no repo yet, no remote, or a remote that is a local folder. */
+function originRepo(root) {
+  if (!existsSync(join(root, '.git'))) return null;
+  const r = git(['remote', 'get-url', 'origin'], { cwd: root, allowFail: true });
+  return r.code === 0 && /^([a-z+]+:\/\/|[\w.-]+@)/i.test(r.stdout) && !/^file:/i.test(r.stdout) ? repoFromRemote(r.stdout, {}) : null;
+}
 
 export default {
   name: 'init',
@@ -52,6 +59,13 @@ export default {
         writeFileSync(join(root, 'README.md'), lines.join('\n'));
       }
     }
+    // The newcomer line names the repo. crew up fills it in for a new project; here the remote of an existing one does.
+    const repo = originRepo(root);
+    const readmeFile = join(root, 'README.md');
+    if (repo) writeFileSync(readmeFile, keepReadme
+      ? readFileSync(readmeFile, 'utf8').split('\n').map((l) => (l.startsWith('> **New on the team?**') ? l.replaceAll('{{repo}}', repo) : l)).join('\n')
+      : readFileSync(readmeFile, 'utf8').replaceAll('{{repo}}', repo));
+    const unnamed = readFileSync(readmeFile, 'utf8').includes('{{repo}}');
     // 2. Vendor-neutral roles and skills → agents/ (source for adapters)
     cpSync(join(HARNESS_ROOT, 'roles'), join(root, 'agents', 'roles'), { recursive: true });
     cpSync(join(HARNESS_ROOT, 'skills'), join(root, 'agents', 'skills'), { recursive: true });
@@ -84,16 +98,19 @@ export default {
     // 5. git
     if (!existsSync(join(root, '.git'))) git(['init', '-b', 'main'], { cwd: root });
 
+    const nameIt = unnamed ? ['README.md: put <owner>/<name> of the GitHub repo in place of {{repo}} (crew up does it for you)'] : [];
     return ok(`Project created: ${root} (stack ${stack}, hosts ${config.hosts.join(', ')}${solo ? ', solo' : ''})`, {
       artifacts: { root, stack, hosts: config.hosts, files: files.length, solo, phase: config.phase },
       next_actions: solo ? [
         `cd ${dir}`,
+        ...nameIt,
         'git add -A && git commit -m "chore: crew init"',
         'gh repo create <you>/<name> --private --source . --push (or crew up for the whole setup)',
         'crew github setup --apply (main protection: CI must be green; no review by a second agent in solo)',
         'tasks: write issues with Given/When/Then criteria and crew task status <n> ready, or a PRD and crew kickoff; your agent: crew task next',
       ] : [
         `cd ${dir}`,
+        ...nameIt,
         'git add -A && git commit -m "chore: crew init"',
         'gh repo create <org>/<name> --private --source . --push',
         'crew github setup --apply (main protection, auto-merge, labels, CREW_HARNESS)',

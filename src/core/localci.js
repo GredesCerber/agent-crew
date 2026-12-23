@@ -17,11 +17,12 @@ export function needsLocalCheck(pr) {
   return !(pr.statusCheckRollup ?? []).some((c) => (c.name ?? c.context) === CHECK_CONTEXT);
 }
 
-/** The setup steps crew.yml runs before crew check: product dependencies in web/ and api/. */
+/** The setup steps crew.yml runs before crew check: npm dependencies in the root, web/ and api/. */
 export function installSteps(dir, exists = existsSync) {
   const out = [];
-  for (const d of ['web', 'api']) {
+  for (const d of ['.', 'web', 'api']) {
     if (exists(join(dir, d, 'package-lock.json'))) out.push({ cwd: d, run: 'npm ci --no-audit --no-fund' });
+    else if (d === '.' && ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'].some((f) => exists(join(dir, f)))) continue; // its check step installs them
     else if (exists(join(dir, d, 'package.json'))) out.push({ cwd: d, run: 'npm install --no-audit --no-fund' });
   }
   return out;

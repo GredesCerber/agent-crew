@@ -5,7 +5,7 @@ import { worktreesRoot, worktreeGitDir, GIT_DIR_MAX_BYTES } from './task.js';
 import { spikeFiles } from './discover.js';
 import { phaseOf, lifecycle } from '../core/discovery.js';
 import { ok, fail } from '../core/output.js';
-import { run, checkRemote, gh as ghReal, warm, dropWarm, identityArgs, repoFromRemote, cloudSession } from '../core/exec.js';
+import { run, checkRemote, gh as ghReal, warm, dropWarm, identityArgs, repoFromRemote, authAdvice } from '../core/exec.js';
 import { remoteRepairedLine } from '../core/remote.js';
 import { loadConfig, agentId, HARNESS_ROOT, isHarnessSource } from '../core/config.js';
 import { LOCAL_VERSION, updateHint, compareVersions, latestVersionReads } from '../core/version.js';
@@ -144,7 +144,7 @@ export function remoteName(root, deps = {}) {
 
 /**
  * #59: is CREW_HARNESS ahead of the project's files? CI installs the pinned crew, and its first step fails every PR with
- * adapters_stale while origin's default branch is still at an older crew. The files are compared only when the pin
+ * a warning (adapters_stale) while origin's default branch is still at an older crew. The files are compared only when the pin
  * equals the installed crew (a different pin is the "crew is outdated" advice, and a comparison costs a fetch and a
  * temporary worktree). → the note, or null: nothing to say, or it could not be compared. Never throws.
  * #128: a pin gh could not read gives a note too (it starts with "could not read"; see PIN_UNREADABLE).
@@ -153,14 +153,14 @@ export async function pinAhead(root, { gh = ghReal, local = LOCAL_VERSION, diffe
   try {
     const read = readPinVar(gh, { args: PIN_ARGS, cwd: root });
     // #128: an unreadable pin (a cloud session's proxy answers 403) is a note, not "no pin"
-    if (read.state === 'unreadable') return pinUnreadableNote(read.reason, "crew doctor could not tell whether it is ahead of the project's files (CI would fail every PR with adapters_stale)");
+    if (read.state === 'unreadable') return pinUnreadableNote(read.reason, "crew doctor could not tell whether it is ahead of the project's files (CI would warn on every PR that the generated files are out of date: adapters_stale)");
     const pin = read.state === 'set' ? pinnedVersion(read.pin) : null;
     if (!pin || compareVersions(pin, local) !== 0) return null;
     // #64: the comparison starts with a fetch and a question to GitHub that do not depend on each other, so both are
     // asked at the same time. With a runner of the caller's own nothing is asked in advance: it would never be taken.
     if (gh === ghReal) warmUp(compareReads(root));
     const d = await differs({ root, gh });
-    return d === true ? `CREW_HARNESS pins agent-crew ${pin}, but the project's files on origin's default branch are not at ${pin} yet: CI fails every PR with adapters_stale; fix: crew upgrade --apply, and a person merges its PR` : null;
+    return d === true ? `CREW_HARNESS pins agent-crew ${pin}, but the project's files on origin's default branch are not at ${pin} yet: CI warns about it on every PR (adapters_stale). To update them: crew upgrade --apply, and a person merges its PR. It writes crew's files anew: if your team changed one on purpose (a workflow, say), read that PR first` : null;
   } catch {
     return null;
   }
@@ -184,14 +184,7 @@ export function missingAdvice(missing, { env = process.env } = {}) {
   if (!missing.includes('gh_auth')) {
     return { cause_hint: 'tool is not installed', retry: 'install it and re-run crew doctor', stop_when: `${missing.join(', ')} is installed and crew doctor still does not find it: stop and report` };
   }
-  if (cloudSession(env)) {
-    return {
-      cause_hint: 'gh cannot reach GitHub from this cloud session: gh auth status and gh api user both fail',
-      retry: "check the session's GitHub connection (the repository access of this cloud environment), then re-run crew doctor",
-      stop_when: 'gh api user still fails after the connection is checked: stop and report; gh auth login does not help here',
-    };
-  }
-  return { cause_hint: 'gh is not authenticated', retry: 'gh auth login', stop_when: 'gh api user still fails after gh auth login: stop and report' };
+  return authAdvice(env);
 }
 
 /** Windows long paths, from the registry: true, false, or null when it cannot be read. */
@@ -318,7 +311,7 @@ async function checkup() {
   const moved = path && items.gh_auth ? remoteName(root) : null;
   if (moved?.repaired) items.remote_repaired = { from: moved.repaired.from, to: moved.repaired.to, url: moved.repaired.url };
   else if (moved) items.remote = { remote: moved.remote, canonical: moved.canonical };
-  // #59: a pin ahead of the project's files makes every PR fail adapters_stale
+  // #59: a pin ahead of the project's files makes CI warn on every PR (adapters_stale)
   const ahead = path && items.gh_auth ? await pinAhead(root) : null;
   if (ahead) items[PIN_UNREADABLE.test(ahead) ? 'pin_unreadable' : 'pin_ahead'] = true;
   // #70: a crew-guard that GitHub does not start leaves new PRs without a status until the scheduled job
