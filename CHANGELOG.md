@@ -5,8 +5,12 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+## [0.28.1] — 2026-12-23
+
+**Private repositories: update soon.** Until a project merges the new workflow it uses up to 96 billed Actions minutes a day. Install this version, run `crew upgrade --apply` in each project (it opens a PR with the new `crew.yml`), then `crew adapters build` for the local host files.
+
 ### Added
-- Claude Code web sessions link crew from the source checkout at startup, and project MCP tools run directly from that checkout without a global install (#178).
+- Claude Code web sessions link crew from the source checkout at startup, and project MCP tools run directly from that checkout without a global install (#178). This concerns work on agent-crew itself, not projects that use it.
 
 ### Changed
 - Both READMEs explain crew with two pictures, in English and in Russian: the way of one task, and the work without and with crew. The picture of the task replaces the planning chart (#259).
