@@ -19,6 +19,9 @@ export function repoFromRemote(url = '', env = process.env) {
   return m && !/^\d+$/.test(m[1]) ? `${m[1]}/${m[2]}` : null;
 }
 
+/** One of many REST reads that takes longer than this has hung: the others take under a second. */
+const REST_TIMEOUT_MS = 30_000;
+
 /** gh api through the real gh (REST only), for the REST layer: → { code, data, stderr }. many: several GETs at the same time. */
 function restApi(cwd) {
   let repo;
@@ -44,7 +47,7 @@ function restApi(cwd) {
     if (r.error) return { code: -1, data: null, stderr: String(r.error.message) };
     return answerOf(r);
   };
-  api.many = (paths) => runMany(paths.map((path) => ({ cmd: 'gh', args: argsOf('GET', path), cwd })))
+  api.many = (paths) => runMany(paths.map((path) => ({ cmd: 'gh', args: argsOf('GET', path), cwd })), { timeoutMs: REST_TIMEOUT_MS })
     ?.map((r) => (r?.error || !r ? { code: -1, data: null, stderr: String(r?.error ?? 'no answer') } : answerOf(r))) ?? null;
   return api;
 }
@@ -159,10 +162,11 @@ const RUN_MANY = fileURLToPath(new URL('./run-many.js', import.meta.url));
  * Run several commands at the same time, without a shell: one helper process (run-many.js) starts them all and hands
  * every answer back, so the callers stay synchronous. calls: [{ cmd, args, cwd }]. → [{ status, stdout, stderr } or
  * { error }] in the same order, or null when the helper itself failed (never a list of empty answers).
+ * timeoutMs: a command that takes longer is stopped and answers { error }; 0 lets each take the time it needs.
  */
-export function runMany(calls = [], { node = process.execPath, spawn = spawnSync } = {}) {
+export function runMany(calls = [], { node = process.execPath, spawn = spawnSync, timeoutMs = 0 } = {}) {
   if (!calls.length) return [];
-  const r = spawn(node, [RUN_MANY], {
+  const r = spawn(node, [RUN_MANY, String(timeoutMs)], {
     input: JSON.stringify(calls.map(({ cmd, args, cwd }) => ({ cmd, args, cwd }))),
     encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: 256 * 1024 * 1024,
   });

@@ -14,6 +14,7 @@ export const CHECK_CONTEXT = 'check';
 export function needsLocalCheck(pr) {
   if (!pr || pr.isDraft || pr.isCrossRepository || !pr.headRefOid) return false;
   // any entry (a pending run here or on another machine, or a finished result) means it is taken care of
+  if (pr.checksUnread) return false; // #258: it may well have reported; the next run asks again
   return !(pr.statusCheckRollup ?? []).some((c) => (c.name ?? c.context) === CHECK_CONTEXT);
 }
 

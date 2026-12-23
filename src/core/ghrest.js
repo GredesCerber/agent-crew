@@ -226,7 +226,7 @@ function rollup(ctx, sha) {
   if (!sha) return [];
   const runs = ctx.tryCall('GET', PATHS.checkRuns(sha));
   const statuses = ctx.tryCall('GET', PATHS.statuses(sha));
-  if (runs.code !== 0 || statuses.code !== 0) ctx.unread.add(sha);
+  if (runs.code !== 0 || statuses.code !== 0 || !Array.isArray(runs.data?.check_runs) || !Array.isArray(statuses.data)) ctx.unread.add(sha);
   // one row per check name, its latest run (gh pr checks does the same; reruns of a workflow add older runs here)
   const latest = new Map();
   for (const c of runs.data?.check_runs ?? []) {
@@ -374,7 +374,9 @@ function prChecks(p, ctx) {
     if (s === 'CANCELLED') return 'cancel';
     return 'pending';
   };
-  const rows = rollup(ctx, pr.head?.sha).map((c) => ({ name: c.name ?? c.context, state: c.conclusion || c.state || c.status, bucket: bucket(c), link: c.detailsUrl ?? c.targetUrl ?? '' }));
+  const checks = rollup(ctx, pr.head?.sha);
+  if (ctx.unread.has(pr.head?.sha)) return fail(`GitHub did not answer about all the checks of PR #${pr.number}`);
+  const rows = checks.map((c) => ({ name: c.name ?? c.context, state: c.conclusion || c.state || c.status, bucket: bucket(c), link: c.detailsUrl ?? c.targetUrl ?? '' }));
   return output(rows.map((r) => pick(r, fieldsOf(p.flags))), p.flags);
 }
 

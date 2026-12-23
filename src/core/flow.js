@@ -18,7 +18,8 @@ const doneAt = (c) => Date.parse(c.completedAt ?? c.createdAt ?? '');
  *   pending_at_merge  a required context completed only after the merge, or never reported (only contexts the project uses)
  *   outside_crew      not opened by crew pr open (no **Agent:** line, no crew:pr marker) and not waived by a human
  * Whether branch protection was in force at the merge is not recorded here, so nothing is called an override.
- * prs: [{ number, mergedAt, mergedBy:{login}, body, headRefOid, comments, statusCheckRollup }]
+ * prs: [{ number, mergedAt, mergedBy:{login}, body, headRefOid, comments, statusCheckRollup }]; checksUnread: the checks were
+ * not read whole (ghrest.js), so nothing is said about them
  */
 export function pastGates(prs = [], { since = 0 } = {}) {
   const merged = prs.filter((p) => p.mergedAt && Date.parse(p.mergedAt) >= since);
@@ -31,7 +32,8 @@ export function pastGates(prs = [], { since = 0 } = {}) {
     const red = ctx.filter((c) => doneAt(c) <= at && RED.includes(String(c.conclusion ?? c.state ?? '').toUpperCase())).map(ctxName);
     const late = ctx.filter((c) => !(doneAt(c) <= at)).map(ctxName);
     const missing = used.filter((n) => !ctx.some((c) => ctxName(c) === n));
-    if (red.length) out.red_at_merge.push({ ...entry, contexts: red });
+    // #258: with checks GitHub did not answer about, "missing" would be a guess
+    if (p.checksUnread) { /* unknown */ } else if (red.length) out.red_at_merge.push({ ...entry, contexts: red });
     else if (late.length || missing.length) out.pending_at_merge.push({ ...entry, late, missing });
     const viaCrew = /\*\*Agent:\*\*/.test(p.body ?? '') || /<!-- crew:pr version=/.test(p.body ?? '');
     if (!viaCrew && !waivedRules(p.comments ?? [], p.headRefOid ?? '').has('not_crew_pr')) out.outside_crew.push(entry);

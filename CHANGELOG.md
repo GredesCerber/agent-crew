@@ -9,7 +9,6 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 - `crew status` and the other views answer in a Claude Code cloud session of a project with a long history. Over REST crew asked GitHub about each merged PR separately, one request after another, and the tool call was cut after 60 seconds. Now it lists merged PRs 100 at a time, asks the rest at the same time and keeps what no longer changes in `.crew/` (#258).
 - In a cloud session `crew pr merge` does not merge when GitHub did not answer about some of the checks: before, the ones it did read could look all green (#258).
 - `crew status` says when the merged PRs could not be read, instead of showing 0 merges past the gates (#258).
-- One `gh` call that hangs no longer holds up a whole `crew status` or `crew digest`: it is stopped after 60 seconds (#258).
 
 ## [0.28.1] — 2026-12-23
 

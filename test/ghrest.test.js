@@ -185,6 +185,11 @@ test('#258: checks GitHub did not answer about are marked, also when only half o
   const got = json(ghViaRest(MERGED, { api: g.api }));
   assert.deepEqual(got.filter((p) => p.checksUnread).map((p) => p.number), [104]);
   assert.deepEqual(got.find((p) => p.number === 104).statusCheckRollup.map((c) => c.context), ['crew-guard']);
+  const listed = ghViaRest(['pr', 'checks', '104', '--json', 'name,bucket'], { api: g.api });
+  assert.notEqual(listed.code, 0, 'gh pr checks does not list only the half that came');
+  // an answer that is not the expected shape is no answer
+  const odd = manyApi({ routes: { 'GET repos/{owner}/{repo}/commits/s104/statuses': () => null } });
+  assert.deepEqual(json(ghViaRest(MERGED, { api: odd.api })).filter((p) => p.checksUnread).map((p) => p.number), [104]);
 });
 
 test('#258: one PR by number is read once', () => {

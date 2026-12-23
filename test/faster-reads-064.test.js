@@ -57,7 +57,7 @@ test('runMany: exit codes, both streams and a command that does not exist are re
 });
 
 /** The helper itself, with a small limit and timeout. */
-const helper = (calls, ...args) => JSON.parse(spawnSync(process.execPath, [fileURLToPath(new URL('../src/core/run-many.js', import.meta.url)), ...args.map(String)], { input: JSON.stringify(calls), encoding: 'utf8', windowsHide: true }).stdout);
+const helper = (calls, timeoutMs, limit) => JSON.parse(spawnSync(process.execPath, [fileURLToPath(new URL('../src/core/run-many.js', import.meta.url)), String(timeoutMs), String(limit)], { input: JSON.stringify(calls), encoding: 'utf8', windowsHide: true }).stdout);
 
 test('#258 run-many: never more than the limit at once, and the answers stay in order', () => {
   const dir = tmp();
@@ -70,16 +70,20 @@ test('#258 run-many: never more than the limit at once, and the answers stay in 
     const seen = fs.readdirSync(dir).length;
     setTimeout(() => { fs.rmSync(mark); console.log(me + ' ' + seen); }, 60);`;
   const calls = Array.from({ length: 6 }, (_, i) => ({ cmd: process.execPath, args: ['-e', script, dir, String(i)], cwd: dir }));
-  const got = helper(calls, 2).map((r) => r.stdout.trim().split(' ').map(Number));
+  const got = helper(calls, 0, 2).map((r) => r.stdout.trim().split(' ').map(Number));
   assert.deepEqual(got.map(([me]) => me), [0, 1, 2, 3, 4, 5]);
   assert.ok(got.every(([, seen]) => seen <= 2), JSON.stringify(got));
 });
 
-test('#258 run-many: a command that hangs is stopped and is an error, not an empty answer', () => {
+test('#258 run-many: a command that hangs is stopped with an error, also when a child of it keeps the pipes open', () => {
   const dir = tmp();
-  const [hung, fine] = helper([{ cmd: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: dir }, { cmd: 'crew-no-such-command-258', args: [], cwd: dir }], 2, 1500);
+  // the grandchild inherits the output and outlives its parent
+  const parent = `require('child_process').spawn(process.execPath, ['-e', 'setTimeout(() => {}, 12000)'], { stdio: 'inherit', windowsHide: true }); setInterval(() => {}, 1000);`;
+  const t = Date.now();
+  const [hung, gone] = helper([{ cmd: process.execPath, args: ['-e', parent], cwd: dir }, { cmd: 'crew-no-such-command-258', args: [], cwd: dir }], 1500, 2);
   assert.match(hung.error, /did not answer in 1.5 s/);
-  assert.ok(fine.error);
+  assert.ok(gone.error);
+  assert.ok(Date.now() - t < 10_000, `${Date.now() - t} ms`);
 });
 
 // ---------------------------------------------------------------- warm
@@ -289,9 +293,17 @@ test('#258 crew status: merged PRs that could not be read are unknown, not 0', (
   const r = status.run({}, { ...deps, readMerged: () => null });
   assert.ok(!('past_gates' in r.artifacts));
   assert.match(r.next_actions[0], /merged PRs could not be read/);
+  assert.equal(r.status, 'warning');
   const fine = status.run({}, { ...deps, readMerged: () => [] });
   assert.deepEqual(fine.artifacts.past_gates, { red_at_merge: 0, pending_at_merge: 0, outside_crew: 0 });
   assert.ok(!fine.next_actions.some((a) => /could not be read/.test(a)));
+
+  // one PR's checks came back, the other's did not: that one is unknown, not a merge past the gates
+  const via = { mergedAt: at(5), body: '**Agent:** a/b', comments: [] };
+  const checks = [{ name: 'check', status: 'COMPLETED', conclusion: 'SUCCESS', completedAt: at(6) }];
+  const part = status.run({}, { ...deps, readMerged: () => [{ ...via, number: 1, statusCheckRollup: checks }, { ...via, number: 2, statusCheckRollup: [], checksUnread: true }] });
+  assert.deepEqual(part.artifacts.past_gates, { red_at_merge: 0, pending_at_merge: 0, outside_crew: 0 });
+  assert.match(part.next_actions[0], /checks of 1 merged PR/);
 });
 
 test('crew status with its data handed in reads nothing in advance', () => {
