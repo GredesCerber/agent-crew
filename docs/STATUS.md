@@ -7,10 +7,10 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 
 ## In progress
 - The sandbox repo `GredesCerber/crew-sandbox-184` (private) still exists; the human deletes it, then its trust entry in `~/.codex/config.toml` goes too.
-- [#178](https://github.com/GredesCerber/agent-crew/issues/178): draft PR [#190](https://github.com/GredesCerber/agent-crew/pull/190) wires this source checkout for Claude Code web (a SessionStart hook that runs `npm link`, a project `.mcp.json` that starts the MCP server from the checkout). The committed `.claude/settings.json` grants nothing and sets no `CREW_AGENT`. Stays draft until a real Claude Code web session shows its agent id in `crew doctor` and lists the crew MCP tools.
 - Draft PR [#106](https://github.com/GredesCerber/agent-crew/pull/106) for [#104](https://github.com/GredesCerber/agent-crew/issues/104): the Claude Code cloud-session report. Its three findings are already fixed (#108, #126, #127); the text still calls them open.
 
 ## Done recently
+- 2026-12-23 [#178](https://github.com/GredesCerber/agent-crew/issues/178): PR [#190](https://github.com/GredesCerber/agent-crew/pull/190) wires this source checkout for Claude Code web (a SessionStart hook that runs `npm link`, a project `.mcp.json` that starts the MCP server from the checkout). The committed `.claude/settings.json` grants nothing and sets no `CREW_AGENT`. Checked on 2026-12-23 in a real cloud session started on the branch: `agent_id` is `claude@cloud-...`, crew runs from the checkout, 36 crew MCP tools are there and `crew_doctor` answers. `crew_status` does not: a tool call is cut there after 60 seconds and it needs over 2 minutes ([#258](https://github.com/GredesCerber/agent-crew/issues/258), not caused by this PR; half of the fix is on its branch).
 - 2026-12-23 [#259](https://github.com/GredesCerber/agent-crew/issues/259): two pictures in both READMEs (`docs/images/how-it-works*.svg`, `without-and-with*.svg`), in the style of agent-playbook. They are linked by their full address on main, like `tour.svg`.
 - 2026-12-23 [#256](https://github.com/GredesCerber/agent-crew/issues/256): the scheduled job of a product runs every 4 hours in a private repository (it was up to 2,900 billed minutes a month), every 15 minutes in a public one or with `CREW_SWEEP=often`. Not released yet: private projects keep paying until the release and their `crew upgrade --apply`.
 - 2026-12-23 0.28.0 released (npm `latest`, [GitHub Release](https://github.com/GredesCerber/agent-crew/releases/tag/v0.28.0)): #241 below. PR [#253](https://github.com/GredesCerber/agent-crew/pull/253). Existing projects run `crew upgrade --apply`, then `crew adapters build`: the crew-review skill changed.
@@ -49,7 +49,8 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 2. Bring the projects that use crew to 0.28.0 (`crew upgrade --apply` for the new crew-review skill), solo ones first: before 0.26.0 their `crew pr open` turns on auto-merge (#221). From 0.25.0 or older: `crew upgrade --apply`, then `crew adapters build`.
 3. [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
 4. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.
-5. The maintainer decides PR #190 (checked in a real cloud session on 2026-12-23) and draft PR #106.
+5. [#258](https://github.com/GredesCerber/agent-crew/issues/258): `crew status` over MCP is cut after 60 seconds in a cloud session. Half of the fix is on its branch; what to show there is still to be decided.
+6. The maintainer decides draft PR #106.
 
 ## Open questions
 - Should `crew task next` return expired tasks itself when it finds nothing to do, so that a private project does not wait up to 4 hours? The advisor suggested it (2026-12-23); left out of #256 as a new behaviour before 1.0.

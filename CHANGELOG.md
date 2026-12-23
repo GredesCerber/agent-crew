@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Added
+- Claude Code web sessions link crew from the source checkout at startup, and project MCP tools run directly from that checkout without a global install (#178).
+
 ### Changed
 - Both READMEs explain crew with two pictures, in English and in Russian: the way of one task, and the work without and with crew. The picture of the task replaces the planning chart (#259).
 
