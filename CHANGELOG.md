@@ -5,11 +5,16 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+## [0.28.0] — 2026-12-23
+
+After installing it, run `crew upgrade --apply` in each project (it opens a PR with the new crew-review skill), then `crew adapters build` for the local host files.
+
 ### Added
 - `crew pr read <n>` (MCP: `crew_pr_read`): the task, the file list and the diff of a PR, page by page and pinned to one commit, so an agent can review where its sandbox blocks `gh`. It says what it does not show (binary files, cut lines, changes that look like a secret) and does not read PRs from forks (#241).
 
 ### Fixed
 - When a reviewer asks for changes, `crew task next` gives the author the review note itself (`artifacts.review_notes`), and a reviewer who cannot read the PR is told to record no verdict instead of `changes` (#241).
+- Where crew talks to GitHub over REST, a PR whose fork was deleted counts as a PR from a fork, so agents do not get it (#241).
 
 ## [0.27.0] — 2026-12-23
 
