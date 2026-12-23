@@ -1,5 +1,5 @@
 // crew digest [--post] — team status without an LLM: what waits for a human, stale leases, PRs, open questions,
-// idle members. --post keeps it in one pinned issue (label crew:digest); the sweep job runs it every 15 minutes,
+// idle members. --post keeps it in one pinned issue (label crew:digest); the sweep job runs it on its schedule,
 // so nobody has to keep an agent session polling the repo.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

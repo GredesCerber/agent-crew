@@ -1,6 +1,6 @@
 // crew merge-ready [--dry_run] — merge every PR that is ready (review done, check and crew-guard green) but that
 // GitHub auto-merge will not merge itself (risk:high, or auto-merge not enabled). Deterministic, no LLM:
-// the sweep job runs it every 15 minutes, so merging no longer depends on an agent session with usage limits.
+// the sweep job runs it on its schedule, so merging no longer depends on an agent session with usage limits.
 import { ok, fail } from '../core/output.js';
 import { gh } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
