@@ -94,6 +94,13 @@ test('#178: a cloud SessionStart links this checkout only; failures never imply 
     assert.match(failed.stdout, /node bin\/crew\.js doctor --json/);
   });
 
+test('#178: starting a cloud session leaves the checkout clean', () => {
+  // npm link makes the bin file executable, and the cloud runs npm install by itself: both showed up in git status
+  const git = (...args) => spawnSync('git', args, { cwd: root, encoding: 'utf8' });
+  assert.match(git('ls-files', '-s', 'bin/crew.js').stdout, /^100755 /);
+  assert.equal(git('check-ignore', 'package-lock.json').status, 0);
+});
+
 test('#178: adapters build cannot overwrite this source repository wiring', async () => {
   const before = [settingsPath, mcpPath, 'AGENTS.md', '.claude/crew-cloud-setup.mjs'].map((path) => [path, read(path)]);
   const result = await adapters.run({ cwd: root });
