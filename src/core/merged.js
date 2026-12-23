@@ -82,17 +82,16 @@ export function loadMerged({
     const list = ask(mergedFullArgs(fields, limit));
     return Array.isArray(list) ? list : null;
   };
-  // Over REST (cloud sessions) crew builds these answers itself, call by call: nothing to gain, so nothing is kept.
-  if (rest) {
-    if (alongside.length) warmUp(alongside);
-    return full();
-  }
   if (repo === undefined) {
     const id = repoIdentity(root);
     repo = id.canonical ?? id.remote ?? null;
   }
-  const key = { repo, fields };
-  const keep = (list) => writeKept(file, key, list.map((pr) => ({ number: pr.number, fetchedAt: now, pr })));
+  // Over REST (cloud sessions) crew builds these answers itself, about 400 requests for 100 PRs, so there it matters
+  // most that a PR is read once (#258). They are kept apart from what gh answers: the two differ in small ways.
+  const key = { repo, fields: rest ? `rest:${fields}` : fields };
+  // checksUnread (ghrest.js): GitHub did not answer about the checks; shown now, asked again next time, never kept
+  const write = (entries) => writeKept(file, key, entries.filter((e) => !e.pr.checksUnread));
+  const keep = (list) => write(list.map((pr) => ({ number: pr.number, fetchedAt: now, pr })));
   const fullAndKeep = (also = []) => {
     if (also.length) warmUp([call(mergedFullArgs(fields, limit)), ...also]);
     const list = full();
@@ -117,6 +116,6 @@ export function loadMerged({
     fresh.set(n, { number: n, fetchedAt: now, pr });
   }
   const entries = light.map((l) => fresh.get(l.number) ?? kept.get(l.number));
-  if (need.length || entries.length !== kept.size) writeKept(file, key, entries);
+  if (need.length || entries.length !== kept.size) write(entries);
   return entries.map((e) => e.pr);
 }

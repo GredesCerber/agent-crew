@@ -5,8 +5,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import { run, runMany, warm, dropWarm } from '../src/core/exec.js';
 import { loadMerged, mergedLightArgs, mergedFullArgs, mergedViewArgs, MERGED_SETTLE_MS, MERGED_REFETCH_MAX } from '../src/core/merged.js';
@@ -52,6 +54,32 @@ test('runMany: exit codes, both streams and a command that does not exist are re
   assert.deepEqual(runMany([]), []);
   // the helper itself failing is "no answers", never a list of empty ones
   assert.equal(runMany([{ cmd: process.execPath, args: ['-e', '0'], cwd: dir }], { node: 'crew-no-such-node-064' }), null);
+});
+
+/** The helper itself, with a small limit and timeout. */
+const helper = (calls, ...args) => JSON.parse(spawnSync(process.execPath, [fileURLToPath(new URL('../src/core/run-many.js', import.meta.url)), ...args.map(String)], { input: JSON.stringify(calls), encoding: 'utf8', windowsHide: true }).stdout);
+
+test('#258 run-many: never more than the limit at once, and the answers stay in order', () => {
+  const dir = tmp();
+  // each child counts the marks of those running with it
+  const script = `
+    const fs = require('fs'); const path = require('path');
+    const [dir, me] = process.argv.slice(1);
+    const mark = path.join(dir, 'mark-' + me);
+    fs.writeFileSync(mark, '');
+    const seen = fs.readdirSync(dir).length;
+    setTimeout(() => { fs.rmSync(mark); console.log(me + ' ' + seen); }, 60);`;
+  const calls = Array.from({ length: 6 }, (_, i) => ({ cmd: process.execPath, args: ['-e', script, dir, String(i)], cwd: dir }));
+  const got = helper(calls, 2).map((r) => r.stdout.trim().split(' ').map(Number));
+  assert.deepEqual(got.map(([me]) => me), [0, 1, 2, 3, 4, 5]);
+  assert.ok(got.every(([, seen]) => seen <= 2), JSON.stringify(got));
+});
+
+test('#258 run-many: a command that hangs is stopped and is an error, not an empty answer', () => {
+  const dir = tmp();
+  const [hung, fine] = helper([{ cmd: process.execPath, args: ['-e', 'setInterval(() => {}, 1000)'], cwd: dir }, { cmd: 'crew-no-such-command-258', args: [], cwd: dir }], 2, 1500);
+  assert.match(hung.error, /did not answer in 1.5 s/);
+  assert.ok(fine.error);
 });
 
 // ---------------------------------------------------------------- warm
@@ -212,13 +240,29 @@ test('loadMerged: a failed lookup is null, never an empty or an old list, and th
   assert.equal(load(worse, root), null);
 });
 
-test('loadMerged: where gh goes over REST there is no file, only the full list as before', () => {
+test('#258 loadMerged: over REST a PR is read once too, apart from what gh answered', () => {
   const root = tmp();
-  const gh = github([pr(1, 80)]);
+  const gh = github([pr(2, 30), pr(1, 80)]);
+  load(gh, root);
+  gh.log.length = 0;
   assert.deepEqual(load(gh, root, { rest: true }), gh.state.prs);
+  assert.deepEqual(gh.log, [FULL], 'the file of the other way is not used');
+  gh.log.length = 0;
   assert.deepEqual(load(gh, root, { rest: true }), gh.state.prs);
-  assert.deepEqual(gh.log, [FULL, FULL]);
-  assert.ok(!existsSync(join(root, 'merged.json')));
+  assert.deepEqual(gh.log, [LIGHT], 'nothing new: only the small list');
+});
+
+test('#258 loadMerged: a PR whose checks could not be read is shown, not kept', () => {
+  const root = tmp();
+  const gh = github([pr(2, 30), { ...pr(1, 80), checksUnread: true }]);
+  assert.deepEqual(load(gh, root, { rest: true }), gh.state.prs);
+  gh.log.length = 0;
+  gh.state.prs = [pr(2, 30), pr(1, 80)];
+  assert.deepEqual(load(gh, root, { rest: true }), gh.state.prs);
+  assert.deepEqual(gh.log, [LIGHT, VIEW(1)], 'asked again');
+  gh.log.length = 0;
+  load(gh, root, { rest: true });
+  assert.deepEqual(gh.log, [LIGHT], 'and kept once it is whole');
 });
 
 // ---------------------------------------------------------------- what the views read at the same time
@@ -238,6 +282,16 @@ test('crew status and crew digest name their independent reads with the same arg
   assert.ok(d.length >= 5);
   assert.ok(d.every((c) => c.cmd === 'gh' && !c.args.includes('-X') && !c.args.includes('--method')), 'reads only');
   assert.ok(MERGED_FIELDS.includes('statusCheckRollup'));
+});
+
+test('#258 crew status: merged PRs that could not be read are unknown, not 0', () => {
+  const deps = { config: { lease_minutes: 30 }, issues: [], prs: [], now: NOW, repo: null };
+  const r = status.run({}, { ...deps, readMerged: () => null });
+  assert.ok(!('past_gates' in r.artifacts));
+  assert.match(r.next_actions[0], /merged PRs could not be read/);
+  const fine = status.run({}, { ...deps, readMerged: () => [] });
+  assert.deepEqual(fine.artifacts.past_gates, { red_at_merge: 0, pending_at_merge: 0, outside_crew: 0 });
+  assert.ok(!fine.next_actions.some((a) => /could not be read/.test(a)));
 });
 
 test('crew status with its data handed in reads nothing in advance', () => {

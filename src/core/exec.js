@@ -19,7 +19,7 @@ export function repoFromRemote(url = '', env = process.env) {
   return m && !/^\d+$/.test(m[1]) ? `${m[1]}/${m[2]}` : null;
 }
 
-/** gh api through the real gh (REST only), for the REST layer: → { code, data, stderr }. */
+/** gh api through the real gh (REST only), for the REST layer: → { code, data, stderr }. many: several GETs at the same time. */
 function restApi(cwd) {
   let repo;
   const resolveRepo = () => {
@@ -27,17 +27,26 @@ function restApi(cwd) {
     const r = spawnSync('git', ['remote', 'get-url', 'origin'], { cwd, encoding: 'utf8', shell: false, windowsHide: true });
     return (repo = r.status === 0 ? repoFromRemote(r.stdout) : null);
   };
-  return (method, rawPath, body) => {
+  const argsOf = (method, rawPath) => {
     const own = rawPath.includes('{owner}/{repo}') ? resolveRepo() : null;
     const path = own ? rawPath.replace('{owner}/{repo}', own) : rawPath;
-    const args = ['api', '-X', method, path, '-H', 'Accept: application/vnd.github+json'];
-    if (body !== undefined) args.push('--input', '-');
-    const r = spawnSync('gh', args, { cwd, input: body === undefined ? undefined : JSON.stringify(body), encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
-    if (r.error) return { code: -1, data: null, stderr: String(r.error.message) };
+    return ['api', '-X', method, path, '-H', 'Accept: application/vnd.github+json'];
+  };
+  const answerOf = (r) => {
     let data = null;
     try { data = r.stdout ? JSON.parse(r.stdout) : null; } catch { data = null; }
     return { code: r.status ?? -1, data, stderr: (r.stderr || r.stdout || '').trim() };
   };
+  const api = (method, rawPath, body) => {
+    const args = argsOf(method, rawPath);
+    if (body !== undefined) args.push('--input', '-');
+    const r = spawnSync('gh', args, { cwd, input: body === undefined ? undefined : JSON.stringify(body), encoding: 'utf8', shell: false, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
+    if (r.error) return { code: -1, data: null, stderr: String(r.error.message) };
+    return answerOf(r);
+  };
+  api.many = (paths) => runMany(paths.map((path) => ({ cmd: 'gh', args: argsOf('GET', path), cwd })))
+    ?.map((r) => (r?.error || !r ? { code: -1, data: null, stderr: String(r?.error ?? 'no answer') } : answerOf(r))) ?? null;
+  return api;
 }
 
 const identities = new Map();
