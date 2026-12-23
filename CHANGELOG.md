@@ -5,6 +5,8 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+## [0.27.0] — 2026-12-23
+
 ### Added
 - A five-minute tour in both READMEs: install, a throwaway project, and one task from claim to PR with real output (#183).
 
