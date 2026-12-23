@@ -47,6 +47,14 @@ gh api repos/<owner>/<repo> --jq '{allow_squash_merge, allow_rebase_merge, allow
 A **private repo on the free GitHub plan cannot protect `main`**: PR rules and checks would bind nobody. Use a
 public repo, a paid plan, or treat the pilot as a demo without protection.
 
+**A private repo also pays for Actions.** Every crew job is billed as at least one full minute, and the Free plan has
+2,000 Linux minutes a month for all your private repos together. The scheduled job runs every 4 hours there, about 180
+minutes a month (every 15 minutes in a public repo, where it is free). On top of that each push to a PR runs `check`
+and `crew-guard`, each review runs `crew-guard`, each push to `main` runs `check`. An expired task may wait up to about
+4 hours to come back;
+`crew task sweep` returns it at once. Details and the switch back to 15 minutes: "Limitations" in the
+[README](../README.md).
+
 ## 2. Add crew to the repo
 
 Do it on a new branch, because in a folder that is not empty `crew init` needs `--force` and writes its template
@@ -107,7 +115,7 @@ workflow reports once the files are gone):
    status checks, or put back what you saved in `protection-before.json`.
 2. **Repository settings:** `gh api -X PATCH repos/<owner>/<repo> --input settings-before.json` restores the merge
    methods, auto-merge and branch deletion you had.
-3. **Variable, labels, policy:** `gh variable delete CREW_HARNESS`; delete crew's labels you do not want
+3. **Variable, labels, policy:** `gh variable delete CREW_HARNESS` (and `CREW_SWEEP` if you set it); delete crew's labels you do not want
    (`gh label delete <name>`); in a public repo, remove the Actions policy `crew-guard may start from
    pull_request_target` (Settings → Actions).
 4. **Files:** remove what `crew init` added (`crew.config.json`, `.github/workflows/crew*.yml`, `agents/`, the agent

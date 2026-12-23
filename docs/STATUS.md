@@ -11,6 +11,7 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - Draft PR [#106](https://github.com/GredesCerber/agent-crew/pull/106) for [#104](https://github.com/GredesCerber/agent-crew/issues/104): the Claude Code cloud-session report. Its three findings are already fixed (#108, #126, #127); the text still calls them open.
 
 ## Done recently
+- 2026-12-23 [#256](https://github.com/GredesCerber/agent-crew/issues/256): the scheduled job of a product runs every 4 hours in a private repository (it was up to 2,900 billed minutes a month), every 15 minutes in a public one or with `CREW_SWEEP=often`. Not released yet: private projects keep paying until the release and their `crew upgrade --apply`.
 - 2026-12-23 0.28.0 released (npm `latest`, [GitHub Release](https://github.com/GredesCerber/agent-crew/releases/tag/v0.28.0)): #241 below. PR [#253](https://github.com/GredesCerber/agent-crew/pull/253). Existing projects run `crew upgrade --apply`, then `crew adapters build`: the crew-review skill changed.
 - 2026-12-23 [#241](https://github.com/GredesCerber/agent-crew/issues/241): `crew pr read` gives a reviewer the task and the diff in pages pinned to one commit, and `crew task next` gives the author the review note, so both work where `gh` is blocked. PR [#251](https://github.com/GredesCerber/agent-crew/pull/251). Live: a Codex worker reviewed, a Codex agent fixed after a review, Antigravity reviewed (with a test-only allow list: reviews stay out of its unattended tool list).
 - 2026-12-23 0.27.0 released (npm `latest`, [GitHub Release](https://github.com/GredesCerber/agent-crew/releases/tag/v0.27.0)): everything below down to 0.26.0. PR [#248](https://github.com/GredesCerber/agent-crew/pull/248). A project already on 0.26.0 needs only the new package, its files do not change.
@@ -43,12 +44,14 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - 2026-12-22 - A review needs names that show two agents: on one machine, one vendor with a model missing on either side is treated as one agent; a worker's `-w<pid>` name is its own agent (its terminal and MCP server share it). An agent that lies on purpose is out of scope (#230).
 
 ## Next steps
-1. Bring the projects that use crew to 0.28.0 (`crew upgrade --apply` for the new crew-review skill), solo ones first: before 0.26.0 their `crew pr open` turns on auto-merge (#221). From 0.25.0 or older: `crew upgrade --apply`, then `crew adapters build`.
-2. [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
-3. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.
-4. Verify #178 in a real Claude Code web session, then decide PR #190; decide draft PR #106.
+1. Release #256 soon, then upgrade the private projects first: each costs its owner about 96 Actions minutes a day until then. After the first upgrade look at one scheduled run: the job must run on `23 */4 * * *` and be skipped on `*/15 * * * *`.
+2. Bring the projects that use crew to 0.28.0 (`crew upgrade --apply` for the new crew-review skill), solo ones first: before 0.26.0 their `crew pr open` turns on auto-merge (#221). From 0.25.0 or older: `crew upgrade --apply`, then `crew adapters build`.
+3. [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
+4. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.
+5. The maintainer decides PR #190 (checked in a real cloud session on 2026-12-23) and draft PR #106.
 
 ## Open questions
+- Should `crew task next` return expired tasks itself when it finds nothing to do, so that a private project does not wait up to 4 hours? The advisor suggested it (2026-12-23); left out of #256 as a new behaviour before 1.0.
 - [#185](https://github.com/GredesCerber/agent-crew/issues/185): may `crew commit` / `crew pr open` accept a non-task branch? A GPT-6.3 Astra analysis (2026-12-18) recommends keeping the refusal: zero `not_task_branch` refusals in 584 local metric events, and relaxing it widens what agents can do. Instead, a small task to make the refusal message explain how to get back to the task. Waiting for the maintainer.
 - Who is the outside team, and which repository?
 - Merge PR #106 as an experiment record, or close it?
