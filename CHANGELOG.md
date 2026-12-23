@@ -6,7 +6,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Changed
-- Both READMEs explain crew with two pictures, in English and in Russian: the way of one task, and the work without and with crew. The first replaces the planning chart (#259).
+- Both READMEs explain crew with two pictures, in English and in Russian: the way of one task, and the work without and with crew. The picture of the task replaces the planning chart (#259).
 
 ### Fixed
 - In a private repository the scheduled job of `crew.yml` runs every 4 hours instead of every 15 minutes. GitHub bills each run there as a full minute, so an idle project used up to about 2,900 minutes a month, more than the Free plan includes, and then all workflows in the owner's private repositories stopped. Expired tasks still come back by themselves, up to about 4 hours later; `gh variable set CREW_SWEEP --body often` brings the 15 minutes back. Public repositories are free and keep them. **Existing private projects pay until they merge the PR of `crew upgrade --apply`**; `crew doctor` names them (#256).
