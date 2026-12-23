@@ -90,6 +90,8 @@ Coding agents already have the tools for good engineering: issues, pull requests
 
 `AGENTS.md` explains the rules but cannot make anyone follow them. The people who run the agents make operating mistakes too.
 
+![Without crew and with it. Two agents take the same task: one task has one agent, others get the next one. Nobody knows who is doing what: crew status shows who has what and what is stuck. An agent stops and its task hangs: the task comes back to the queue by itself if it has no pull request yet. An agent edits the rules or CI to pass the checks: the crew-guard check turns red and a person decides.](https://raw.githubusercontent.com/GredesCerber/agent-crew/main/docs/images/without-and-with.svg)
+
 agent-crew answers with a small protocol on top of GitHub, enforced by code and CI rather than by prose. It holds rules at three levels:
 
 - **Prevented:** the command refuses. `crew pr open` does not open a PR without a green full `crew check` of the current commit, and `crew task claim` does not hand out a task another agent holds.
@@ -117,18 +119,9 @@ In a team each task has one executor: a lease on the issue, a separate worktree 
 
 ## How it works
 
-```mermaid
-flowchart LR
-    B[Brief<br/>docs/brief.md] --> D[Discovery<br/>research, decisions]
-    D --> P[Planner<br/>PRD, crew-kickoff]
-    P --> Q[(GitHub Issues<br/>task queue)]
-    Q -->|crew task next / claim| W1[Claude<br/>alice's laptop]
-    Q -->|crew task next / claim| W2[Codex<br/>bob's laptop]
-    Q -->|crew task next / claim| W3[Antigravity<br/>carol's laptop]
-    W1 & W2 & W3 -->|crew check -> crew pr open| PR[Pull Requests]
-    PR -->|review by an agent<br/>of another vendor| R[Review]
-    R -->|merge| M[main, always<br/>releasable]
-```
+![One task goes through crew. One agent takes it and nobody else gets it meanwhile. It works in its own folder and branch. With red checks the pull request does not go to review. In a team another agent or a person reviews it, never the author. A red check stops the merge to main; after the merge the task closes by itself.](https://raw.githubusercontent.com/GredesCerber/agent-crew/main/docs/images/how-it-works.svg)
+
+Tasks are GitHub issues. Write one yourself and mark it ready (`crew task status <n> ready`), or let crew make them from a plan: a brief (`docs/brief.md`), research and decisions, a PRD, then `crew kickoff --apply`. In [solo mode](#solo-one-person-one-agent) the review by someone else is off. A red check stops the merge where GitHub protects `main`: in a public repository or on a paid plan.
 
 The life of one task:
 
