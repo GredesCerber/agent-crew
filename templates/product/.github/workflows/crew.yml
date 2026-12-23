@@ -86,9 +86,11 @@ jobs:
       - name: Product dependencies (the root, web/, api/)
         run: |
           for d in . web api; do
-            if [ -f "$d/package-lock.json" ]; then npm --prefix "$d" ci --no-audit --no-fund
-            elif [ "$d" = . ] && [ -n "$(ls pnpm-lock.yaml yarn.lock bun.lock bun.lockb 2>/dev/null)" ]; then
+            if [ "$d" = . ] && [ -n "$(ls pnpm-lock.yaml yarn.lock bun.lock bun.lockb 2>/dev/null)" ]; then
               echo '::notice::The root has a pnpm, yarn or bun lockfile: crew installs only npm dependencies. If a check needs them, start its command in crew.config.json with the install.'
+            elif [ -f "$d/package-lock.json" ]; then npm --prefix "$d" ci --no-audit --no-fund
+            elif [ "$d" != . ] && [ -f "$d/package.json" ] && [ -f package.json ] && npm pkg get name -w "$d" >/dev/null 2>&1; then
+              echo "$d is a workspace of the root: installed with it"
             elif [ -f "$d/package.json" ]; then npm --prefix "$d" install --no-audit --no-fund
             fi
           done

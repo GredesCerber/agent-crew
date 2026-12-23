@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 import init from '../src/commands/init.js';
+import githubSetup from '../src/commands/github.js';
 import taskCmds from '../src/commands/task.js';
 import { run, git, authAdvice } from '../src/core/exec.js';
 
@@ -26,7 +27,7 @@ function script(yml, name, job) {
 function bash(text, { files = [], env = {} } = {}) {
   const cwd = tmp();
   for (const f of files) { mkdirSync(dirname(join(cwd, f)), { recursive: true }); writeFileSync(join(cwd, f), '{}'); }
-  const r = spawnSync('bash', ['-e', '-c', `npm() { echo "npm $*"; }\n${text}`], { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
+  const r = spawnSync('bash', ['-e', '-c', `npm() { if [ "$1 $2" = "pkg get" ]; then [ -f workspaces ]; else echo "npm $*"; fi; }\n${text}`], { cwd, encoding: 'utf8', env: { PATH: process.env.PATH, ...env } });
   return { code: r.status, out: r.stdout.trim().split('\n').filter(Boolean) };
 }
 // On Windows "bash" may be the WSL starter; Linux and macOS run these in CI.
@@ -39,8 +40,9 @@ test('CI installs the dependencies of a project in the root, and web/ and api/ a
   assert.deepEqual(npm('package.json'), ['npm --prefix . install']);
   assert.deepEqual(npm('web/package.json', 'web/package-lock.json', 'api/package.json'), ['npm --prefix web ci', 'npm --prefix api install']);
   assert.deepEqual(npm('README.md'), [], 'a Python or Go project');
+  assert.deepEqual(npm('package.json', 'package-lock.json', 'web/package.json', 'workspaces'), ['npm --prefix . ci', 'web is a workspace of the root: installed with it']);
   for (const lock of ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb']) {
-    const got = npm('package.json', lock, 'web/package-lock.json');
+    const got = npm('package.json', 'package-lock.json', lock, 'web/package-lock.json');
     assert.match(got[0], /^::notice::.*crew\.config\.json/, lock);
     assert.deepEqual(got.slice(1), ['npm --prefix web ci'], lock);
   }
@@ -89,7 +91,7 @@ test('crew init names the repository of an existing project in its README', asyn
     const { text, next } = await made(repoWith(origin, '# Shop\n\nOur template uses {{repo}} too.\n'));
     assert.match(text, /Join the development of acme\/shop/, origin);
     assert.match(text, /Our template uses \{\{repo\}\} too/, 'their own text stays as it is');
-    assert.ok(!/in place of/.test(next.replace(/README\.md: .*/, '')));
+    assert.doesNotMatch(next, /README\.md: put/, 'nothing left to fill in');
   }
   assert.match((await made(repoWith('https://github.com/acme/shop.git'))).text, /^# acme\/shop/);
   for (const origin of [null, join(tmp(), 'bare.git')]) {
@@ -109,6 +111,14 @@ test('marking a task ready names what is missing: the label, the text, or both',
   assert.match(retry([], good), /^add the area label: gh issue edit 7 --add-label area:<[^;]*>, then crew task status 7 ready$/);
   assert.match(retry(['area:web'], ''), /^complete the issue body/);
   assert.match(retry([], ''), /add the area label.*; complete the issue body.*, then crew task status 7 ready$/);
+});
+
+test('crew github setup --apply says to sign in when that is why it does not know the repository', async () => {
+  const dir = tmp();
+  writeFileSync(join(dir, 'crew.config.json'), '{}');
+  const setup = (signedIn) => githubSetup.run({ apply: true, cwd: dir }, { run: (cmd, args) => ({ code: args[0] === 'auth' && signedIn ? 0 : 4, stdout: '', stderr: '' }) });
+  assert.equal((await setup(false)).error.code, 'gh_auth');
+  assert.equal((await setup(true)).error.code, 'repo_unknown');
 });
 
 test('gh that is not signed in says to sign in, whatever the command', () => {

@@ -143,8 +143,8 @@ export function remoteName(root, deps = {}) {
 }
 
 /**
- * #59: is CREW_HARNESS ahead of the project's files? CI installs the pinned crew, and its first step fails every PR with
- * a warning (adapters_stale) while origin's default branch is still at an older crew. The files are compared only when the pin
+ * #59: is CREW_HARNESS ahead of the project's files? CI installs the pinned crew, and warns on every PR
+ * (adapters_stale) while origin's default branch is still at an older crew. The files are compared only when the pin
  * equals the installed crew (a different pin is the "crew is outdated" advice, and a comparison costs a fetch and a
  * temporary worktree). → the note, or null: nothing to say, or it could not be compared. Never throws.
  * #128: a pin gh could not read gives a note too (it starts with "could not read"; see PIN_UNREADABLE).

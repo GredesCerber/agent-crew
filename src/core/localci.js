@@ -17,12 +17,13 @@ export function needsLocalCheck(pr) {
   return !(pr.statusCheckRollup ?? []).some((c) => (c.name ?? c.context) === CHECK_CONTEXT);
 }
 
-/** The setup steps crew.yml runs before crew check: npm dependencies in the root, web/ and api/. */
-export function installSteps(dir, exists = existsSync) {
+/** The setup steps crew.yml runs before crew check: npm dependencies in the root, web/ and api/. member(d): is d an npm workspace of the root? Then the root's install covers it. */
+export function installSteps(dir, exists = existsSync, member = () => false) {
   const out = [];
   for (const d of ['.', 'web', 'api']) {
+    if (d === '.' && ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'].some((f) => exists(join(dir, f)))) continue; // not an npm project
     if (exists(join(dir, d, 'package-lock.json'))) out.push({ cwd: d, run: 'npm ci --no-audit --no-fund' });
-    else if (d === '.' && ['pnpm-lock.yaml', 'yarn.lock', 'bun.lock', 'bun.lockb'].some((f) => exists(join(dir, f)))) continue; // its check step installs them
+    else if (d !== '.' && exists(join(dir, d, 'package.json')) && exists(join(dir, 'package.json')) && member(d)) continue;
     else if (exists(join(dir, d, 'package.json'))) out.push({ cwd: d, run: 'npm install --no-audit --no-fund' });
   }
   return out;
@@ -61,7 +62,7 @@ export function checkPr(pr, root, deps) {
     const base = pr.baseRefOid ? git(['show', `${pr.baseRefOid}:crew.config.json`]) : { code: 1 };
     if (base.code !== 0 || !base.stdout) return result('error', 'crew tick: the base commit has no crew.config.json, so this PR cannot be checked against the rules of main');
     writeFileSync(join(dir, 'crew.config.json'), base.stdout + '\n');
-    for (const s of installSteps(dir, deps.exists)) {
+    for (const s of installSteps(dir, deps.exists, (d) => sh(`npm pkg get name -w ${d}`, { cwd: dir, timeout_s: 60 }).code === 0)) {
       const r = sh(s.run, { cwd: join(dir, s.cwd), timeout_s: 900 });
       if (r.code !== 0) return result('failure', `dependencies: ${s.cwd}: ${s.run} failed`);
     }

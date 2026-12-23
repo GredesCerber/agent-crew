@@ -65,7 +65,7 @@ export default {
     if (repo) writeFileSync(readmeFile, keepReadme
       ? readFileSync(readmeFile, 'utf8').split('\n').map((l) => (l.startsWith('> **New on the team?**') ? l.replaceAll('{{repo}}', repo) : l)).join('\n')
       : readFileSync(readmeFile, 'utf8').replaceAll('{{repo}}', repo));
-    const unnamed = readFileSync(readmeFile, 'utf8').includes('{{repo}}');
+    const unnamed = readFileSync(readmeFile, 'utf8').split('\n').some((l) => (!keepReadme || l.startsWith('> **New on the team?**')) && l.includes('{{repo}}'));
     // 2. Vendor-neutral roles and skills → agents/ (source for adapters)
     cpSync(join(HARNESS_ROOT, 'roles'), join(root, 'agents', 'roles'), { recursive: true });
     cpSync(join(HARNESS_ROOT, 'skills'), join(root, 'agents', 'skills'), { recursive: true });

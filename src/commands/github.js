@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok, warn, fail } from '../core/output.js';
-import { run } from '../core/exec.js';
+import { run, authAdvice } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
 import { allLabels } from './labels.js';
 import { HARNESS_ROOT, isHarnessSource, harnessRepoRefusal } from '../core/config.js';
@@ -304,6 +304,7 @@ export default {
       return fail('bad_input', `repo must be in the form owner/name, not "${repo}"`, { retry: 'crew github setup --repo <owner>/<name>' });
     }
     const resolved = repo ?? detectRepo(root, sh);
+    if (!resolved && apply && sh('gh', ['auth', 'status'], { cwd: root, allowFail: true }).code !== 0) return fail('gh_auth', 'gh is not authenticated', authAdvice());
     if (!resolved && apply) {
       return fail('repo_unknown', 'Could not determine the GitHub repo', {
         cause_hint: 'the folder is not linked to a GitHub repo or gh is not authenticated',

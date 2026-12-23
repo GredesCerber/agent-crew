@@ -319,10 +319,6 @@ export function runShell(line, { cwd, timeout_s } = {}) {
 /** Running inside a Claude Code cloud session (claude.ai/code)? */
 export const cloudSession = (env = process.env) => env.CLAUDE_CODE_REMOTE === 'true';
 
-/**
- * A gh failure that is the cloud session's GitHub proxy refusing GraphQL (gh issue / gh pr), not a crew or GitHub
- * problem. → a CrewError saying so, or null.
- */
 /** What to do when gh is not signed in: a cloud session and a CI job cannot run gh auth login (#127, #266). */
 export function authAdvice(env = process.env) {
   if (cloudSession(env)) {
@@ -338,6 +334,10 @@ export function authAdvice(env = process.env) {
   return { cause_hint: 'gh is not authenticated', retry: 'gh auth login', stop_when: 'gh api user still fails after gh auth login: stop and report' };
 }
 
+/**
+ * A gh failure that is the cloud session's GitHub proxy refusing GraphQL (gh issue / gh pr), not a crew or GitHub
+ * problem. → a CrewError saying so, or null.
+ */
 export function graphqlBlocked(cmd, args = [], stderr = '', env = process.env) {
   if (cmd !== 'gh' || !cloudSession(env) || args[0] === 'api' || !/\b403\b|forbidden/i.test(stderr)) return null;
   return new CrewError('gh_graphql_blocked', `gh ${args.slice(0, 2).join(' ')} is blocked in this cloud session (GitHub GraphQL returns 403 here)`, {
