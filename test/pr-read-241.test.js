@@ -1,6 +1,7 @@
 // #241: a reviewer and a fixer whose sandbox blocks gh read the PR and the review note through crew. No network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import prRead, { PAGE_BUDGET, pagesOf } from '../src/commands/pr-read.js';
 import { reviewMarker, reviewPolicy, reviewState } from '../src/core/guard.js';
 import { ghViaRest } from '../src/core/ghrest.js';
@@ -116,7 +117,8 @@ test('what is not in the diff is said: a secret, a binary file, a cut line, file
   assert.ok(!('ok.js' in why));
   assert.match(why['(3 more files)'], /GitHub/);
   assert.ok(!text.includes('END"'));
-  assert.ok(r.next_actions.some((x) => /not shown/.test(x)), 'the reviewer has to name them');
+  assert.ok(r.next_actions.some((x) => /not shown.*do not approve.*code, configuration/.test(x)), 'an author can hide a file on purpose: it is never "not part of the task"');
+  assert.match(readFileSync(new URL('../skills/crew-review/SKILL.md', import.meta.url), 'utf8'), /not_shown[^\n]*do not approve[^\n]*code, configuration/);
 });
 
 test('text of the PR cannot pass for a part of the answer', () => {
@@ -136,6 +138,18 @@ test('a thousand files that cannot be shown do not push the end out of the answe
   assert.ok(JSON.stringify(r).length < 40_000, String(JSON.stringify(r).length));
   assert.match(r.artifacts.not_shown.at(-1).file, /950 more/);
   assert.match(r.artifacts.end, /1000 .*not shown/);
+});
+
+test('a private key in the text of the PR is hidden as a whole, also without its end', () => {
+  const head = '-----BEGIN RSA PRIVATE ' + 'KEY-----';
+  const { r } = run({}, { view: { body: `a\n${head}\nMIIabc\n-----END RSA PRIVATE KEY-----\nafter` }, issue: { title: 'x', body: `b\n${head}\nMIIdef` } });
+  assert.ok(!/MII/.test(JSON.stringify(r)));
+  assert.match(r.artifacts.body, /after$/);
+});
+
+test('long file names do not push page 1 over what a host takes', () => {
+  const files = Array.from({ length: 200 }, (_, i) => file(`${'d/'.repeat(140)}${i}.png`, undefined, { status: 'added' }));
+  assert.ok(JSON.stringify(run({}, { files }).r).length < 40_000);
 });
 
 test('a PR whose origin is unknown counts as a fork', () => {

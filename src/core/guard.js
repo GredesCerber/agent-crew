@@ -621,7 +621,8 @@ export function evaluateGuard({ files = [], body = '', headRef = null, issueBody
     waived,
     issue,
     author,
-    review: { ...review, need, require: policy.require, ...(outside ? { outside_account: outside.length > 0 } : {}) },
+    // the words of the reviewers go to the author only, marked as data (crew task next, #241)
+    review: { ...review, change_notes: undefined, need, require: policy.require, ...(outside ? { outside_account: outside.length > 0 } : {}) },
     allowed_acceptance: allowedAcceptance,
   };
 }

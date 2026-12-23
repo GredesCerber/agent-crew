@@ -21,9 +21,11 @@ const NO_VERDICT = 'it fails again: record no verdict (neither approve nor chang
 const size = (line) => JSON.stringify(line).length; // with the escapes, as it travels; the two quotes stand for the \n
 const oneLine = (s) => String(s ?? '').replace(/\s+/g, ' ').trim();
 /** A file name on one line: git allows a newline in it, which could pass for a heading of the diff. */
-const nameOf = (s) => oneLine(s).slice(0, 300);
+const nameOf = (s, max = 300) => { const n = oneLine(s); return n.length > max ? `...${n.slice(-max)}` : n; };
 /** Text of the PR or the task without the lines that look like a secret. */
-const safe = (s) => String(s ?? '').split('\n').map((l) => { const why = textReason(l); return why ? `[line not shown: looks like a secret (${why})]` : l; }).join('\n');
+const safe = (s) => String(s ?? '')
+  .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, '[not shown: looks like a private key]')
+  .split('\n').map((l) => { const why = textReason(l); return why ? `[line not shown: looks like a secret (${why})]` : l; }).join('\n');
 
 /**
  * Does the file look like a secret, by either of its names or by any line the reviewer would see: removed and unchanged
@@ -128,7 +130,7 @@ export default {
     const missing = Math.max(0, (v.changedFiles ?? files.length) - files.length);
     const hiddenCount = cut.length + missing;
     // capped, so that the end of the answer is not what a host cuts off
-    const not_shown = cut.slice(0, HIDDEN_MAX).map((f) => ({ file: nameOf(f.filename), reason: why.get(f.filename).reason }));
+    const not_shown = cut.slice(0, HIDDEN_MAX).map((f) => ({ file: nameOf(f.filename, 120), reason: why.get(f.filename).reason }));
     if (cut.length > HIDDEN_MAX) not_shown.push({ file: `(${cut.length - HIDDEN_MAX} more files)`, reason: 'not listed here; the file list of page 1 marks the first of them' });
     if (missing > 0) not_shown.push({ file: `(${missing} more files)`, reason: 'GitHub did not list them' });
     const shown = files.filter((f) => !why.get(f.filename)?.whole);
@@ -138,7 +140,7 @@ export default {
     if (page > pages.length) return fail('bad_input', `PR #${pr} has ${pages.length} page(s)`, { retry: `crew pr read ${pr} --expected-head ${sha}` });
 
     const last = page === pages.length;
-    const list = files.slice(0, INDEX_MAX).map((f) => `${f.status} ${nameOf(f.filename)} (+${f.additions ?? 0} -${f.deletions ?? 0})${at.has(f.filename) ? `, page ${at.get(f.filename)}` : ', not shown'}`);
+    const list = files.slice(0, INDEX_MAX).map((f) => `${f.status} ${nameOf(f.filename, 120)} (+${f.additions ?? 0} -${f.deletions ?? 0})${at.has(f.filename) ? `, page ${at.get(f.filename)}` : ', not shown'}`);
     if (files.length > INDEX_MAX) list.push(`(${files.length - INDEX_MAX} more files are not in this list)`);
     const body = safe(String(v.body ?? '').replace(/\r\n/g, '\n').trim());
     return ok(`PR #${pr} at ${sha.slice(0, 7)}: page ${page} of ${pages.length}, ${files.length} file(s)${hiddenCount ? `, ${hiddenCount} not fully shown` : ''}`, {
@@ -156,7 +158,7 @@ export default {
       },
       next_actions: last ? [
         ...(page === 1 && issueNo && !issue ? [`the task #${issueNo} could not be read: without its acceptance criteria record no approve`] : []),
-        ...(not_shown.length ? ['some changes are not shown (artifacts.not_shown): name them in your note as not reviewed; if one of them matters for the task, do not approve'] : []),
+        ...(not_shown.length ? ['some changes are not shown (artifacts.not_shown): name them in your note as not reviewed, and do not approve if one of them is code, configuration, a lockfile or a workflow, whether or not the task needs it'] : []),
         `after reading every page: crew pr review ${pr} --expected-head ${sha} --verdict approve|changes --note "..." (skill crew-review)`,
       ] : [
         `crew pr read ${pr} --expected-head ${sha} --page ${page + 1}`,
