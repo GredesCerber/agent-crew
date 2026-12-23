@@ -324,5 +324,5 @@ test('crew.yml: promote job on issue close, its own permissions; check/sweep do 
   assert.match(promote, /crew task promote --json/);
   assert.match(job('check'), /if: github\.event_name != 'schedule' && github\.event_name != 'issues'/);
   assert.ok(!yml.includes('\n  pr-rules:\n'), 'pr-rules moved to crew-guard.yml');
-  assert.match(job('sweep'), /if: github\.event_name == 'schedule'/);
+  assert.match(job('sweep'), /if: >-\n\s+github\.event_name == 'schedule' &&/); // which schedule: test/sweep-cost-256.test.js
 });

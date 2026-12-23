@@ -4,3 +4,5 @@ node_modules/
 .env
 .env.*
 !.env.example
+# crew has no dependencies; a cloud session runs npm install on its own and leaves this file
+/package-lock.json

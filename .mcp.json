@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "crew": {
+      "type": "stdio",
+      "command": "node",
+      "args": [
+        "${CLAUDE_PROJECT_DIR:-.}/bin/crew.js",
+        "mcp"
+      ]
+    }
+  }
+}
