@@ -102,6 +102,22 @@ const gateRoutes = {
   'GET repos/{owner}/{repo}/commits/abc/statuses': [{ context: 'crew-guard', state: 'success', created_at: reported }],
 };
 
+test('#258: the merged PRs come from the list, 100 per request, not one request each', () => {
+  const closed = Array.from({ length: 230 }, (_, i) => ({ number: 500 - i, title: 't', state: 'closed', head: { sha: 's' }, merged_at: i % 10 === 3 ? null : merged }));
+  const page = (path) => { const n = Number(/[?&]page=(\d+)/.exec(path)[1]); return closed.slice((n - 1) * 100, n * 100); };
+  const { r, calls } = run(['pr', 'list', '--state', 'merged', '--limit', '100', '--json', 'number,mergedAt'], { 'GET repos/{owner}/{repo}/pulls': page });
+  const got = json(r);
+  assert.equal(got.length, 100, 'the limit counts merged PRs');
+  assert.ok(got.every((p) => p.mergedAt === merged), 'a PR closed without a merge is not in the list');
+  assert.deepEqual(got.slice(0, 5).map((p) => p.number), [500, 499, 498, 496, 495], 'newest first');
+  assert.deepEqual(calls.map((c) => c.path.split('?')[0]), ['repos/{owner}/{repo}/pulls', 'repos/{owner}/{repo}/pulls']);
+  assert.match(calls[0].path, /state=closed/);
+
+  const searched = run(['pr', 'list', '--state', 'merged', '--search', 'merged:>=2026-11-01', '--json', 'number'], gateRoutes);
+  assert.deepEqual(json(searched.r), [{ number: 12 }]);
+  assert.ok(searched.calls.some((c) => c.path.startsWith('search/issues')), 'a search stays a search');
+});
+
 test('pr list and view expose closure, check run and status timestamps', () => {
   const fields = ['--json', 'closedAt,statusCheckRollup'];
   const [listed] = json(run(['pr', 'list', '--state', 'closed', ...fields], gateRoutes).r);

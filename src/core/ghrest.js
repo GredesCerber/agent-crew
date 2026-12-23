@@ -258,13 +258,16 @@ function prList(p, ctx) {
   const fields = fieldsOf(p.flags);
   const limit = Number(p.flags['--limit']) || 30;
   const state = p.flags['--state'] ?? 'open';
-  if (p.flags['--search'] || state === 'merged') {
+  if (p.flags['--search']) {
     const q = [`repo:${ctx.repo().full_name}`, 'is:pr', state === 'merged' ? 'is:merged' : state === 'all' ? '' : `is:${state}`, p.flags['--search'] ?? ''].filter(Boolean).join(' ');
     const found = ctx.pages(`search/issues?q=${encodeURIComponent(q)}`, limit);
     const prs = found.map((i) => ctx.once(`pr ${i.number}`, () => ctx.call('GET', `repos/{owner}/{repo}/pulls/${i.number}`)));
     return output(prs.map((pr) => prShape(pr, fields, ctx)), p.flags);
   }
-  const prs = ctx.pages(`repos/{owner}/{repo}/pulls?state=${stateParam(state)}`, limit);
+  // merged is not a state of this list: a merged PR is a closed one with merged_at. A search would answer with numbers
+  // only and take one more request for each PR, which stopped crew status in cloud sessions (#258).
+  const merged = state === 'merged';
+  const prs = ctx.pages(`repos/{owner}/{repo}/pulls?state=${merged ? 'closed' : stateParam(state)}`, limit, merged ? (pr) => !!pr.merged_at : undefined);
   return output(prs.map((pr) => prShape(pr, fields, ctx)), p.flags);
 }
 
