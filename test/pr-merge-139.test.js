@@ -96,6 +96,18 @@ test('refuses when the head moved past the commit the human checked', async () =
   assert.equal((await prMerge.run({ pr: 7, expected_head: 'ABC1234' }, world().deps)).status, 'success');
 });
 
+test('head_moved prints the full head and the exact requested prefix when the first seven characters match', async () => {
+  const w = world();
+  const expected = 'ABC1234C';
+  assert.equal(expected.slice(0, 7).toLowerCase(), SHA.slice(0, 7));
+  const r = await prMerge.run({ pr: 7, expected_head: expected }, w.deps);
+  assert.equal(r.error.code, 'head_moved');
+  assert.equal(r.summary, `PR #7 head is ${SHA}, not ${expected}: something was pushed after you checked it`);
+  assert.equal(r.error.retry, 'look at the new commits (gh pr view 7 --json commits), then crew pr merge 7 --expected-head abc1234');
+  assert.equal(w.mergeCall(), undefined);
+  assert.deepEqual(w.done, []);
+});
+
 test('the merge is judged by GitHub state, not by the exit code of gh', async () => {
   const refused = world({ merge: { code: 1, stderr: 'Required status check "check" is expected' }, mergedAfter: false });
   const r = await prMerge.run({ pr: 7 }, refused.deps);

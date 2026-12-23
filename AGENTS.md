@@ -27,11 +27,10 @@ Claude Code on the web links crew from this checkout on startup. Its project MCP
 For Codex cloud and other hosts, run `npm link` from the checkout, not an install from npm. Set `CREW_AGENT` to your `vendor/model` (for example, `codex/gpt-6.2-astra`) in the environment that will run crew. Run `crew doctor --json`: fix the identity before claiming anything if `agent_id` starts with `human@`. Then use the normal crew loop below.
 
 ### The crew loop here
-- A task goes: `crew task claim <n>` → work in its worktree → `crew check` → `crew commit` → `crew pr open`.
+- A task goes: `crew task claim <n>` → work in its worktree → `crew commit` → `crew check` → `crew pr open`.
 - This repo is solo (`review.approvals` is 0) and the human merges; nothing auto-merges. After the human's "yes", `crew pr merge <n> --expected-head <sha>` merges the checked commit, marks the task done, closes it, removes its folder and fast-forwards main.
 - CI here is the `test (...)` job, not `check`/`crew-guard`, so the queue does not see red CI: look at `gh pr checks`.
 - `crew init`, `crew upgrade`, `crew adapters build` and `crew github setup --apply` refuse here (`harness_repo`): they would overwrite our own AGENTS.md, .github and agent files.
-- Raise `review.approvals` before any branch protection names `check` and `crew-guard`: from then on `crew pr open` turns on auto-merge.
 
 ### Releases
 - A release is its own task: bump `package.json`, rename **Unreleased** to `## [X.Y.Z] — YYYY-MM-DD` above an empty Unreleased, merge it.

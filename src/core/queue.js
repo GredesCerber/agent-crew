@@ -1,8 +1,9 @@
 // What an agent should do next (pure functions, no network): merge a ready PR, review, take a task.
 // Used by crew task next and crew status. Without it PRs hang without review
 // and the whole queue waits behind the skeleton.
-import { authorAgent, linkedIssue, reviewPolicy, reviewState, vendorOf, commitWriters, OUTSIDE_REVIEW } from './guard.js';
+import { authorAgent, linkedIssue, reviewPolicy, needsHumanMerge, reviewState, reviewCountsNow, principalOf, commitWriters, OUTSIDE_REVIEW } from './guard.js';
 import { labelValue, tierAllows } from './issues.js';
+import { isOtherVendor, mayBeAuthor } from './reviewer.js';
 import { sameAgent } from './session.js';
 import { gh as ghReal } from './exec.js';
 
@@ -52,7 +53,6 @@ export function prRiskOf(pr = {}) {
 export const riskOfPr = (pr) => prRiskOf(pr).risk;
 /** #129: the words the views add to a PR whose risk label is missing. */
 export const unlabeledText = (x) => (x?.risk_unlabeled ? ` [risk label missing, treated as high: gh pr edit ${x.number} --add-label risk:<the task's risk>]` : '');
-const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * PR check summary from statusCheckRollup: { check, guard } -> 'success' | 'failure' | 'pending' | null.
@@ -97,7 +97,7 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
     const writers = [...new Set([author, ...authors].filter(Boolean))];
     // mine (exact name) decides who gets the fix; own (any session of any writer) decides who may not review it
     const mine = !!author && author === me;
-    const own = writers.some((w) => sameAgent(w, me));
+    const own = writers.some((w) => mayBeAuthor(me, w));
     const { risk, unlabeled } = prRiskOf(pr);
     const flag = unlabeled ? { risk_unlabeled: true } : {};
     const need = risk === 'high' ? policy.approvals_high : policy.approvals;
@@ -110,7 +110,7 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
     const fixWhy = rs.changes.length ? `reviewer requests changes (${rs.changes.join(', ')})` : conflict ? 'conflict with main'
       : checks.check === 'failure' ? 'red check' : checks.guard === 'failure' ? `crew-guard: ${checks.guardText || `a rule is broken (crew guard --pr ${pr.number} shows which)`}` : null;
     if (fixWhy) {
-      out.push({ kind: 'fix', number: pr.number, title: pr.title, issue: linkedIssue(pr.body), risk, ...flag, age, mine, reason: fixWhy, reviewable: false });
+      out.push({ kind: 'fix', number: pr.number, title: pr.title, issue: linkedIssue(pr.body), risk, ...flag, age, mine, reason: fixWhy, ...(rs.change_notes.length ? { notes: rs.change_notes } : {}), reviewable: false });
       continue;
     }
     // #53: the captain's PR that changes the rules needs an approval from another GitHub account, however many it has.
@@ -119,8 +119,7 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
     if (rs.approvals.length >= need && !outside) {
       // risk:high is merged manually; low/med if GitHub auto-merge did not turn on (no autoMergeRequest).
       const manual = risk === 'high' || ('autoMergeRequest' in pr && !pr.autoMergeRequest);
-      // solo: nobody reviews, so a risk:high PR is the person's call: agents and merge-ready leave it alone (human: true)
-      const human = !!config.solo && risk === 'high';
+      const human = needsHumanMerge(risk, policy, config.solo);
       if (manual && checks.check === 'success' && checks.guard === 'success') out.push({ kind: 'merge', number: pr.number, title: pr.title, risk, ...flag, age, sha: pr.headRefOid, reviewable: false, ...(human ? { human } : {}) });
       // approved, checks still running (or auto-merge pending): nobody has to act, but humans should see it
       // need: 0 means no review was required at all, so the views must not call the PR approved (#112)
@@ -128,12 +127,15 @@ export function prQueue(prs = [], { me, login, reviewers = [], config = {}, now 
       continue;
     }
     const sha7 = String(pr.headRefOid ?? '').slice(0, 7);
-    const reviewedHead = !!sha7 && (pr.comments ?? []).some((c) => new RegExp(`<!-- (?:crew|hk):review [^>]*agent=${esc(me)} [^>]*sha=${esc(sha7)}`).test(c.body ?? ''));
-    const counts = policy.require === 'other-agent' || rs.fallback || !writers.length || !writers.some((w) => vendorOf(w) === vendorOf(me));
+    const reviewedHead = !!sha7 && (pr.comments ?? []).some((c) => [...String(c.body ?? '').matchAll(/<!-- (?:crew|hk):review [^>]*?agent=(\S+) [^>]*?sha=(\S+)/g)]
+      .some(([, agent, sha]) => sha.startsWith(sha7) && principalOf(agent) === principalOf(me)));
+    const vendorOk = policy.require === 'other-agent' || rs.fallback || isOtherVendor(me, writers);
+    // the decision crew-guard will make about my approval, next to the ones already there
+    const counts = vendorOk && reviewCountsNow({ comments: pr.comments ?? [], headSha: pr.headRefOid, author, commits: pr.commits, me, login: login ?? null, verdict: 'approve', policy, prCreatedAt: pr.createdAt, now });
     const authorIsReviewer = reviewers.some((r) => lc(r) === lc(pr.author?.login));
     const turn = isReviewer || !reviewers.length || authorIsReviewer || age >= policy.fallback_minutes;
     const sameAccount = outside && !!login && lc(login) === lc(pr.author?.login);
-    const why_not = own ? 'own PR' : reviewedHead ? 'already reviewed this commit' : sameAccount ? 'the PR changes rules or CI: it needs a reviewer on another GitHub account than its author' : !counts ? 'needs a reviewer from another vendor' : !turn ? `the team reviewer goes first (${reviewers.join(', ')})` : null;
+    const why_not = own ? (writers.some((w) => sameAgent(me, w)) ? 'own PR' : 'may be your own PR under another name') : reviewedHead ? 'already reviewed this commit' : sameAccount ? 'the PR changes rules or CI: it needs a reviewer on another GitHub account than its author' : !vendorOk ? 'needs a reviewer from another vendor' : !counts ? 'an approval already there may be yours under another name' : !turn ? `the team reviewer goes first (${reviewers.join(', ')})` : null;
     out.push({ kind: 'review', number: pr.number, title: pr.title, risk, ...flag, age, need, have: rs.approvals.length, reviewable: !why_not, why_not, sha: pr.headRefOid });
   }
   const rank = (x) => ({ fix: 0, merge: 10, review: 20, checks: 30 }[x.kind] ?? 40) + (x.risk === 'high' ? 0 : 1);

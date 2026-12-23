@@ -3,6 +3,7 @@
 //   summary  one line                   - for help and the MCP description
 //   args     [{ name, type, positional?, required?, description }]
 //   run(opts, ctx) -> result from core/output.js
+//   validateArgs?(opts) -> a command-specific bad-input message before execution
 //   usesCwd  true                       - the command works with a working copy; takes an optional
 //                                          cwd argument (absolute path, e.g. the task's worktree).
 //                                          The MCP server runs in the project root, so without cwd
@@ -36,6 +37,7 @@ import prMerge from '../commands/pr-merge.js';
 import digest from '../commands/digest.js';
 import tick from '../commands/tick.js';
 import prLogs from '../commands/pr-logs.js';
+import prRead from '../commands/pr-read.js';
 import ideaCmds from '../commands/idea.js';
 import captainCmds from '../commands/captain.js';
 import discoverCmds from '../commands/discover.js';
@@ -47,6 +49,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 import { loadConfig } from './config.js';
 import { metricsRoot } from './metrics.js';
+import { ok } from './output.js';
 
 /** Shared argument for commands with usesCwd: true. */
 export const CWD_ARG = {
@@ -58,7 +61,7 @@ export const CWD_ARG = {
 /** Command arguments including the shared ones (cwd). */
 export const argsOf = (cmd) => [...(cmd.args ?? []), ...(cmd.usesCwd && !(cmd.args ?? []).some((a) => a.name === 'cwd') ? [CWD_ARG] : [])];
 
-export const commands = [...task, ...kickoff, check, ...pr, prMerge, guard, status, commit, init, up, adapters, labels, ...compliance, doctor, worker, github, metrics, evalCmd, shots, board, upgrade, ...askCmds, mergeReady, digest, tick, prLogs, ...ideaCmds, ...captainCmds, ...discoverCmds, ...skillCmds, flowCmd, factoryCmd, drift];
+export const commands = [...task, ...kickoff, check, ...pr, prMerge, guard, status, commit, init, up, adapters, labels, ...compliance, doctor, worker, github, metrics, evalCmd, shots, board, upgrade, ...askCmds, mergeReady, digest, tick, prLogs, prRead, ...ideaCmds, ...captainCmds, ...discoverCmds, ...skillCmds, flowCmd, factoryCmd, drift];
 
 /** For MCP: only commands safe for agents (no init/labels/adapters; a human does those). */
 export const agentCommands = commands.filter((c) => c.agent !== false);
@@ -103,6 +106,34 @@ export function suggestCommand(words = [], list = commands) {
   return best?.name ?? null;
 }
 
+/** A command's help is derived from the same spec that parses its arguments. */
+export function commandHelp(cmd) {
+  const args = argsOf(cmd);
+  const positionals = args.filter((a) => a.positional).map((a) => a.required ? `<${a.name}>` : `[${a.name}]`);
+  const usage = [`crew ${cmd.name}`, ...positionals, '[options]'].join(' ');
+  return ok(cmd.summary, { artifacts: { command: cmd.name, usage, args } });
+}
+
+export const flagName = (name) => name.length === 1 ? `-${name}` : `--${name.replace(/_/g, '-')}`;
+
+function unknownFlag(cmd, spelling) {
+  const names = [...argsOf(cmd).map((a) => a.name), 'help', 'json'];
+  const typed = spelling.replace(/^-+/, '').replace(/_/g, '-');
+  let closest = null;
+  let distance = Infinity;
+  for (const name of names) {
+    const flag = name.replace(/_/g, '-');
+    const d = editDistance(typed, flag);
+    if (d <= Math.max(1, Math.floor(flag.length / 4)) && d < distance) {
+      closest = flagName(name);
+      distance = d;
+    }
+  }
+  const flags = names.map((name) => name === 'help' ? '-h/--help' : flagName(name)).join(', ');
+  return `Unknown flag "${spelling}" for crew ${cmd.name}. Known flags: ${flags}.` +
+    (closest ? ` Did you mean "${closest}"?` : '');
+}
+
 export function toolName(cmd) {
   return 'crew_' + cmd.name.replace(/[\s-]+/g, '_');
 }
@@ -121,6 +152,10 @@ export function inputSchema(cmd) {
 // A flag that needs a value but got none (#131). parseArgs records it here, validate reports it.
 // A symbol key: it never reaches a command, JSON or metrics.
 const NO_VALUE = Symbol('crew.no_value');
+const UNKNOWN_FLAG = Symbol('crew.unknown_flag');
+const CLI_HELP = Symbol('crew.cli_help');
+const isHelp = (word) => word === '--help' || word === '-h';
+export const wantsCommandHelp = (opts) => opts[CLI_HELP] === true;
 const BOOL = { true: true, false: false, 1: true, 0: false, yes: true, no: false };
 const toBool = (v) => (v === 1 || v === 0 ? v === 1 : typeof v === 'string' && v.toLowerCase() in BOOL ? BOOL[v.toLowerCase()] : v);
 // '' and '  ' are not 0: Number('') would turn a missing value into a number.
@@ -135,6 +170,10 @@ export function parseArgs(cmd, rest) {
   let pi = 0;
   for (let i = 0; i < rest.length; i++) {
     const w = rest[i];
+    if (isHelp(w)) {
+      Object.defineProperty(opts, CLI_HELP, { value: true });
+      break;
+    }
     const isShort = /^-[a-zA-Z](=|$)/.test(w); // -m "msg", as in git
     if (w.startsWith('--') || isShort) {
       const body = w.slice(isShort ? 1 : 2);
@@ -144,14 +183,15 @@ export function parseArgs(cmd, rest) {
       const spec = specs.find((a) => a.name === k.replace(/-/g, '_'));
       const key = spec?.name ?? k.replace(/-/g, '_');
       const next = rest[i + 1];
-      const noNext = next === undefined || next.startsWith('--');
+      const noNext = next === undefined || next.startsWith('--') || isHelp(next);
+      if (!spec && !opts[UNKNOWN_FLAG]) Object.defineProperty(opts, UNKNOWN_FLAG, { value: eq < 0 ? w : w.slice(0, w.indexOf('=')) });
       if (spec?.type === 'boolean') {
         opts[key] = v === undefined ? true : toBool(v);
       } else if (spec) {
         if (v === undefined && noNext) missing.push(key);
         else opts[key] = v ?? rest[++i];
       } else if (v === undefined && noNext) {
-        opts[key] = true; // an unknown flag: keep the old reading
+        opts[key] = true; // retain the parsed value; validate refuses the unknown flag before dispatch
       } else {
         opts[key] = v ?? rest[++i];
       }
@@ -207,12 +247,15 @@ export function cwdScopeError(cwd, home = process.cwd()) {
 }
 
 export function validate(cmd, opts) {
+  if (opts[UNKNOWN_FLAG]) return unknownFlag(cmd, opts[UNKNOWN_FLAG]);
   const missing = opts[NO_VALUE];
   if (missing?.length) {
     const name = missing[0];
     const flag = !argsOf(cmd).find((a) => a.name === name)?.positional;
     return `${name} needs a value${flag ? ` (a value that starts with -- goes after =: --${name.replace(/_/g, '-')}=<value>)` : ''}`;
   }
+  const invalid = cmd.validateArgs?.(opts);
+  if (invalid) return invalid;
   if (cmd.usesCwd && opts.cwd !== undefined) {
     if (typeof opts.cwd !== 'string' || !isAbsolute(opts.cwd)) return 'cwd must be an absolute path';
     if (!existsSync(opts.cwd)) return `cwd does not exist: ${opts.cwd}`;

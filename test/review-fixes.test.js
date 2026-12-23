@@ -5,8 +5,9 @@ import { existsSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { runShell } from '../src/core/exec.js';
+import { killWindowsTree } from '../src/core/proc.js';
 import { prepareWorkspace } from '../src/commands/task.js';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { rmSync, readFileSync } from 'node:fs';
 import { cwdScopeError } from '../src/core/registry.js';
 import { recorded } from '../src/commands/worker.js';
@@ -138,19 +139,50 @@ test('#1 the timeout kills the tree: a grandchild holding stdout does not hang c
   assert.ok(ms < 15_000, `expected < 15 s, took ${ms} ms`);
 });
 
-test('#1 the timeout kills grandchildren: after 3 s the grandchild can no longer write a file', () => {
+test('#137 Windows tree termination reports the actual failure instead of claiming cleanup', () => {
+  const terminate = (result) => killWindowsTree(42, (cmd, args) => {
+    assert.equal(cmd, 'taskkill');
+    assert.deepEqual(args, ['/pid', '42', '/T', '/F']);
+    return result;
+  });
+  assert.equal(terminate({ status: 0 }), null);
+  assert.match(terminate({ status: 1 }), /taskkill exit 1.*descendants may still be running/);
+  assert.match(terminate({ error: { code: 'ENOENT' }, status: null }), /ENOENT.*descendants may still be running/);
+});
+
+test('#1 the timeout kills grandchildren or reports a proven Windows sandbox restriction', (t) => {
   // On Windows the old spawnSync returned on time, but the grandchild (dev server, agent) stayed alive.
   const dir = mkdtempSync(join(tmpdir(), 'crew-kill-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const marker = join(dir, 'alive.txt');
+  const started = join(dir, 'started.txt');
   const gc = join(dir, 'grandchild.js');
   const parent = join(dir, 'parent.js');
   // Scripts in files - no nested quotes in cmd/sh.
-  writeFileSync(gc, `setTimeout(() => require('fs').writeFileSync(${JSON.stringify(marker)}, 'x'), 3000);\n`);
-  writeFileSync(parent, `require('child_process').spawn(process.execPath, [${JSON.stringify(gc)}], { stdio: 'inherit' });\nsetTimeout(() => {}, 30000);\n`);
-  const r = runShell(`${JSON.stringify(process.execPath)} ${JSON.stringify(parent)}`, { timeout_s: 1 });
+  writeFileSync(gc, `const fs = require('fs'); fs.writeFileSync(${JSON.stringify(started)}, String(Date.now()));\nsetTimeout(() => fs.writeFileSync(${JSON.stringify(marker)}, 'x'), 4500);\n`);
+  writeFileSync(parent, `require('child_process').spawn(process.execPath, [${JSON.stringify(gc)}], { stdio: 'inherit' });\nsetTimeout(() => {}, 6500);\n`);
+  const r = runShell(`${JSON.stringify(process.execPath)} ${JSON.stringify(parent)}`, { timeout_s: 3 });
   assert.equal(r.timedOut, true);
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 4_000); // we wait longer than the grandchild sleeps
-  assert.equal(existsSync(marker), false, 'the grandchild survived the timeout and wrote the file');
+  assert.ok(existsSync(started), 'the grandchild must actually start before the timeout');
+  const due = Number(readFileSync(started, 'utf8')) + 5500;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Math.max(0, due - Date.now()));
+  if (process.platform === 'win32' && process.env.CODEX_WINDOWS_SANDBOX_PACKAGE_FAMILY && existsSync(marker)) {
+    // A sandbox identifier alone proves nothing. Independently try the OS operation on our own live, finite child.
+    const probe = spawn(process.execPath, ['-e', "process.on('disconnect', () => process.exit(0)); setTimeout(() => process.exit(0), 5000)"],
+      { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+    assert.ok(probe.pid, 'could not start the capability probe');
+    t.after(() => { if (probe.connected) probe.disconnect(); });
+    assert.doesNotThrow(() => process.kill(probe.pid, 0), 'the probe must be live before taskkill');
+    const result = spawnSync('taskkill', ['/pid', String(probe.pid), '/T', '/F'], { timeout: 2500, windowsHide: true });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, 'Windows did not refuse the independent taskkill; the survivor is a regression');
+    assert.doesNotThrow(() => process.kill(probe.pid, 0), 'taskkill returned a failure but the probe also exited');
+    assert.match(r.stderr, /taskkill exit 1.*descendants may still be running/);
+    t.diagnostic('Sandbox refused taskkill on an independent child: confirmed the survivor and the cleanup warning.');
+  } else {
+    assert.equal(existsSync(marker), false, 'the grandchild survived the timeout and wrote the file');
+    assert.doesNotMatch(r.stderr, /descendants may still be running/);
+  }
 });
 
 test('#1 a regular command: the exit code and output are preserved', () => {

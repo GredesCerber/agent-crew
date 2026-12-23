@@ -1,6 +1,6 @@
 // Supervisor process for runSupervised (proc.js). Do not import: it is launched as a separate node process.
 // stdin: JSON { cmd, args, shell, cwd, input, timeoutMs } -> stdout: JSON { code, stdout, stderr, timedOut, error }.
-// On timeout it kills the command's whole process tree and exits without waiting for grandchildren to close the pipes.
+// On timeout it tries to kill the command's tree and reports a Windows refusal without waiting on inherited pipes.
 import { spawn } from 'node:child_process';
 import { killTree } from './proc.js';
 
@@ -50,7 +50,12 @@ process.stdin.on('end', () => {
   if (job.timeoutMs) {
     setTimeout(() => {
       timedOut = true;
-      killTree(child, { graceMs: 2_000 });
+      const cleanupFailure = killTree(child, { graceMs: 2_000 });
+      if (cleanupFailure) {
+        // Do not wait for a denied tree kill, or lose the warning behind the command's own stderr.
+        out.stderr += `\n${cleanupFailure}\n`;
+        return finish(-1, cleanupFailure);
+      }
       // Do not wait for close: surviving grandchildren could hold the pipes. Give SIGKILL 3 s and exit.
       setTimeout(() => finish(-1), 3_000);
     }, job.timeoutMs);

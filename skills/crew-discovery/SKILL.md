@@ -26,7 +26,7 @@ A question that is not essential for the first plan can be **deferred**, when yo
 4. Disagree with another area? Say it in their research PR or `crew ask <area> --text "..."` with your facts. A decision the areas agreed on → an entry in `docs/decisions.md` (chosen, alternatives, why, who decided).
 5. A question only a human can answer → `crew ask <area> --human --text "..."` and keep going with what you can. An idea from a person → `crew idea`.
 6. Over the time budget? Stop, write down what you found and what is left, open the PR, and say so in it.
-7. `crew check` → `crew commit` → `crew pr open` as usual.
+7. `crew commit` → `crew check` → `crew pr open` as usual.
 
 ## Later: a small discovery for a big feature
 A large accepted idea can get its own research before code: a new `crew-research` block in `docs/discovery.md` and `crew discover plan --apply`; the project stays in `build`, the rest of the team keeps working, and only tasks that explicitly wait for the research are held. Only the research document is committed (no `spikes/` in build). `crew discover status` lists open, answered and deferred research there, apart from the initial exit criteria.

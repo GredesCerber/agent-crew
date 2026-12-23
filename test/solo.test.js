@@ -24,6 +24,7 @@ test('crew init --solo: build phase right away, one host, no second-agent review
   assert.equal(cfg.phase, 'build');
   assert.deepEqual(cfg.hosts, ['claude']);
   assert.equal(cfg.review.approvals, 0);
+  assert.equal(cfg.review.auto_merge, false);
   assert.ok(r.next_actions.some((a) => /crew task status <n> ready/.test(a)));
   const team = crew(['init', join(dir, 'team')], dir);
   assert.equal(JSON.parse(readFileSync(join(dir, 'team', 'crew.config.json'), 'utf8')).phase, 'discovery');
@@ -41,5 +42,5 @@ test('solo: crew-guard passes a green PR without a review; protected files still
   assert.equal(high.kind, 'merge');
   assert.equal(high.human, true, 'risk:high in solo: the person merges it, not the agent or merge-ready');
   assert.equal(prQueue([pr('high')], { me: 'claude@pc', config: { review: { approvals: 0, approvals_high: 0 } } })[0].human, undefined, 'team repos keep the old behavior');
-  assert.deepEqual(prQueue([pr('med')], { me: 'claude@pc', config }), [], 'med: auto-merge takes it');
+  assert.deepEqual(prQueue([{ ...pr('med'), autoMergeRequest: {} }], { me: 'claude@pc', config }), [], 'GitHub already has auto-merge enabled');
 });

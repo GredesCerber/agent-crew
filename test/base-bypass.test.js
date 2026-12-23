@@ -2,7 +2,7 @@
 // the diff empty, the outcome not_applicable and the check green. Local git fixtures with a bare "origin"; no network.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdtempSync, writeFileSync, mkdirSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
@@ -39,9 +39,17 @@ function taskBranch(path) {
   return dir;
 }
 
-test('--base on the command line is not honoured: the agent cannot pick its own base', () => {
+test('--base on the command line is refused: the agent cannot pick its own base', () => {
   const dir = taskBranch('src/app.js');
-  const r = crew(['check', '--base', 'HEAD'], dir);
+  const bypass = crew(['check', '--base', 'HEAD'], dir);
+  assert.equal(bypass.code, 1);
+  assert.equal(bypass.out.error?.code, 'bad_input');
+  assert.match(bypass.out.summary, /Unknown flag "--base"/);
+  assert.equal(existsSync(join(dir, '.crew', 'last-check.json')), false, 'the refused flag must not create a receipt');
+
+  const base = g(dir, 'rev-parse', '--verify', 'origin/main');
+  assert.equal(base.status, 0, base.stderr);
+  const r = crew(['check'], dir);
   assert.equal(r.out.error?.code, 'not_verified', 'compared with origin/main, code changed and nothing ran');
   const pr = crew(['pr', 'open'], dir);
   assert.equal(pr.out.error?.code, 'check_required');

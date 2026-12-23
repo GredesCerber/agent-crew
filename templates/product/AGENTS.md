@@ -16,11 +16,11 @@ No product code is written before the plan is approved: while `crew.config.json`
 ## The work cycle (mandatory)
 1. `crew task next [--area <area>] [--tier <low|mid|high>]` — what to do. It first hands out work that unblocks the team: `artifacts.kind: resume` (your own unfinished task on this machine), `fix` (your PR is waiting for you: reviewer changes, red check — `crew pr logs <pr>` shows why, conflict with main), `merge` (merge a ready PR) or `review` (review per the skill `crew-review`), then tasks — first from your area (the `crew-team` block in `docs/prd.md`). Do what `next_actions` says. <!-- rule: advice -->
 2. `crew task claim <id>` — take it. Work **only** in the created worktree/branch. <!-- rule: enforced cmd:not_task_branch -->
-3. Read the task (`gh issue view <id>`), especially the **acceptance criteria**. <!-- rule: advice -->
+3. Read the task (`artifacts.task` of the claim, or `gh issue view <id>`), especially the **acceptance criteria**. <!-- rule: advice -->
 4. Tests for the acceptance criteria first, then the implementation. <!-- rule: detected guard:no_tests_changed -->
-5. `crew check` — until it is green. Only a full run counts: `crew check --only <step>` is for debugging. <!-- rule: enforced cmd:check_required -->
-6. `crew commit -m "feat: ..."` — a commit with trailers (do not use a bare `git commit`). Works only on the task's branch. <!-- rule: detected guard:agent_trailer -->
-7. `crew pr open` — submit the work. After review changes, `crew commit` and `crew pr open` again (a second PR is not created). Then `crew task next`. <!-- rule: detected guard:not_crew_pr -->
+5. `crew commit -m "feat: ..."` — a commit with trailers (do not use a bare `git commit`). Works only on the task's branch. <!-- rule: detected guard:agent_trailer -->
+6. `crew check` — until it is green on the committed HEAD (red: fix, `crew commit`, check again). Only a full run counts: `crew check --only <step>` is for debugging. <!-- rule: enforced cmd:check_required -->
+7. `crew pr open` — submit the work. After review changes, `crew commit`, `crew check` and `crew pr open` again (a second PR is not created). Then `crew task next`. <!-- rule: detected guard:not_crew_pr -->
 
 **Lease.** The task is yours while you are active: `crew check` and `crew commit` renew the lease themselves. If you think or wait for more than 30 minutes without them, run `crew task heartbeat <id>`. If a command returned `lease_lost`, the task was given to someone else: do not push your branch, leave a note in the issue about what you got done, and take a new task. <!-- rule: enforced cmd:lease_lost -->
 
@@ -82,13 +82,13 @@ A task is taken by the **executor** — the agent that ran `crew task claim`. It
 - Publishing anything outward (posts, messages, deploying to production) without an explicit human decision. <!-- rule: advice -->
 - Disabling or bypassing checks (`--no-verify`, skipping tests, `skip`) to go green. <!-- rule: enforced cmd:not_verified -->
 - `gh pr merge --admin`, setting statuses by hand, reviewing your own PR, editing other people's `crew:review` markers. <!-- rule: detected digest:gates -->
-- `gh pr merge` on your own initiative. You merge only a PR that `crew task next` handed out as `kind: merge` (review exists, `check` and `crew-guard` are green). If main is not protected (a private repo on a free plan), GitHub will not enforce this — you do. <!-- rule: detected digest:gates -->
+- `gh pr merge` on your own initiative. You merge only a PR that `crew task next` handed out as `kind: merge` (all required reviews are in, `check` and `crew-guard` are green). If main is not protected (a private repo on a free plan), GitHub will not enforce this — you do. <!-- rule: detected digest:gates -->
 
 ## Definition of Done
 - [ ] All acceptance criteria are covered by tests, tests are green (`crew check`). <!-- rule: enforced cmd:check_required -->
 - [ ] The contract is respected, the demo path (`tests/e2e/`) is not broken. <!-- rule: advice -->
 - [ ] The PR is opened via `crew pr open`, with what was done in the description. <!-- rule: detected guard:not_crew_pr -->
-- [ ] The review was done by **a different agent** (preferably of a different vendor: Claude's code is reviewed by Codex, and vice versa) per the skill `crew-review`, and the verdict was recorded with `crew pr review <n> --verdict approve`. The `crew-guard` status is green — after that the PR merges itself (`risk:high` is merged by the agent that `crew task next` hands `merge`). <!-- rule: enforced cmd:self_review -->
+- [ ] When required, **a different agent** (preferably of a different vendor) reviewed the PR per the skill `crew-review` and recorded the verdict with `crew pr review <n> --verdict approve`. The `crew-guard` status is green. With zero required reviews, the human merges low/med PRs unless `review.auto_merge: true`. In solo mode the human always merges `risk:high` PRs. <!-- rule: enforced cmd:self_review -->
 
 ## Test levels
 | What | Requirement |

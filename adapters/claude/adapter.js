@@ -2,8 +2,10 @@
 // Generates: CLAUDE.md (imports AGENTS.md), .claude/settings.json (ECC + env), .mcp.json (crew + optional MCPs),
 // .claude/skills/<name>/SKILL.md, .claude/agents/<role>.md.
 // commit: true means the file is the same for everyone and is committed; false means it is machine-specific, kept in .gitignore.
-import { statSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { isQuotaTime, isQuotaWindow } from '../../src/core/quota.js';
 
 const isFile = (path) => { try { return statSync(path).isFile(); } catch { return false; } };
 // ECC hook profiles (ECC scripts/lib/hook-flags.js): minimal | standard | strict
@@ -150,6 +152,26 @@ const mcpEntry = (srv, platform) => {
 };
 
 export default {
+  // Headless runs have no status line. An interactive session can leave a snapshot for them.
+  quota({ env = process.env, home = homedir() } = {}) {
+    try {
+      const file = env.CLAUDE_USAGE_SNAPSHOT || join(home, '.claude', 'usage-snapshot.json');
+      const { checked_at, windows } = JSON.parse(readFileSync(file, 'utf8'));
+      if (!isQuotaTime(checked_at) || !Array.isArray(windows)) return null;
+      const mapped = windows.map(({ label, used_percent, resets_at }) => ({
+        label: label === '7d' ? 'weekly' : label, used_percent, resets_at,
+      }));
+      if (!mapped.length || !mapped.every(isQuotaWindow)) return null;
+      return { windows: mapped, read_at: checked_at, source: 'claude-snapshot' };
+    } catch { return null; }
+  },
+
+  // Claude AI usage limit reached|<epoch seconds>, or 5-hour/weekly limit reached (local clock).
+  usageLimit({ logTail }) {
+    const match = logTail.match(/(?:^\s*(?:error:\s*)?|"result"\s*:\s*")(?:Claude AI usage limit reached(?:\|(\d{10})\b)?|(?:5-hour|weekly) limit reached|you['\u2019]ve hit your (?:5-hour|weekly) limit)\b/im);
+    return match ? { resetsAt: match[1] ? new Date(Number(match[1]) * 1000).toISOString() : null } : null;
+  },
+
   id: 'claude',
   binary: 'claude',
 

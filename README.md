@@ -2,13 +2,81 @@
 
 # agent-crew
 
+**AI coding agents say "done" too early. agent-crew does not take their word for it: no pull request goes to review until the checks are green, and no agent approves its own work.**
+
+![crew claims a task, shows a red check, then a green one, and opens a pull request that waits for another reviewer](https://raw.githubusercontent.com/GredesCerber/agent-crew/main/docs/images/tour.svg)
+
 **A vendor-neutral Agent Development Harness: it enforces engineering discipline for coding agents (Claude Code, Codex, Antigravity, more through adapters) in code and CI, on top of GitHub Issues and Pull Requests.**
 
-It makes any coding agent a predictable participant in a GitHub engineering process. The right way to work is the shortest path: `crew task claim`, `crew check`, `crew commit`, `crew pr open`. On the wrong way the command refuses, or a required check blocks the merge, or the deviation is detected and reported.
+It makes any coding agent a predictable participant in a GitHub engineering process. The right way to work is the shortest path: `crew task claim`, `crew commit`, `crew check`, `crew pr open`. On the wrong way the command refuses, or a required check blocks the merge, or the deviation is detected and reported.
 
 It works with one agent as well as with a team. Leases, a worktree per task and the review queue let several agents follow the same rules without colliding; they are a means, not the point. The decision, the evidence behind it and what the project will not do are in [ADR 0001](docs/adr/0001-agent-discipline-harness.md). The hackathon features of the predecessor `hk` are an optional [event mode](#event-mode).
 
 ---
+
+## Five-minute tour
+
+You need Node.js 22+, git and a logged-in GitHub CLI (`gh auth login`). Install crew, check the machine and make a throwaway project. Nothing is created on GitHub yet:
+
+```bash
+npm install -g @gredescerber/agent-crew
+crew doctor
+crew init crew-tour --solo
+```
+
+```text
+✔ Project created: …/crew-tour (stack web-fastapi, hosts claude, solo)
+  files: 18
+  solo: true
+  next:
+    → cd crew-tour
+    → git add -A && git commit -m "chore: crew init"
+    → gh repo create <you>/<name> --private --source . --push (or crew up for the whole setup)
+```
+
+**One task, from start to finish.** You write an issue with acceptance criteria, mark it ready (`crew task status 13 ready`) and tell your agent to work. These are the commands it runs. The output is from a real run of crew 0.26.0 in a test repo with several agents, shortened to the lines that matter.
+
+The agent takes the task. While it works, nobody else can take the same one. It gets a branch and a folder of its own, and goes to that folder:
+
+```text
+$ crew task claim 13
+✔ Claimed #13: Greet a person by name
+  branch: crew/13-greet-a-person-by-name
+  worktree: …/13
+```
+
+It writes the test from the acceptance criteria first. The code is not there yet, so the check is red:
+
+```text
+$ crew check
+✖ Failed: web-test
+    actual: 'hello',
+    expected: 'hello, Ann',
+  next:
+    → fix and run crew check again
+```
+
+It writes the code, commits, and checks the commit. Only then does crew let it open a PR that is ready for review:
+
+```text
+$ crew commit -m "feat: greet a person by name (#13)"
+✔ Commit 8a42661: feat: greet a person by name (#13)
+
+$ crew check
+✔ All checks green (web-lint, web-test; …)
+  sha: 8a42661…
+  verified: true
+
+$ crew pr open --summary "- hello(name) greets by name; hello() is unchanged"
+! PR opened: …/pull/14 (… auto-merge not enabled; the agent that crew task next hands the merge to will merge after checks and required reviews pass)
+  reviews_needed: 1
+  next:
+    → review: an agent from another vendor (not claude), approvals needed — 1: …
+```
+
+The author cannot approve this PR: another agent, or you, reviews it. If the agent skips the check, `crew pr open` refuses and says what to do.
+
+**Next:** the [one-issue pilot](docs/PILOT.md) tries this on a repository you already have. [Quick start](#quick-start) sets up a new project, alone or with a team. When you are done with the tour, delete the `crew-tour` folder.
 
 ## Why
 
@@ -137,7 +205,7 @@ crew doctor
 git config --global core.longpaths true
 ```
 
-If the project sits under a long path or one with non-ASCII folder names (such as `OneDrive\Документы\...`), put task folders on a short path. It is a per-machine setting: `setx CREW_WORKTREES C:\crew`, then open a new terminal. The project's own default goes in `crew.config.json` as `"worktrees": {"dir": "C:/crew"}`. Task folders then go to `C:\crew\<project>\<id>`. An admin can also turn on Windows long paths (`LongPathsEnabled`). Neither helps when the project's own path is too long: git keeps each task folder's data in `<project>\.git\worktrees\<id>` and refuses it above 220 bytes (a non-ASCII letter takes 2 or more) with `'$GIT_DIR' too big`. Then the project itself has to move to a short path; `crew doctor` says so before the first claim. `crew doctor` warns when task folders are at risk.
+If the project sits under a long path or one with non-ASCII folder names (such as `OneDrive\Документы\...`), put task folders on a short path. It is a per-machine setting: `setx CREW_WORKTREES C:\crew`, then open a new terminal and restart the agent apps (an MCP server gets the environment its host started with). The project's own default goes in `crew.config.json` as `"worktrees": {"dir": "C:/crew"}`. Task folders then go to `C:\crew\<project>\<id>`. An admin can also turn on Windows long paths (`LongPathsEnabled`). Neither helps when the project's own path is too long: git keeps each task folder's data in `<project>\.git\worktrees\<id>` and refuses it above 220 bytes (a non-ASCII letter takes 2 or more) with `'$GIT_DIR' too big`. Then the project itself has to move to a short path; `crew doctor` says so before the first claim. `crew doctor` warns when task folders are at risk.
 
 ### 2. Create the project (captain)
 
@@ -239,7 +307,9 @@ Members never plan; only the captain runs `crew kickoff`.
 
 ### Solo: one person, one agent
 
-`crew init <dir> --solo` (or `crew up ... --solo`) keeps the useful part and drops the team machinery: no discovery gate, no second agent to review (`review.approvals: 0`), one host (Claude unless `--hosts`), no captain handover. CI checks, the protected-file and acceptance-test rules of crew-guard and the protected `main` stay; a PR merges once they are green, and `risk:high` still waits for you. Tasks are issues with Given/When/Then criteria (`crew task status <n> ready`) or a PRD with `crew kickoff`.
+`crew init <dir> --solo` (or `crew up ... --solo`) skips discovery and second-agent review (`review.approvals: 0`), uses one host (Claude unless you set `--hosts`) and disables captain handover. CI checks, crew-guard's protected-file and acceptance-test rules and protection for `main` stay in place. You merge after checks pass. Tasks are issues with Given/When/Then criteria (`crew task status <n> ready`) or a PRD with `crew kickoff`.
+
+With `review.approvals: 0`, `crew task next` and `crew merge-ready` leave low- and medium-risk PRs to you. Set `review.auto_merge: true` (default `false`) in `crew.config.json` to allow automatic merging after green checks. When reviews are required, `crew pr open` still requests auto-merge on protected `main` after checks and reviews pass. In solo mode, `risk:high` always waits for you.
 
 ## Concepts
 
@@ -280,7 +350,7 @@ Claude's code is reviewed by Codex or Antigravity (Gemini), and the other way ro
 - how a PR was made is reported and never fails the status. The four paperwork advisories: `not_crew_pr` (opened with `gh pr create` or in the browser instead of `crew pr open`), `closes` (no `Closes #N` in the description), `agent_trailer` (a commit without an `Agent:` trailer) and `outdated_crew` (opened with a crew older than the repo pins in `CREW_HARNESS`). A red status for paperwork is answered with an admin merge, and an admin merge skips every rule above. What protects the code does not get weaker: the task of a PR without `Closes #N` is taken from its branch (`crew/<number>-...`), so the task's rules still apply; and a review cannot come from the GitHub account behind work that names no agent (the account that opened a PR with no agent anywhere, the account that wrote a commit without a trailer). `crew digest` lists PRs not opened by `crew pr open`;
 - a human can waive a paperwork advisory (`closes`, `agent_trailer`, `not_crew_pr`) for one commit with `crew pr waive`: it leaves the report, and waiving `agent_trailer` lets a review from that commit's account count again. Protected files, acceptance tests and the review itself cannot be waived;
 - for `risk:high`, tests and code are written by **different agents**: the tests task (`tests_for`) puts them into `tests/pending/<T>/`, and the main task must move them into `tests/acceptance/` without a single edit (otherwise `failure`); `crew task claim` does not let the test author take the code;
-- who reviews is set in `crew.config.json -> review`: by default an agent of another vendor, and if none shows up within 30 minutes, any other agent. A Claude-only team uses `"require": "other-agent"` or `"hosts": ["claude"]`;
+- who reviews is set in `crew.config.json -> review`: by default an agent of another vendor, and if none shows up within 30 minutes, any other agent. A Claude-only team uses `"require": "other-agent"` or `"hosts": ["claude"]`. A review that may be the author's own under another name never counts: on one machine, the same vendor with no model named on one side (`claude` and `claude/opus`), or an agent whose terminal lost its name (`human`). You can review an agent's PR yourself: type `crew pr review <n> ... --person` in a terminal window. A vendor name crew does not know is not taken for another vendor;
 - the `crew-guard.yml` workflow is taken from `main`, not from the PR branch (`pull_request_target`), and never runs PR code, so a PR cannot weaken its own check. In a **public** repository GitHub blocks `pull_request_target` by default (since 2 December 2026): the run ends as `startup_failure` and a new PR gets its `crew-guard` status only when the scheduled job recomputes it, every 15 minutes. `crew github setup --apply` (run by a repo admin) allows it with one [Actions event policy](https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target#default-policy-for-pull_request_target) for `crew-guard.yml` only and the events that workflow starts from; it never changes policies the repo already has, and `--no_guard_policy` leaves the step to the admin. The unattended upgrade pass (`crew upgrade --auto`) sets the same policy when it moves `CREW_HARNESS` to a new version. `crew doctor` says when the trigger is blocked. Private repositories are not affected;
 - on a PR, `crew check` in CI uses the `crew.config.json` of the base commit, not of the PR branch; on push to `main` it uses its own.
 
@@ -300,6 +370,33 @@ A member installs the new crew (`npm i -g @gredescerber/agent-crew@<version>`; `
 It never merges, never changes branch protection, never installs anything on a machine, and never moves a project to an older crew: when the repo pins a newer crew than the installed one, `crew upgrade --apply` refuses and names the install command. `crew upgrade --apply` does the same as the pass on request; running it twice opens one PR.
 
 ## `crew` commands
+
+`crew help` shows the daily commands, `crew help advanced` the rest (setup, planning, reports, automation), and `crew <command> --help` one command with its arguments:
+
+```text
+Start
+  crew up      Set up a project, or join one, with one command
+  crew doctor  Check that this machine and project are ready
+
+Work
+  crew task    Take a task and see it through
+               next, claim, release, status, heartbeat, sweep, promote, cleanup, lint
+  crew check   Run the project's checks: linter, types, tests
+  crew commit  Commit the work of the task
+  crew pr      Submit, review and merge the work
+               open, review, waive, merge, logs, read
+  crew guard   See why a PR may or may not be merged
+
+Team
+  crew status  Who does what, and what is stuck
+  crew ask     Ask the owner of an area, or a person
+  crew inbox   Questions for you, and answers to yours
+  crew answer  Answer a question
+  crew idea    Record an idea outside your task for the captain
+               list, accept, reject
+```
+
+The most used ones in detail:
 
 | Command | What it does |
 |---|---|
@@ -333,7 +430,7 @@ It never merges, never changes branch protection, never installs anything on a m
 | `crew task sweep` / `crew task promote` | return expired leases to the queue (never a claimed task that has an open linked PR) and move a `review` task back to `claimed` when its newest linked PR was closed without merging more than `lease_minutes` ago and no linked PR is open or merged / move `waiting` tasks to `ready` when their dependencies are closed as completed; a task whose dependency was closed as not planned stays `waiting` and is named with the captain's next step (run by CI) |
 | `crew kickoff [--apply]` | create issues and epics from the approved PRD (dry run by default) |
 | `crew status` | what is in the queue, who does what (a claimed task names the agent session that holds it, `claude/opus@host (@login)`, and its quiet time by the lease rule), what is blocked, review tasks no open PR links to, the captain and when they were last active (with a warning when captain-only steps wait for a silent captain) |
-| `crew worker --host codex [--station build\|review]` | **experimental** (#134): a headless loop that staffs one station of the line: `build` takes tasks and runs an agent on each, `review` reviews PRs one per session and counts once the verdict is on the PR (humans only) |
+| `crew worker --host codex [--station build\|review]` | **experimental**: a headless loop that staffs one station of the line: `build` takes tasks and runs an agent on each, `review` reviews PRs one per session and counts once the verdict is on the PR (humans only) |
 | `crew factory [--days 14]` | the line at a glance: each station (queue → build → review) with its work in progress, median time and skill kit, whether Actions run, the bottleneck and the worker to start for it |
 | `crew flow [--days 14]` | how work flows through the stations (queue → build → review), team-wide from GitHub: throughput, lead time, median time per station, the bottleneck and what to do about it, work in progress, merged PRs that closed no task |
 | `crew metrics`, `crew eval` | per-agent metrics from the event log / comparing agents on reference tasks |
@@ -382,7 +479,7 @@ crew kickoff --apply      # create tasks and epics, only if the PRD is approved
 
 ## crew worker
 
-> **Experimental.** It can still stall (#134). The supported path is an agent session working `crew task next`.
+> **Experimental.** It has had few live runs, so look at the PRs it opens. The supported path is an agent session working `crew task next`.
 
 An agent can also work the queue headlessly: a human starts a worker and goes on with their own work.
 
@@ -406,12 +503,16 @@ The loop: `crew task next` -> `crew task claim <id>` -> the agent starts in the 
 | `--budget-usd` | none | cost budget: stop once the tasks cost this much (Claude reports a cost; Codex does not) |
 | `--dry-run` | off | only show the task and the launch command |
 
+Set `worker.quota_stop_percent` in `crew.config.json` (default `5`, `0` disables the check). Before each task or review, the worker stops with `quota_low` if either the 5-hour or weekly quota has that percentage or less remaining. It reports the earliest reset among the low windows. Unknown quota lets work continue. If a stale reading stops the worker, wait for the quota to reset, run `codex` once for a fresh reading, or set `quota_stop_percent: 0`.
+
+Codex reads local session logs. For Claude, a status line command can save a snapshot to `$CLAUDE_USAGE_SNAPSHOT` or `~/.claude/usage-snapshot.json` with an ISO `checked_at` and a `windows` array. Each entry has a `label` (`5h` or `7d`), `used_percent` and an ISO `resets_at`. Readings expire at reset or after eight days.
+
 - **Success**: after the agent exits, the task is in `review`/`done`. `blocked`/`needs-spec` is a handoff, not a failure.
 - **Parked** tasks stayed `claimed` with uncommitted files or unpushed commits. The worker marks them `blocked`, notes the worktree and log paths on the issue and resets the failure streak. If inspection or blocking fails, the worker stops without releasing the task.
 - **Failure** includes a task that stayed `claimed` with a clean worktree and no unpushed commits. The worker runs `crew task release` with a note and a link to the log.
 - **Stops**: pause (`crew:pause`), empty queue, task limit, N failures in a row, 3 claim conflicts in a row, the agent will not start, the time or cost budget is used up.
 - Task progress goes to stderr, agent output to `.crew/logs/worker-<id>-*.log`, the result is a `crew/v1` answer with `artifacts: { done, failed, blocked, parked, stopped_reason, elapsed_min, cost_usd }`.
-- Codex is launched as `codex exec --json -s workspace-write -c sandbox_workspace_write.network_access=true -C <worktree> --add-dir <repo .git> -` (the prompt goes to stdin). Claude as `claude -p <prompt> --output-format json --permission-mode acceptEdits` with an explicit `--allowedTools` list.
+- Codex is launched as `codex exec --json -s workspace-write -c sandbox_workspace_write.network_access=true -c approval_policy="never" -c mcp_servers.crew.… -C <worktree> --add-dir <repo .git> -` (the prompt, with the text of the task, goes to stdin). The worker gives it its own crew MCP server with only the tools the station needs. That server works outside Codex's sandbox, and `crew_check` runs the project's check commands there, so the worker starts only in a project Codex trusts; otherwise it says what to do once. Claude as `claude -p <prompt> --output-format json --permission-mode acceptEdits` with an explicit `--allowedTools` list.
 - For humans only: the worker is not exposed over MCP.
 
 ## Metrics and eval
@@ -507,8 +608,9 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). What prior art we studi
 - [x] **0.11**: `crew up --check` and a stop before the first write when `main` cannot be protected, `crew github setup` keeps a repo's own rules, [a pilot on one issue](docs/PILOT.md), the PRD approved by the captain for one exact revision (no approval by timeout)
 - [x] **0.12**: Antigravity as an agent host
 - [x] **0.13–0.21**: see [`CHANGELOG.md`](CHANGELOG.md)
+- [x] **0.22–0.24**: human-approved `crew pr merge`, Claude Code cloud fixes, and simpler blocking rules after the subtraction audit. See [`CHANGELOG.md`](CHANGELOG.md).
 
-What is next, and why and when each item counts as done: [`docs/ROADMAP.md`](docs/ROADMAP.md). The list above stops at the big milestones; the roadmap is the one kept up to date.
+Next before 1.0: [prove a full task loop on every advertised host](https://github.com/GredesCerber/agent-crew/issues/184), [plan the ADR 0001 stage 5 command consolidation](https://github.com/GredesCerber/agent-crew/issues/186), and [rehearse with an outside team](https://github.com/GredesCerber/agent-crew/issues/187). See the [roadmap](docs/ROADMAP.md#next-before-10) for the goals and evidence.
 
 ## Developing the tool itself
 

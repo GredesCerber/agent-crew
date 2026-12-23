@@ -112,7 +112,7 @@ test('pathKey and the adapter exports', () => {
 test('the untrusted note names the one step', () => {
   const note = codexTrustNote({ reason: 'the project has no entry' });
   assert.match(note, /accept the trust prompt/);
-  assert.match(note, /codex --trust/);
+  assert.doesNotMatch(note, /codex --trust/, '#224: there is no such flag');
 });
 
 test('#172 trust recorded on the main repository root covers a task worktree', async () => {

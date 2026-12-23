@@ -149,8 +149,7 @@ export function needsWrite(root, f) {
   return lf(readFileSync(p, 'utf8')) !== lf(f.content);
 }
 
-export async function buildFiles(root, config) {
-  const sources = readSources(root);
+export async function buildFiles(root, config, sources = readSources(root)) {
   const files = [];
   const missing = [];
   for (const host of config.hosts ?? []) {
@@ -169,6 +168,12 @@ export async function buildFiles(root, config) {
   }
   return { files: [...byPath.values()], missing };
 }
+
+/**
+ * A --hosts value as a list. Spaces separate too (#227): PowerShell splits an unquoted claude,codex, and the
+ * npm .ps1 shim hands it over as one string "claude codex".
+ */
+export const splitHosts = (value) => String(value).split(/[,\s]+/).filter(Boolean);
 
 export default {
   name: 'adapters build',

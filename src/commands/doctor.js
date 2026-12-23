@@ -223,9 +223,12 @@ function gitDirRisk(root) {
   return [`git cannot make task folders for this project: ${win32.join(root, '.git', 'worktrees')}\\<id> is ${at.bytes} bytes and git's limit on Windows is ${GIT_DIR_MAX_BYTES} (a non-ASCII letter takes 2 or more), so crew task claim fails with "'$GIT_DIR' too big"; move or clone the project to a short path, for example C:\\dev\\<project>; CREW_WORKTREES does not help with this`];
 }
 
-/** #154: what to tell the user when Codex does not trust the project. */
+/** A TOML table key for a path: literal quotes keep Windows backslashes as they are. */
+const tomlKey = (p) => (p.includes("'") ? JSON.stringify(p) : `'${p}'`);
+
+/** #154: what to tell the user when Codex does not trust the project. crew never writes the user's Codex config itself. */
 export function codexTrustNote(trust) {
-  return `codex: this project is not trusted (${trust.reason}), so Codex ignores .codex/config.toml and the crew MCP tools are missing (on Windows crew runs only through them); fix: open Codex in the project folder and accept the trust prompt, or run codex --trust there once`;
+  return `codex: this project is not trusted (${trust.reason}), so Codex ignores .codex/config.toml and the crew MCP tools are missing (on Windows crew runs only through them); fix: open Codex in ${trust.root ?? 'the project folder'} and accept the trust prompt; codex exec never asks, so without a window set trust_level = "trusted" under [projects.${tomlKey(trust.root ?? '<project folder>')}] in ${trust.config ?? '~/.codex/config.toml'} (add that table only if it is not there yet)`;
 }
 
 export default {

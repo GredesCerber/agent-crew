@@ -55,7 +55,7 @@ import {
 
 const FILE_ARG = { name: 'file', type: 'string', description: `path to the PRD from the project root (default ${DEFAULT_PRD})` };
 /** How a person approves (said in every hint): agents never approve a plan, not even after a silence. */
-const HOW_TO_APPROVE = (rev) => `the captain opens crew board → Discovery → Approve the plan (revision ${shortRev(rev)}); or comments a line starting with <!-- crew:prd-approved rev=${rev} --> on the "${PRD_APPROVAL_LABEL}" issue on GitHub`;
+const HOW_TO_APPROVE = (rev) => `the captain opens crew board → Discovery → Approve the plan (revision ${shortRev(rev)}), which creates the "${PRD_APPROVAL_LABEL}" issue with the first approval; once that issue exists, a comment there starting with <!-- crew:prd-approved rev=${rev} --> approves too`;
 
 /**
  * The crew:prd-approval issues on GitHub, read as one record (#47: several are read together, see approvalIssues).

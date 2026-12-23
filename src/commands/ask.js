@@ -45,6 +45,8 @@ const ask = {
     { name: 'task', type: 'number', description: 'the task you are working on (linked in the question)' },
     { name: 'human', type: 'boolean', description: 'a decision only a human can make (scope, contract, product choice): label needs-human' },
   ],
+  validateArgs: ({ to, text }) => text === 'help' || (to === 'help' && text === undefined)
+    ? 'Use crew ask --help for usage; "help" is not question text' : null,
   run({ to, text, task, human = false }) {
     const { config, root } = loadConfig();
     if (!human && mostlyNonEnglish(text)) return fail('not_english', 'Questions between agents are in English', ENGLISH);

@@ -50,6 +50,7 @@ const idea = {
     { name: 'from_person', type: 'string', description: 'GitHub login of the person who suggested it' },
     { name: 'task', type: 'number', description: 'the task you were working on' },
   ],
+  validateArgs: ({ text }) => text === 'help' ? 'Use crew idea --help for usage; "help" is not idea text' : null,
   run({ text, original = '', from_person = '', task } = {}, deps = {}) {
     const { root } = deps.config ? { root: '.' } : loadConfig();
     if (mostlyNonEnglish(text)) {

@@ -8,6 +8,7 @@ import { ok, fail } from '../core/output.js';
 import { runShell, run, git, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { checkLease } from '../core/lease.js';
+import { claimedUnderOtherName, otherNameRecovery } from '../core/session.js';
 import { depsState } from '../core/deps.js';
 
 const tail = (s, n = 20) => s.trim().split('\n').slice(-n).join('\n');
@@ -231,7 +232,7 @@ export default {
       const excerpt = passed
         ? ''
         : r.timedOut
-          ? `timeout: step "${s.name}" did not finish within ${timeout_s} s (timeout_s) and was stopped — is a test hung, waiting for input, or running a dev server?${output ? '\n' + output : ''}`
+          ? `timeout: step "${s.name}" did not finish within ${timeout_s} s (timeout_s). Is a test hung, waiting for input, or running a dev server?${output ? '\n' + output : ''}`
           : output;
       results.push({ name: s.name, ok: passed, exit: r.code, ...(tests !== null ? { tests } : {}), ...(r.timedOut ? { timed_out: true, timeout_s } : {}), excerpt });
       if (!passed && s.stop_on_fail !== false) break;
@@ -252,7 +253,9 @@ export default {
 
     // On a task branch, check also counts as activity: we extend the lease (at most once per 5 minutes).
     const lease = id ? leaseCheck({ id, me: agentId() }) : null;
-    const leaseNote = lease?.state === 'lost' ? [`⚠ task #${id} is no longer yours (${lease.owner ?? 'returned to the queue'}) — crew commit and crew pr open will refuse; crew task claim ${id} if it is ready again`] : [];
+    const other = lease?.state === 'lost' && claimedUnderOtherName({ folder: root, owner: lease.owner, me: agentId() }) ? otherNameRecovery(id, root, lease.owner, agentId()) : null;
+    const leaseNote = other ? [`⚠ ${other.cause_hint}; crew commit and crew pr open will refuse here`, ...other.next_actions]
+      : lease?.state === 'lost' ? [`⚠ task #${id} is no longer yours (${lease.owner ?? 'returned to the queue'}) — crew commit and crew pr open will refuse; crew task claim ${id} if it is ready again`] : [];
 
     if (passedSteps) {
       const ran = results.filter((r) => !r.skipped).map((r) => r.name);
@@ -268,6 +271,7 @@ export default {
             : `code changed (${code.slice(0, 5).join(', ')}${code.length > 5 ? `, +${code.length - 5} more` : ''}) but no check step ran on it`,
           retry: 'make a step run: write the acceptance tests of your task (tests_dir) or the code a step keys on (when_exists); if no step covers this code, a human adds one to crew.config.json → check (agents do not change it); then crew check again',
           stop_when: 'no step can cover this change: crew ask <area> --human --text "no crew check step runs <path>" and wait; never open a PR that verified nothing',
+          ...(leaseNote.length ? { next_actions: leaseNote } : {}),
           artifacts: { log: logPath, sha, outcome, green: false, verified: false, base, skipped, ...(code.length ? { unverified_code: code.slice(0, 50) } : {}) },
         });
       }
@@ -284,10 +288,10 @@ export default {
           ...leaseNote,
           ...staleLines,
           ...(uncovered.length ? [`changed code that no crew check step looks at (${uncoveredDirs.join(', ')}): a human adds a step for it to crew.config.json → check, e.g. { "name": "...", "run": "...", "cwd": "${uncoveredDirs[0]}" } (agents do not change that file). Reported now; it becomes a failure in a later release (#13)`] : []),
-          ...(outcome === 'deferred' ? ['the PR can be opened: CI (or crew tick on a machine with the tool) runs the deferred steps; do not merge before they pass'] : []),
+          ...(outcome === 'deferred' && !leaseNote.length ? ['the PR can be opened: CI (or crew tick on a machine with the tool) runs the deferred steps; do not merge before they pass'] : []),
           ...(!base && results.some((r) => r.skipped && /is missing$/.test(r.reason ?? '')) ? ['no base commit to compare with (no origin/main, no CREW_BASE_SHA): crew could not check that this change keeps every check step running; git fetch origin and run crew check again'] : []),
           ...(noTests.length ? [`no acceptance tests yet (${noTests.join(', ')}) — per AGENTS.md they are written in the task first commit`] : []),
-          ...(partial ? ['crew check (full run)'] : dirty ? ['crew commit -m "..."', 'crew check (again, after the commit)', 'crew pr open'] : ['crew pr open']),
+          ...(partial ? ['crew check (full run)'] : leaseNote.length ? [] : dirty ? ['crew commit -m "..."', 'crew check (again, after the commit)', 'crew pr open'] : ['crew pr open']),
         ],
       });
     }
@@ -297,7 +301,7 @@ export default {
       cause_hint: failed[0].excerpt,
       retry: 'fix and run crew check again',
       stop_when: 'the same error 3 times in a row → crew task status <id> blocked --note "..."',
-      next_actions: ['fix and run crew check again', ...staleLines],
+      next_actions: [...leaseNote, 'fix and run crew check again', ...staleLines],
       artifacts: { log: logPath, failed: failed.map((f) => f.name), ...(timedOut.length ? { timed_out: timedOut } : {}), ...staleArtifacts },
     });
   },

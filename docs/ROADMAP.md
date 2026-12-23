@@ -5,18 +5,25 @@ Where agent-crew goes next. What it is for is decided in [ADR 0001](adr/0001-age
 The order of work is the ADR's: fix fundamental defects, then measure, then reduce complexity. Each item says why it matters and when it counts as done.
 The history of how we got here is in [`CHANGELOG.md`](../CHANGELOG.md) and [`ROADMAP-v1.md`](ROADMAP-v1.md) (done).
 
-## Where we are (0.21)
+## Where we are (0.24)
+- **0.22–0.24:** 0.22 hardened task leases; 0.23 shipped `crew pr merge` after human approval and fixed Claude Code cloud sessions; 0.24 simplified what `crew-guard` blocks, guided by [experiment 0002](experiments/0002-subtraction-audit.md). See the [changelog](../CHANGELOG.md) for release details.
 - **Task loop:** GitHub Issues as the queue with leases, one task per PR, a review-first `crew task next`, cross-vendor review, `crew-guard` rules from `main`, deterministic merges in CI (`crew merge-ready`).
 - **Verification (0.16.0):** `crew check` reports what a run proved, a run that verified nothing fails, and merges past the gates are reported. Since 0.21: `crew task claim` names the install command for a task worktree, and `crew check` fails in seconds with `deps_missing` when the dependencies of a Node step are not installed (#92).
 - **Measurement (0.17):** the discipline replay, step 1 of the measurement stage: `evals/replay/` runs today's rules offline over the PRs a project has already merged. It counts detections, not outcomes.
 - **Planning:** a discovery phase with research tasks and recorded decisions, then a PRD approved by a person, then `crew kickoff`.
 - **People:** a captain who can hand the role over, ideas and questions as issues, `crew digest` and `crew board` with no LLM involved, joining a project with one message, a solo mode. A silent owner's `blocked` task can be taken with `crew task claim` (0.19). Since 0.20 a team can switch on `review.captain_rule_changes` (off by default), so the captain's rule changes pass through another member's review instead of an admin merge.
-- **Guard (0.20):** the paperwork rules of `crew-guard` (`not_crew_pr`, `closes`, `agent_trailer`, `outdated_crew`) are advisories and no longer turn a PR red; rules that protect the code are unchanged.
+- **Guard (0.24):** `crew-guard` blocks changes to protected workflow files and concrete failures such as changed acceptance tests or suspected secrets. Other findings still appear as advisories.
 - **Task states (0.21):** `crew task sweep` moves a `review` task back to `claimed` when its PR was closed without merging, and never releases a claimed task that has an open PR; `crew status` names the agent session that holds a task and lists review tasks without an open PR. The README and `docs/ARCHITECTURE.md` have a diagram of every status transition (#96, #98, #100).
-- **Hosts:** Claude Code, Codex and Antigravity (on Antigravity the crew tools, rules and skills were checked live in the app; a full task loop on it is still to be run).
+- **Hosts:** Claude Code, Codex and Antigravity have adapters and wiring checks. The live full task loop across all three is still pending.
 - **Without GitHub Actions (0.13, 0.14):** `crew tick` does the scheduled work on one machine and runs the `check` job for open PRs. Claude Code cloud sessions work through crew.
-- **Upgrades and speed (0.18, 0.19):** `crew upgrade --auto` is one hands-off pass for a project's upgrade PR and its `CREW_HARNESS` pin. `crew status`, `crew digest`, `crew doctor` and `crew guard` read in parallel and are several times faster. Open PRs are read again after GitHub refused the old query (0.18), and a failed read is said, never shown as an empty list (0.19). Unreleased: a failed command gives a short error, and a network failure says to wait a minute and run the same command again (#94).
+- **Upgrades and speed (0.18, 0.19):** `crew upgrade --auto` is one hands-off pass for a project's upgrade PR and its `CREW_HARNESS` pin. `crew status`, `crew digest`, `crew doctor` and `crew guard` read in parallel and are several times faster. Open PRs are read again after GitHub refused the old query (0.18), and a failed read is reported, never shown as an empty list (0.19).
 - **Optional, outside the default path:** `crew board`, `crew worker` and stations, `crew factory`, `crew eval`, `crew shots`, event `compliance`, skills management. Under the ADR they are not grown before measurement.
+
+## Next before 1.0
+
+1. **Prove the full loop on every advertised host.** Run a real task from claim through cross-vendor review and human-approved merge in a sandbox repo on Claude Code, Codex and Antigravity. Record evidence and blockers per host ([#184](https://github.com/GredesCerber/agent-crew/issues/184)).
+2. **Consolidate the command surface (ADR 0001 stage 5).** Use observed usage and the subtraction audit to propose which commands to combine, move out of the default path or retire, with a migration for each. The plan needs maintainer review before implementation ([#186](https://github.com/GredesCerber/agent-crew/issues/186)).
+3. **Rehearse with an outside team.** Recruit a team that did not build crew, use a non-hackathon repo and at least two hosts, then record time to first merged PR, refusals, interventions and participant feedback ([#187](https://github.com/GredesCerber/agent-crew/issues/187)).
 
 ## The order of work (ADR 0001)
 
@@ -25,8 +32,8 @@ The history of how we got here is in [`CHANGELOG.md`](../CHANGELOG.md) and [`ROA
 | 1. Verification integrity | `not_verified` is not green; switched-off steps; uncovered code | shipped in 0.16.0; uncovered code stays advisory: since 0.18.0 a rule becomes blocking only by the maintainer's decision (#13 closed) |
 | 2. Detection and guidance | merges past the gates; honest `--local_checks`; the captain's next step | shipped in 0.16.0 |
 | 3. Prose → rules | areas, test weakening, tests-first, secrets at merge, review eligibility, rule bookkeeping | mostly shipped: secrets at merge blocks, the other new guard rules are advisories; rule bookkeeping shipped in 0.17.0 |
-| 4. Measurement | metric semantics; the discipline replay, then the single-agent baseline A/B | next; metric semantics shipped in 0.16.0, the discipline replay in 0.17.0; the A/B is not planned for now (#7 closed by the maintainer, 2026-12-05) |
-| 5. Consolidation | merge read views, fold rare commands, move optional features out of the default surface | after stage 4 |
+| 4. Measurement | metric semantics; the discipline replay, then the single-agent baseline A/B | metric semantics and replay shipped in 0.16–0.17; the subtraction audit informed 0.24; the A/B is not planned for now (#7 closed by the maintainer, 2026-12-05) |
+| 5. Consolidation | merge read views, fold rare commands, move optional features out of the default surface | planning in [#186](https://github.com/GredesCerber/agent-crew/issues/186); no consolidation shipped |
 
 Changes that need explicit maintainer approval are listed in the ADR (Consequences).
 
@@ -58,15 +65,15 @@ Why: `AGENTS.md` explains a rule but cannot make anyone follow it.
 - [x] **Files outside the task's area** (#15, 0.17.0, advisory): `outside_area`.
 - [x] **Rule bookkeeping** (#19, 0.17.0). Every mandatory rule of the product `AGENTS.md` gets a tag: enforced, detected or advice, and a tag that names a rule missing from the code fails `npm test`.
 
-### 4. Measurement (next)
+### 4. Measurement
 Why: the field data in the ADR supports no conclusion about productivity, and stage 5 removes nothing without numbers.
 
 - [x] **Metric semantics** (#8, 0.16.0). `crew metrics` separates observed claim attempts, distinct submitted tasks and repeated submissions. The submitted share is not a merge or completion rate.
 - [ ] **The discipline replay, then the single-agent baseline A/B** (#7, closed as not planned on 2026-12-05). The replay shipped in 0.17.0 (`evals/replay/`). The A/B was not run: it needs its own plan and budget in a new issue. The replay is an offline run of today's `crew-guard` rules and the past-gates detection over a real project's merged PRs; it reports detections only. The A/B compares the harness with plain GitHub, the same agent and the same CI.
   Done when the ADR's falsification question is answered: do the two differ in escaped defects, discipline violations and human time?
 
-### 5. Consolidation (after stage 4)
-- Merge read views, fold rare commands and move optional features out of the default surface, based on 30 days of usage data. The issues are filed after stage 4.
+### 5. Consolidation
+- Merge read views, fold rare commands and move optional features out of the default surface, based on 30 days of usage data. [#186](https://github.com/GredesCerber/agent-crew/issues/186) tracks the proposal and its migration plan; 0.24 simplified blocking rules, not the command list.
 
 ### Deferred by the ADR
 - **Separate agent host, model provider and reviewer identity** (#3), behind #4.
@@ -90,10 +97,7 @@ Done in 0.13: session locks per repository (`crew doctor` lists the sessions), a
 6. **Actions only a person may take.** Agents usually run under their person's GitHub account, so whatever a person can do, their agent can do too: pass `--skip_discovery`, waive a rule, or post the PRD approval comment. The PRD approval is now bound to one revision, given by the captain on `crew board`, and never by timeout; but an agent on the captain's own account could still post it.
    - Options to study: GitHub environments with required reviewers, or a second account for agents (then approvals and waivers can require the person's account). An identity or attestation PKI is a non-goal of the ADR.
    - Done when the choice is written down in `docs/ARCHITECTURE.md` and approvals and waivers cannot come from an agent's credentials. Until then the trust model there applies: the rules catch the mistakes of honest agents.
-7. **A rehearsal of 0.9 with a real team.**
-   - Discovery, join with one message and the captain handover have only been tested in unit tests and a solo smoke run.
-   - One timed run on a fake brief with three or more people and both vendors, with breakages filed as issues, as in the v1 rehearsals.
-8. **The unscoped npm name.** We asked the owner of `agent-crew` to transfer it. If that does not work out, we stay on `@gredescerber/agent-crew`. The `crew` command is the same either way.
+7. **The unscoped npm name.** We asked the owner of `agent-crew` to transfer it. If that does not work out, we stay on `@gredescerber/agent-crew`. The `crew` command is the same either way.
 
 ## Superseded by ADR 0001
 - **How we picked what comes next** (trust first, then less babysitting, then more hosts). The ADR's order replaces it. The first rule stays as the ADR's Discipline principle: a rule the docs promise but code does not enforce is a bug.

@@ -15,6 +15,8 @@ import { parseArgs } from 'node:util';
 import { evaluateGuard, BLOCKING_RULES, linkedIssue, taskOfBranch, authorAgent, prCrewVersion, reviewPolicy, GUARD_CONTEXT } from '../../src/core/guard.js';
 import { pastGates } from '../../src/core/flow.js';
 import { uncoveredFiles } from '../../src/commands/check.js';
+import { buildFiles } from '../../src/commands/adapters.js';
+import { committedGenerated } from '../../src/commands/guard.js';
 import { DEFAULT_CONFIG } from '../../src/core/config.js';
 import { phaseOf } from '../../src/core/discovery.js';
 import { TRUSTED_ASSOCIATIONS } from '../../src/core/issues.js';
@@ -32,6 +34,16 @@ const GATES = ['red_at_merge', 'pending_at_merge', 'outside_crew'];
 const labelOf = (labels, prefix) => (labels ?? []).map((l) => l?.name ?? l).find((n) => typeof n === 'string' && n.startsWith(prefix))?.slice(prefix.length) ?? null;
 /** The repo config over crew's defaults, as loadConfig() builds it. */
 const configOf = (data) => ({ ...DEFAULT_CONFIG, ...(data.config ?? {}) });
+const configUnread = (data) => (data.fetch?.failures ?? []).some((f) => f.call?.endsWith('/contents/crew.config.json'));
+// Use the shipped adapters, never paths supplied by the audited repository or source files from our own checkout.
+// Bundled adapters emit roles, skills and their resources as machine-local (uncommitted) files.
+const protectionOf = (data) => committedGenerated(null, configOf(data), (root, config) => {
+  if (configUnread(data)) throw new Error('audited config unavailable');
+  if (!Array.isArray(config.hosts) || !config.hosts.every((h) => typeof h === 'string' && /^[a-zA-Z0-9_-]+$/.test(h))) {
+    throw new Error('invalid adapter names in audited config');
+  }
+  return buildFiles(root, config, { roles: [], skills: [] });
+});
 /** Comments crew-guard could have seen at the merge: a review or a waiver written later did not exist yet. */
 const atMerge = (pr) => {
   const at = Date.parse(pr.mergedAt);
@@ -45,10 +57,17 @@ const withCreatedAt = (c) => (c.context && !c.createdAt && c.startedAt ? { ...c,
  * merge (`now` = mergedAt, comments up to the merge). requiredVersion is null unless given: the version the repo
  * pinned at each merge is not in the data, so the outdated_crew rule is not replayed.
  */
-export function guardInput(pr, data, { requiredVersion = null } = {}) {
+export async function guardInput(pr, data, { requiredVersion = null } = {}) {
+  return mapGuardInput(pr, data, requiredVersion, await protectionOf(data));
+}
+
+function mapGuardInput(pr, data, requiredVersion, { files, unread, fallback }) {
   const issueNo = linkedIssue(pr.body) ?? taskOfBranch(pr.headRefName); // #80: a PR made outside crew has the task of its branch
   const issue = issueNo ? data.issues?.[issueNo] ?? null : null;
   return {
+    generated: files,
+    generatedUnread: unread,
+    generatedFallback: fallback,
     pendingFiles: pr.pendingFiles ?? [],
     files: pr.files ?? [],
     commits: pr.commits ?? [],
@@ -78,15 +97,16 @@ function recordedGuard(pr) {
 }
 
 /** One row per merged PR, ordered by number: what every rule said about it. Internal; file names stay in here. */
-function rowsOf(data, { requiredVersion = null, statusTime = 'contract' } = {}) {
+async function rowsOf(data, { requiredVersion = null, statusTime = 'contract' } = {}) {
   const prs = (data.prs ?? []).filter((p) => p.mergedAt).sort((a, b) => a.number - b.number);
   const steps = configOf(data).check ?? [];
   // #13, the lower bound: every configured step is taken as having run; a step skipped at the time only adds files
   const ran = steps.map((s) => ({ name: s.name }));
   const seen = prs.map((p) => ({ ...p, comments: atMerge(p), statusCheckRollup: (p.statusCheckRollup ?? []).map(statusTime === 'gh' ? (c) => c : withCreatedAt) }));
   const gates = pastGates(seen);
+  const protection = await protectionOf(data);
   return prs.map((pr) => {
-    const res = evaluateGuard(guardInput(pr, data, { requiredVersion }));
+    const res = evaluateGuard(mapGuardInput(pr, data, requiredVersion, protection));
     const uncovered = uncoveredFiles((pr.files ?? []).map((f) => f.filename).filter(Boolean), steps, ran);
     const files = Object.fromEntries([...res.problems, ...res.advisories].filter((x) => x.files?.length).map((x) => [x.rule, x.files]));
     if (uncovered.length) files.uncovered = uncovered;
@@ -122,8 +142,8 @@ const count = (rows, pred) => rows.filter(pred).length;
  * Aggregates and PR numbers only: no bodies, patches, file names, logins or agent ids.
  * statusTime: 'contract' gives pastGates the createdAt it reads; 'gh' passes status contexts as gh exports them.
  */
-export function replay(data, { requiredVersion = null, statusTime = 'contract' } = {}) {
-  const rows = rowsOf(data, { requiredVersion, statusTime });
+export async function replay(data, { requiredVersion = null, statusTime = 'contract' } = {}) {
+  const rows = await rowsOf(data, { requiredVersion, statusTime });
   const config = configOf(data);
   const ruleNames = [...RULES, ...[...new Set(rows.flatMap((r) => r.problems))].filter((n) => !RULES.includes(n)).sort()];
   // a waived rule is paperwork (#80): it left the report of its PR, so it is named with the advisories
@@ -153,7 +173,7 @@ export function replay(data, { requiredVersion = null, statusTime = 'contract' }
     inputs: {
       now: 'mergedAt of each PR',
       comments: 'those created at or before the merge',
-      config: data.config ? 'crew.config.json of the default branch at fetch time, over crew defaults' : 'none in the repository: crew defaults',
+      config: configUnread(data) ? 'unavailable at fetch time: crew defaults' : data.config ? 'crew.config.json of the default branch at fetch time, over crew defaults' : 'none in the repository: crew defaults',
       config_commits_in_window: rows.length && data.configCommits ? configDates.filter((d) => d > Math.min(...opened) && d <= Math.max(...merged)).length : null,
       phase: phaseOf(config),
       review_require: reviewPolicy(config).require,
@@ -190,8 +210,8 @@ export function sample(numbers = [], n = 10) {
  * For reading false positives by hand: a sample of the PRs a rule flags (a blocking rule, an advisory, or
  * 'uncovered'), each with the files the rule named and the PR's whole file list. Local use only: it prints file names.
  */
-export function inspect(data, rule, { n = 10, ...opts } = {}) {
-  const hits = rowsOf(data, opts).filter((r) => (rule === 'uncovered' ? r.uncovered : r.problems.includes(rule) || r.advisories.includes(rule)));
+export async function inspect(data, rule, { n = 10, ...opts } = {}) {
+  const hits = (await rowsOf(data, opts)).filter((r) => (rule === 'uncovered' ? r.uncovered : r.problems.includes(rule) || r.advisories.includes(rule)));
   const pick = new Set(sample(hits.map((r) => r.number), n));
   return hits.filter((r) => pick.has(r.number)).map((r) => ({
     number: r.number,
@@ -220,7 +240,7 @@ export function renderMarkdown(s) {
   ].join('\n');
 }
 
-function main(argv) {
+async function main(argv) {
   const { values: v } = parseArgs({
     args: argv,
     options: {
@@ -235,9 +255,9 @@ function main(argv) {
   }
   const data = JSON.parse(readFileSync(path, 'utf8'));
   const opts = { statusTime: v['status-time'] === 'gh' ? 'gh' : 'contract', requiredVersion: v['required-version'] ?? null };
-  const result = v.inspect ? inspect(data, v.inspect, { n: Number(v.n) || 10, ...opts }) : replay(data, opts);
+  const result = v.inspect ? await inspect(data, v.inspect, { n: Number(v.n) || 10, ...opts }) : await replay(data, opts);
   process.stdout.write(`${v.md && !v.inspect ? renderMarkdown(result) : JSON.stringify(result, null, 2)}\n`);
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) process.exitCode = await main(process.argv.slice(2));
