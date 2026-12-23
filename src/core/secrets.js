@@ -28,7 +28,7 @@ const fileReason = (path) => {
   return SECRET_FILES.find(([re]) => re.test(p))?.[1] ?? null;
 };
 /** A token-looking added line -> its reason, or null. */
-const textReason = (line) => SECRET_TEXT.find(([re]) => re.test(line))?.[1] ?? null;
+export const textReason = (line) => SECRET_TEXT.find(([re]) => re.test(line))?.[1] ?? null;
 
 /**
  * Simple index check before committing.

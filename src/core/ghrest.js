@@ -234,9 +234,11 @@ function prShape(pr, fields, ctx) {
     mergedAt: pr.merged_at ?? null,
     closedAt: pr.closed_at ?? null,
     isDraft: !!pr.draft,
+    changedFiles: pr.changed_files ?? null,
     author: { login: pr.user?.login ?? null },
     labels: (pr.labels ?? []).map((l) => ({ name: l.name })),
-    isCrossRepository: !!pr.head?.repo && !!pr.base?.repo && pr.head.repo.full_name !== pr.base.repo.full_name,
+    // null: the fork was deleted; its text is still an outsider's (#241)
+    isCrossRepository: pr.head?.repo === null || !!pr.head?.repo && !!pr.base?.repo && pr.head.repo.full_name !== pr.base.repo.full_name,
     autoMergeRequest: pr.auto_merge ? { enabledAt: null, mergeMethod: up(pr.auto_merge.merge_method) } : null,
     mergeable: detail.mergeable === true ? 'MERGEABLE' : detail.mergeable === false ? 'CONFLICTING' : 'UNKNOWN',
     mergedBy: detail.merged_by ? { login: detail.merged_by.login } : null,
