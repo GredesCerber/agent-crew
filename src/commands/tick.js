@@ -29,17 +29,20 @@ export function actionsHealth({ j = (args) => ghJson(args, { allowFail: true }) 
   if (!Array.isArray(runs)) return { state: 'unknown', reason: 'gh could not list workflow runs' };
   if (!runs.length) return { state: 'unknown', reason: 'no workflow runs yet' };
   const finished = runs.filter((r) => r.status === 'completed' && !['skipped', 'cancelled'].includes(r.conclusion));
-  // The newest one decides: with few runs, an older success would hide for hours that Actions have stopped (#256).
   const last = finished[0];
   if (last?.conclusion === 'success') return { state: 'ok', reason: null };
   if (!last) return { state: 'unknown', reason: 'no finished runs among the latest' };
   // jobs a workflow skips by its own conditions say nothing; the ones that should have run but ran no step do
   const ran = (j(['run', 'view', String(last.databaseId), '--json', 'jobs'])?.jobs ?? []).filter((x) => x.conclusion !== 'skipped');
   const neverStarted = ran.length > 0 && ran.every((x) => (x.steps ?? []).length === 0);
-  if (!neverStarted && finished.slice(0, 5).some((r) => r.conclusion === 'success')) return { state: 'ok', reason: null };
-  if (!neverStarted) return { state: 'unknown', reason: `the latest runs failed (${last.conclusion}); see crew pr logs` };
-  const note = j(['api', `repos/{owner}/{repo}/check-runs/${ran[0].databaseId}/annotations`]);
+  const note = neverStarted ? j(['api', `repos/{owner}/{repo}/check-runs/${ran[0].databaseId}/annotations`]) : null;
   const said = Array.isArray(note) ? note.map((n) => n.message).find(Boolean) : null;
+  // With few runs an older success would hide for hours that Actions have stopped (#256), so the newest run decides alone
+  // when GitHub names the account as the cause. A job also fails without a step after a refused deployment or a broken
+  // matrix, and that says nothing about Actions.
+  const account = /billing|spending limit|payment/i.test(said ?? '');
+  if (!account && finished.slice(0, 5).some((r) => r.conclusion === 'success')) return { state: 'ok', reason: null };
+  if (!neverStarted) return { state: 'unknown', reason: `the latest runs failed (${last.conclusion}); see crew pr logs` };
   return { state: 'blocked', reason: said ?? 'jobs fail without running a step' };
 }
 

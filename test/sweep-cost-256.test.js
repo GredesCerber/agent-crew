@@ -55,7 +55,9 @@ test('the job returns expired tasks, and a hung run cannot cost hours', () => {
   assert.match(sweep, /\n {4}timeout-minutes: 15\n/);
 });
 
-const health = (runList, jobs) => actionsHealth({ j: (args) => (args[1] === 'list' ? runList : args[1] === 'view' ? { jobs } : null) });
+const health = (runList, jobs, said) => actionsHealth({ j: (args) => (args[1] === 'list' ? runList : args[1] === 'view' ? { jobs } : said ? [{ message: said }] : null) });
+// GitHub's own words, from a run of a repository over its limit
+const BILLING = 'The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the \'Billing & plans\' section in your settings';
 const run = (conclusion, id = 1) => ({ databaseId: id, conclusion, status: 'completed' });
 const skipped = Array.from({ length: 16 }, () => run('skipped'));
 
@@ -66,8 +68,11 @@ test('crew still sees whether Actions work behind the skipped runs', () => {
   assert.equal(health([...skipped, run('failure')], [{ databaseId: 2, conclusion: 'failure', steps: [] }]).state, 'blocked');
   assert.equal(health(skipped).state, 'unknown');
   const noStep = [{ databaseId: 2, conclusion: 'failure', steps: [] }];
-  assert.equal(health([run('failure'), ...skipped, run('success', 2), run('success', 3)], noStep).state, 'blocked',
+  assert.equal(health([run('failure'), ...skipped, run('success', 2), run('success', 3)], noStep, BILLING).state, 'blocked',
     'the newest run never started: older successes do not hide that the allowance is used up');
+  for (const said of [undefined, 'The deployment was rejected']) {
+    assert.equal(health([run('failure'), run('success', 2)], noStep, said).state, 'ok', 'no step ran for another reason: Actions work');
+  }
   assert.equal(health([run('cancelled'), run('success', 2)], [{ databaseId: 2, conclusion: 'cancelled', steps: [] }]).state, 'ok', 'a cancelled run says nothing');
   assert.equal(health([run('failure'), run('success', 2)], [{ databaseId: 2, conclusion: 'failure', steps: [{ name: 'test' }] }]).state, 'ok', 'red tests: Actions work');
 });
