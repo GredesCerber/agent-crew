@@ -72,9 +72,14 @@ git diff --stat                     # read what changed; restore any file of you
 Then edit `crew.config.json`:
 
 - `"check"`: the commands that test your project (they come from a stack preset; put your own test command there).
+  Before them CI installs npm dependencies in the root, `web/` and `api/`. With anything else (pnpm, yarn, Poetry, ...)
+  start the command with the install, for example `corepack enable && pnpm install --frozen-lockfile && pnpm test`.
+- `"areas"`: the folders of your project, for example `"app": ["src/**"]`. Each task names one of them.
+- `"captain"`: the GitHub login of the person who plans and decides (add the line; without it anyone may).
 - `"phase": "build"`, so the pilot skips the discovery phase (`--solo` sets it, together with a one-agent review rule).
 
-Merge the branch through a normal PR, then:
+Merge the branch through a normal PR. Its `check` warns that `CREW_HARNESS` is not set yet; that is expected, the next
+command sets it:
 
 ```bash
 crew github setup --apply           # merge settings, labels, CREW_HARNESS, protection of main (merged with yours)
@@ -83,14 +88,15 @@ crew github setup --apply           # merge settings, labels, CREW_HARNESS, prot
 ## 3. Pick one issue
 
 Choose a small, real issue and make it ready for an agent: a goal and acceptance criteria as a checklist in
-Given/When/Then form, then
+Given/When/Then form (`- [ ] Given … When … Then …`), and a label that says whose area it is. Then mark it ready:
 
 ```bash
-crew task status <n> ready          # refuses while the criteria are missing (Definition of Ready)
+gh issue edit <n> --add-label area:<one of crew.config.json areas>
+crew task status <n> ready          # refuses while the criteria or the area are missing (Definition of Ready)
 ```
 
-Add the labels crew uses: `area:<one of crew.config.json areas>` and, if you like, `tier:low|mid|high` and
-`risk:low|med|high` (default `med`).
+If you like, add `tier:low|mid|high` and `risk:low|med|high` (default `med`) too. If you changed `areas` after
+`crew github setup`, run `crew labels sync` first: it creates their labels.
 
 ## 4. Let the agents work
 

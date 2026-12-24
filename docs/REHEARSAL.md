@@ -11,12 +11,12 @@
 
 ## Run independently — outside team
 
-- [ ] Record the UTC start just before the first install. Follow the [README](../README.md#quick-start) on each machine with Node 22+, Git, authenticated GitHub CLI and `npm install -g @gredescerber/agent-crew@<version>`.
+- [ ] Record the UTC start just before the first install. Follow [Install in the README](../README.md#1-install-once-per-machine) on each machine with Node 22+, Git, authenticated GitHub CLI and `npm install -g @gredescerber/agent-crew@<version>`.
 - [ ] Captain follows the [existing-repo pilot](PILOT.md). Save settings, preview setup, then run `crew init . --force --hosts claude,codex` (substitute chosen hosts) on a clean setup branch. Inspect overwritten files, set build phase and real test commands, and retain team review.
-- [ ] Reserve merges for people. In the setup PR omit only the scheduled **Merge ready PRs** step from `.github/workflows/crew.yml`. Keep all checks and guard jobs. After setup PR approval and merge, run `crew github setup --apply`. Members run `crew up --join owner/name` and `crew doctor`. Tell agents to leave merges to humans.
+- [ ] Reserve merges for people. In the setup PR omit only the scheduled **Merge ready PRs** step from `.github/workflows/crew.yml`. Keep all checks and guard jobs. From then on `crew doctor` says that the project's files are not at the installed version, and `crew upgrade --apply` would put the step back: do not run it, and do not merge an upgrade PR, until the rehearsal ends. After setup PR approval and merge, run `crew github setup --apply`. Members run `crew up --join owner/name` and `crew doctor`. Tell agents to leave merges to humans.
 - [ ] Mark the five issues ready. For each, log the author and reviewer hosts and verify each step against command results and the GitHub PR timeline.
   1. `crew task claim <id>` → enter `artifacts.worktree` → install dependencies, test and implement.
-  2. `crew check` → `crew commit -m "..."` → full `crew check` on the commit → `crew pr open`. Before review, turn off GitHub auto-merge on the PR after **each** submission.
+  2. `crew check` → `crew commit -m "..."` → full `crew check` on the commit → `crew pr open`. Before review, turn off GitHub auto-merge on the PR after **each** submission: `gh pr merge <pr> --disable-auto`.
   3. An agent from another vendor reviews the current head with `crew pr review <pr> --expected-head <sha> --verdict approve --note "..."` or requests `changes`. Repeat checks, submission and review after fixes. Same-vendor fallback never counts.
   4. A person verifies approval and green required checks on that SHA, runs `crew pr merge <pr> --expected-head <sha>` and confirms the linked issue closed.
 

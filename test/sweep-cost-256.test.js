@@ -20,14 +20,14 @@ const sweep = yml.slice(yml.indexOf('\n  sweep:\n'), yml.indexOf('\n  promote:\n
  * The job's own `if`, run with GitHub's rules for the few things it uses: == between strings or booleans, && and ||,
  * toJSON (null for a missing value), a missing variable is an empty string.
  */
-function runs({ schedule, event = 'schedule', repository = {}, often }) {
+function runs({ schedule, event = 'schedule', repository = {}, often, harness = '@gredescerber/agent-crew@1.0.0' }) {
   const raw = /\n {4}if: >-\n((?: {6}.*\n)+)/.exec(sweep)?.[1];
   assert.ok(raw, 'the condition of the sweep job');
   const js = raw.replace(/\s+/g, ' ').trim()
     .replace(/github\.event_name/g, 'E.name').replace(/github\.event\.schedule/g, 'E.schedule')
-    .replace(/toJSON\(github\.event\.repository\.private\)/g, 'E.priv').replace(/vars\.CREW_SWEEP/g, 'E.often');
-  assert.match(js, /^[\sE.\w'"*/=&|()-]+$/, 'nothing this test does not know');
-  return Function('E', `return (${js});`)({ name: event, schedule, priv: JSON.stringify(repository.private ?? null), often: often ?? '' });
+    .replace(/toJSON\(github\.event\.repository\.private\)/g, 'E.priv').replace(/vars\.CREW_SWEEP/g, 'E.often').replace(/vars\.CREW_HARNESS/g, 'E.harness');
+  assert.match(js, /^[\sE.\w'"*/=!&|()-]+$/, 'nothing this test does not know');
+  return Function('E', `return (${js});`)({ name: event, schedule, priv: JSON.stringify(repository.private ?? null), often: often ?? '', harness });
 }
 const [FAST, SLOW] = crons;
 const fires = (opts) => [FAST, SLOW].filter((schedule) => runs({ schedule, ...opts }));
@@ -48,6 +48,7 @@ test('each repository runs on exactly one of them', () => {
   assert.deepEqual(fires({ repository: { private: true }, often: 'yes' }), [SLOW], 'any other value changes nothing');
   assert.deepEqual(fires({ repository: {} }), [SLOW], 'unknown: the cheap one');
   assert.deepEqual(fires({ event: 'pull_request', repository: { private: false } }), []);
+  assert.deepEqual(fires({ repository: { private: false }, harness: '' }), [], '#266: before crew github setup there is nothing to install');
 });
 
 test('the job returns expired tasks, and a hung run cannot cost hours', () => {

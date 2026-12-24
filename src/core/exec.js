@@ -303,6 +303,8 @@ export function run(cmd, args = [], { cwd, allowFail = false, input, spawn = spa
     // gets through. Say so instead of a bare 403, so the agent does not retry it or work around crew.
     const blocked = graphqlBlocked(cmd, args, out.stderr);
     if (blocked) throw blocked;
+    // gh's own exit code for "not signed in", whatever the command
+    if (cmd === 'gh' && out.code === 4) throw new CrewError('gh_auth', 'gh is not signed in to GitHub, and crew keeps its tasks and PRs there', authAdvice());
     const cause_hint = out.stderr.split('\n').slice(0, 5).join(' | ');
     throw new CrewError('command_failed', `${commandLabel(cmd, args)} exited with code ${out.code}`, networkFailure(out.stderr, cmd)
       ? {
@@ -329,6 +331,21 @@ export function runShell(line, { cwd, timeout_s } = {}) {
 
 /** Running inside a Claude Code cloud session (claude.ai/code)? */
 export const cloudSession = (env = process.env) => env.CLAUDE_CODE_REMOTE === 'true';
+
+/** What to do when gh is not signed in: a cloud session and a CI job cannot run gh auth login (#127, #266). */
+export function authAdvice(env = process.env) {
+  if (cloudSession(env)) {
+    return {
+      cause_hint: 'gh cannot reach GitHub from this cloud session: gh auth status and gh api user both fail',
+      retry: "check the session's GitHub connection (the repository access of this cloud environment), then re-run crew doctor",
+      stop_when: 'gh api user still fails after the connection is checked: stop and report; gh auth login does not help here',
+    };
+  }
+  if (env.GITHUB_ACTIONS === 'true') {
+    return { cause_hint: 'this step of the workflow has no token', retry: 'give the step env: { GH_TOKEN: "${{ github.token }}" }', stop_when: 'the step has GH_TOKEN and gh still answers this' };
+  }
+  return { cause_hint: 'gh is not authenticated', retry: 'gh auth login', stop_when: 'gh api user still fails after gh auth login: stop and report' };
+}
 
 /**
  * A gh failure that is the cloud session's GitHub proxy refusing GraphQL (gh issue / gh pr), not a crew or GitHub

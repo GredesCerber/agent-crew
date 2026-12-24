@@ -5,10 +5,18 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- CI also installs npm dependencies in the root of the project, not only in `web/` and `api/`. A project with a `package.json` in the root had a red `check` on every PR although `crew check` was green locally. With a pnpm, yarn or bun lockfile in the root crew installs nothing there and says so, and `web/` and `api/` are installed on their own; as a workspace of an npm root they come with it. Arrives with `crew upgrade --apply`; a root lockfile that no longer matches its `package.json` will now turn `check` red (#266).
+
 ### Fixed
 - `crew status` and the other views answer in a Claude Code cloud session of a project with a long history. Over REST crew asked GitHub about each merged PR separately, one request after another, and the tool call was cut after 60 seconds. Now it lists merged PRs 100 at a time, asks the rest at the same time and keeps what no longer changes in `.crew/` (#258).
 - In a cloud session `crew pr merge` does not merge when GitHub did not answer about some of the checks: before, the ones it did read could look all green (#258).
 - `crew status` says when the merged PRs could not be read, instead of showing 0 merges past the gates (#258).
+- The first PR of a project that adds crew is not red any more because `CREW_HARNESS` is not set yet: `check` runs the newest crew and names `crew github setup --apply`. The jobs that can write still wait for the pinned version; `crew-guard` says why it cannot run (#266).
+- `crew task status <n> ready` names the command that adds the missing `area:*` label, and the docs name the label at that step (#266).
+- `crew init` puts the name of the repository into the README of an existing project instead of `{{repo}}` (#266).
+- Without a GitHub sign-in `crew task next`, `crew task claim`, `crew status`, `crew github setup --apply` and the like answer `gh_auth` with `gh auth login`, not `command_failed` with "stop and report" (#266).
+- `crew doctor`, `crew github setup` and the READMEs no longer say that CI fails PRs over outdated generated files: it warns (#266).
 
 ## [0.28.1] — 2026-12-23
 

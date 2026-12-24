@@ -34,7 +34,7 @@ crew init crew-tour --solo
     → gh repo create <you>/<name> --private --source . --push (or crew up for the whole setup)
 ```
 
-**One task, from start to finish.** You write an issue with acceptance criteria, mark it ready (`crew task status 13 ready`) and tell your agent to work. These are the commands it runs. The output is from a real run of crew 0.26.0 in a test repo with several agents, shortened to the lines that matter.
+**One task, from start to finish.** You write an issue with acceptance criteria and an `area:*` label, mark it ready (`crew task status 13 ready`) and tell your agent to work. These are the commands it runs. The output is from a real run of crew 0.26.0 in a test repo with several agents, shortened to the lines that matter.
 
 The agent takes the task. While it works, nobody else can take the same one. It gets a branch and a folder of its own, and goes to that folder:
 
@@ -121,7 +121,7 @@ In a team each task has one executor: a lease on the issue, a separate worktree 
 
 ![One task goes through crew. One agent takes it and nobody else gets it meanwhile. It works in its own folder and branch. With red checks the pull request does not go to review. In a team another agent or a person reviews it, never the author. A red check stops the merge to main; after the merge the task closes by itself.](https://raw.githubusercontent.com/GredesCerber/agent-crew/main/docs/images/how-it-works.svg)
 
-Tasks are GitHub issues. Write one yourself and mark it ready (`crew task status <n> ready`), or let crew make them from a plan: a brief (`docs/brief.md`), research and decisions, a PRD, then `crew kickoff --apply`. In [solo mode](#solo-one-person-one-agent) the review by someone else is off. A red check stops the merge where GitHub protects `main`: in a public repository or on a paid plan.
+Tasks are GitHub issues. Write one yourself, with Given/When/Then criteria and an `area:*` label, and mark it ready (`crew task status <n> ready`), or let crew make them from a plan: a brief (`docs/brief.md`), research and decisions, a PRD, then `crew kickoff --apply`. In [solo mode](#solo-one-person-one-agent) the review by someone else is off. A red check stops the merge where GitHub protects `main`: in a public repository or on a paid plan.
 
 The life of one task:
 
@@ -212,7 +212,8 @@ Or step by step:
 
 ```bash
 crew init my-product --stack web-fastapi
-cd my-product && git add -A && git commit -m "chore: crew init"
+cd my-product               # in README.md put owner/my-product in place of {{repo}}
+git add -A && git commit -m "chore: crew init"
 gh repo create owner/my-product --public --source . --push
 crew github setup --apply
 ```
@@ -249,7 +250,7 @@ With `--apply` it:
 
 - protects `main`: PRs only, green `check` (tests) and `crew-guard` (PR rules + agent review) required, no force-push. **Zero manual approvals**: a human is not an "approve button". Rules `main` already has are kept (required checks, required human approvals, who may push), and nothing is changed if the current protection cannot be read;
 - enables auto-merge and plain merge commits only (squash and rebase are off because they lose the `Agent`/`Issue` trailers);
-- sets the `CREW_HARNESS` repo variable: the install spec CI uses, by default `@gredescerber/agent-crew@<version>` (another one via `--harness`, applied as given). An existing pin is not moved while origin's default branch still differs from the installed crew's files, since CI would then fail every PR with `adapters_stale`: run `crew upgrade --apply` first, a person merges that PR, then the pin follows (`crew upgrade --auto`, or `crew github setup --apply` again). `crew doctor` reports a pin that is already ahead;
+- sets the `CREW_HARNESS` repo variable: the install spec CI uses, by default `@gredescerber/agent-crew@<version>` (another one via `--harness`, applied as given). An existing pin is not moved while origin's default branch still differs from the installed crew's files, since CI would then warn on every PR that the generated files are out of date (`adapters_stale`): run `crew upgrade --apply` first, a person merges that PR, then the pin follows (`crew upgrade --auto`, or `crew github setup --apply` again). `crew doctor` reports a pin that is already ahead;
 - creates or updates all labels (like `crew labels sync`).
 
 Re-running is safe. The repo is taken from the current folder (`gh repo view`) or from `--repo owner/name`; another branch via `--branch`.
@@ -300,7 +301,7 @@ Members never plan; only the captain runs `crew kickoff`.
 
 ### Solo: one person, one agent
 
-`crew init <dir> --solo` (or `crew up ... --solo`) skips discovery and second-agent review (`review.approvals: 0`), uses one host (Claude unless you set `--hosts`) and disables captain handover. CI checks, crew-guard's protected-file and acceptance-test rules and protection for `main` stay in place. You merge after checks pass. Tasks are issues with Given/When/Then criteria (`crew task status <n> ready`) or a PRD with `crew kickoff`.
+`crew init <dir> --solo` (or `crew up ... --solo`) skips discovery and second-agent review (`review.approvals: 0`), uses one host (Claude unless you set `--hosts`) and disables captain handover. CI checks, crew-guard's protected-file and acceptance-test rules and protection for `main` stay in place. You merge after checks pass. Tasks are issues with Given/When/Then criteria and an `area:*` label (`crew task status <n> ready`) or a PRD with `crew kickoff`.
 
 With `review.approvals: 0`, `crew task next` and `crew merge-ready` leave low- and medium-risk PRs to you. Set `review.auto_merge: true` (default `false`) in `crew.config.json` to allow automatic merging after green checks. When reviews are required, `crew pr open` still requests auto-merge on protected `main` after checks and reviews pass. In solo mode, `risk:high` always waits for you.
 

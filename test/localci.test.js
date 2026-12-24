@@ -22,6 +22,13 @@ test('which PRs get a local check: no drafts, no forks, nothing already reported
   assert.equal(needsLocalCheck(pr({ statusCheckRollup: [{ context: 'crew-guard', state: 'FAILURE' }] })), true);
   const seen = new Set(['/w/web/package-lock.json', '/w/api/package.json'].map((p) => join(p)));
   assert.deepEqual(installSteps('/w', (p) => seen.has(join(p))).map((s) => `${s.cwd}: ${s.run}`), ['web: npm ci --no-audit --no-fund', 'api: npm install --no-audit --no-fund']);
+  const root = (...files) => { const has = new Set(files.map((f) => join('/w', f))); return installSteps('/w', (p) => has.has(join(p)), () => files.includes('workspaces')).map((s) => `${s.cwd}: ${s.run.split(' --')[0]}`); };
+  assert.deepEqual(root('package.json', 'package-lock.json', 'web/package.json'), ['.: npm ci', 'web: npm install'], '#266: a project in the root');
+  assert.deepEqual(root('package.json', 'pnpm-lock.yaml', 'web/package-lock.json'), ['web: npm ci'], '#266: a pnpm root is left to its check step');
+  assert.deepEqual(root('package.json', 'package-lock.json', 'yarn.lock'), [], '#266: a leftover package-lock.json does not make it an npm project');
+  assert.deepEqual(root('package.json', 'package-lock.json', 'web/package.json', 'workspaces'), ['.: npm ci'], '#266: a workspace comes with the root');
+  assert.deepEqual(root('package.json', 'yarn.lock', 'web/package.json', 'workspaces'), ['web: npm install'], '#266: not when npm did not install the root');
+  assert.deepEqual(installSteps('/w', (p) => p === join('/w', 'package.json')).map((s) => s.run), ['npm install --no-package-lock --no-audit --no-fund'], '#266: no new lockfile in the checkout');
 });
 
 /** A fake git that records calls and answers the base config. */

@@ -39,8 +39,15 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - uses: astral-sh/setup-uv@v6
+      # The first PR or push comes before crew github setup has set the variable. This job only reads, so it may then run
+      # the newest crew; the jobs that can write wait for the pinned one.
       - name: Install agent-crew (npm, pinned version)
-        run: npm install -g "${{ vars.CREW_HARNESS }}"
+        env: { CREW_HARNESS: "${{ vars.CREW_HARNESS }}" }
+        run: |
+          if [ -z "$CREW_HARNESS" ]; then
+            echo '::warning::The repository variable CREW_HARNESS is not set (or not shown to a PR from a fork), so this run uses the newest agent-crew. An admin sets it once with: crew github setup --apply'
+          fi
+          npm install -g "${CREW_HARNESS:-@gredescerber/agent-crew}"
       # Drift is advisory. Defer other errors until the product checks have run.
       - name: Check generated configs
         id: drift
@@ -75,10 +82,19 @@ jobs:
           fi
       # Clean runner: without node_modules the lint/tsc/test steps from crew.config.json fail on every PR.
       # Python dependencies are installed by `uv run` itself (it syncs the api/ environment before running).
-      - name: Product dependencies (web/, api/)
+      # A root that uses pnpm, yarn or bun: npm would install something else, so its check step installs them itself;
+      # web/ and api/ are then installed on their own, workspace of that root or not.
+      - name: Product dependencies (the root, web/, api/)
         run: |
-          for d in web api; do
-            if [ -f "$d/package-lock.json" ]; then npm --prefix "$d" ci --no-audit --no-fund
+          root=npm
+          for d in . web api; do
+            if [ "$d" = . ] && [ -n "$(ls pnpm-lock.yaml yarn.lock bun.lock bun.lockb 2>/dev/null)" ]; then
+              echo '::notice::The root has a pnpm, yarn or bun lockfile: crew installs only npm dependencies. If a check needs them, start its command in crew.config.json with the install.'
+              root=other
+            elif [ -f "$d/package-lock.json" ]; then npm --prefix "$d" ci --no-audit --no-fund
+            elif [ "$d" = . ] && [ -f package.json ]; then npm --prefix . install --no-package-lock --no-audit --no-fund # a new lockfile would look like a change of the PR
+            elif [ "$root" = npm ] && [ -f "$d/package.json" ] && [ -f package.json ] && npm pkg get name -w "./$d" >/dev/null 2>&1; then
+              echo "$d is a workspace of the root: installed with it"
             elif [ -f "$d/package.json" ]; then npm --prefix "$d" install --no-audit --no-fund
             fi
           done
@@ -94,8 +110,9 @@ jobs:
   sweep:
     # One of the two schedules is this repository's; the run of the other one is skipped and costs nothing.
     # When GitHub does not say whether the repository is private, the rare one is used.
+    # No CREW_HARNESS yet (before crew github setup): nothing to install, so no red run every 15 minutes.
     if: >-
-      github.event_name == 'schedule' &&
+      github.event_name == 'schedule' && vars.CREW_HARNESS != '' &&
       (github.event.schedule == '*/15 * * * *') ==
       (toJSON(github.event.repository.private) == 'false' || vars.CREW_SWEEP == 'often')
     runs-on: ubuntu-latest
@@ -161,7 +178,7 @@ jobs:
 
   # An issue was closed → waiting tasks whose crew:after are all closed become ready.
   promote:
-    if: github.event_name == 'issues'
+    if: github.event_name == 'issues' && vars.CREW_HARNESS != ''
     runs-on: ubuntu-latest
     concurrency: { group: crew-promote, cancel-in-progress: false }
     permissions:
