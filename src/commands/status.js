@@ -90,10 +90,13 @@ function statusView({ config, root, live }, deps) {
   const captainConfig = withCaptainRule(config, captainRuleFor(root, config, deps));
   const cap = captainConfig.captain;
   // #64: merged PRs are kept between runs (loadMerged); the details of new ones are fetched together with the
-  // captain reads that had to wait for the captain's login. A failed lookup is an empty list here, as before.
+  // captain reads that had to wait for the captain's login. A failed lookup is said below, never shown as "0" (#258).
   const next = live && cap ? [...captainActivityReads(root, cap).slice(captainActivityReads(root).length), ...(handoverPolicy(captainConfig).mode === 'off' ? [] : [{ cmd: 'gh', args: CAPTAIN_ISSUE_ARGS, cwd: root }])] : [];
-  const merged = deps.merged ?? loadMerged({ root, fields: MERGED_FIELDS, now, alongside: next }) ?? [];
-  const g = pastGates(merged, { since: now - GATES_DAYS * 86_400_000 });
+  const mergedRead = deps.merged ?? (deps.readMerged ?? (() => loadMerged({ root, fields: MERGED_FIELDS, now, alongside: next })))();
+  const merged = mergedRead ?? [];
+  const since = now - GATES_DAYS * 86_400_000;
+  const g = pastGates(merged, { since });
+  const unread = merged.filter((p) => p.checksUnread && Date.parse(p.mergedAt) >= since).length;
   const activeAt = !cap ? undefined : deps.captainActiveAt !== undefined ? deps.captainActiveAt : deps.config ? undefined : loadCaptainActivity(root, cap, { prs: [...prs, ...merged] });
   const acting = !cap ? null : deps.acting !== undefined ? deps.acting : deps.config ? null : loadActingCaptain(root, captainConfig, { activeAt, now });
   const silence = captainSilence({ config: captainConfig, activeAt, acting, now });
@@ -106,6 +109,8 @@ function statusView({ config, root, live }, deps) {
   const gatesLine = pastGatesLine(g, GATES_DAYS);
   const next_actions = [
     ...(read.error ? [prsUnreadLine(read.error)] : []),
+    ...(mergedRead ? [] : ['the merged PRs could not be read: merges past the gates are unknown, not 0; run crew status again']),
+    ...(unread ? [`GitHub did not answer about the checks of ${unread} merged PR(s): whether they went past the gates is unknown; the next crew status asks again`] : []),
     ...(silent ? [silent] : []),
     ...(gatesLine ? [`${gatesLine} (crew digest lists them)`] : []),
     ...stale_review,
@@ -115,8 +120,8 @@ function statusView({ config, root, live }, deps) {
   ];
   // #43: a stale remote name is said, so possibly incomplete lists are not read as facts; #54: or repaired and said
   return reportRemote(ok(`Open tasks: ${issues.length} · ${Object.entries(counts).map(([k, v]) => `${k}: ${v}`).join(' · ')}${read.error ? ' · PRs: could not be read' : waiting_prs.length ? ` · PRs waiting: ${waiting_prs.length}` : ''}`, {
-    status: silent || read.error ? 'warning' : 'success',
-    artifacts: { ...(read.error ? { prs_unread: read.error } : {}),...(captainLine ? { captain: captainLine, ...(silence ? { captain_last_active: silence.at } : {}) } : {}), counts, working, blocked, ...(stale_review.length ? { stale_review } : {}), waiting_prs, past_gates },
+    status: silent || read.error || !mergedRead ? 'warning' : 'success',
+    artifacts: { ...(read.error ? { prs_unread: read.error } : {}),...(captainLine ? { captain: captainLine, ...(silence ? { captain_last_active: silence.at } : {}) } : {}), counts, working, blocked, ...(stale_review.length ? { stale_review } : {}), waiting_prs, ...(mergedRead ? { past_gates } : {}) },
     next_actions,
   }), remoteCheck(root, deps));
 }
