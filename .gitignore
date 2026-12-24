@@ -1,1 +1,21 @@
+# crew: local files
+.crew/
+.mcp.json
+.claude/skills/
+.claude/agents/analyst.md
+.claude/agents/builder.md
+.claude/agents/implementer.md
+.claude/agents/integrator.md
+.claude/agents/planner.md
+.claude/agents/reviewer.md
+.claude/agents/scout.md
+
+# secrets
+.env
+.env.*
+!.env.example
+
 node_modules/
+__pycache__/
+.venv/
+dist/
