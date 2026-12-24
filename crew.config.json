@@ -12,8 +12,8 @@
   },
   "check": [
     {
-      "name": "test",
-      "run": "corepack enable && pnpm install --frozen-lockfile && pnpm test"
+      "name": "web-test",
+      "run": "npm --prefix web test"
     }
   ],
   "lease_minutes": 45,
