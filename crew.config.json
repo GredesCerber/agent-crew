@@ -12,6 +12,10 @@
   },
   "check": [
     {
+      "name": "test",
+      "run": "npm test"
+    },
+    {
       "name": "web-test",
       "run": "npm --prefix web test"
     }
