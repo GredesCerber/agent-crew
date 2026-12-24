@@ -5,6 +5,10 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+## [0.28.2] — 2026-12-24
+
+**Before you upgrade a project that has a `package-lock.json` in the root:** run `npm ci` there once. CI now does the same, so `check` turns red when the lockfile does not match `package.json`; `npm install` and a commit of the lockfile fix it. A root that needs private npm packages turns red too: this job gets no secrets. Then run `crew upgrade --apply` (it opens a PR with the new workflows) and `crew adapters build` for the local host files.
+
 ### Changed
 - CI also installs npm dependencies in the root of the project, not only in `web/` and `api/`. A project with a `package.json` in the root had a red `check` on every PR although `crew check` was green locally. With a pnpm, yarn or bun lockfile in the root crew installs nothing there and says so, and `web/` and `api/` are installed on their own; as a workspace of an npm root they come with it. Arrives with `crew upgrade --apply`; a root lockfile that no longer matches its `package.json` will now turn `check` red (#266).
 
