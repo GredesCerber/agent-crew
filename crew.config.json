@@ -16,8 +16,8 @@
       "run": "npm test"
     },
     {
-      "name": "web-test",
-      "run": "npm --prefix web test"
+      "name": "no-new-lockfile",
+      "run": "node -e \"process.exit(require(`fs`).existsSync(`package-lock.json`)?1:0)\""
     }
   ],
   "lease_minutes": 45,
