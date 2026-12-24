@@ -13,7 +13,7 @@
   "check": [
     {
       "name": "test",
-      "run": "npm test"
+      "run": "corepack enable && pnpm install --frozen-lockfile && pnpm test"
     }
   ],
   "lease_minutes": 45,
