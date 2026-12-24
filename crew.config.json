@@ -17,7 +17,7 @@
     },
     {
       "name": "no-new-lockfile",
-      "run": "node -e \"process.exit(require(`fs`).existsSync(`package-lock.json`)?1:0)\""
+      "run": "test ! -f package-lock.json"
     }
   ],
   "lease_minutes": 45,
