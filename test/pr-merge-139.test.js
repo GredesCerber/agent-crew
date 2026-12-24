@@ -76,6 +76,7 @@ for (const [name, over, code] of [
   ['red checks', { statusCheckRollup: [{ name: 'test', status: 'COMPLETED', conclusion: 'FAILURE' }] }, 'checks_not_green'],
   ['running checks', { statusCheckRollup: [{ name: 'test', status: 'IN_PROGRESS' }] }, 'checks_not_green'],
   ['no checks', { statusCheckRollup: [] }, 'checks_not_green'],
+  ['green, but not all checks were read (#258)', { checksUnread: true }, 'checks_unread'],
   ['not open', { state: 'CLOSED' }, 'pr_not_open'],
   ['a draft', { isDraft: true }, 'pr_draft'],
   ['a conflict', { mergeable: 'CONFLICTING' }, 'conflict'],

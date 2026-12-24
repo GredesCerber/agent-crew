@@ -80,6 +80,15 @@ export default {
       });
     }
     const checks = checksVerdict(view.statusCheckRollup);
+    // #258: over REST the checks come in two reads; with one of them unanswered the rest may look all green
+    if (view.checksUnread && !checks.red.length) {
+      return fail('checks_unread', `Not merged: GitHub did not answer about all the checks of PR #${pr} at ${sha.slice(0, 7)}`, {
+        cause_hint: 'a check that was not read may be red',
+        retry: `crew pr merge ${pr} in a minute`,
+        stop_when: 'it stays so: tell the human, who can see the checks on GitHub',
+        artifacts: { pr, sha, ...checks },
+      });
+    }
     if (!checks.ok) {
       const why = checks.red.length ? `red: ${checks.red.join(', ')}` : checks.pending.length ? `still running: ${checks.pending.join(', ')}` : 'no checks reported';
       return fail('checks_not_green', `Not merged: the checks of PR #${pr} at ${sha.slice(0, 7)} are not all green (${why})`, {

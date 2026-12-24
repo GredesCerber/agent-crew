@@ -2,6 +2,7 @@
 // cloud sessions: their GitHub proxy lets only `gh api` REST calls through). crew keeps calling `gh issue list ...`;
 // exec.js routes the call here, and the answer has the same JSON shape `gh --json` gives (only the fields crew uses).
 // api(method, path, body) → { code, data, stderr } is passed in, so this module has no I/O of its own and tests stub it.
+// api.many(paths), when there, asks several GETs at the same time (#258): → the answers in the same order, or null.
 
 const VALUE_FLAGS = new Set(['--state', '--label', '--limit', '--json', '--search', '--title', '--body', '--body-file', '--assignee',
   '--add-label', '--remove-label', '--add-assignee', '--remove-assignee', '--reason', '--comment', '--head', '--base', '--color',
@@ -58,10 +59,10 @@ export function ghViaRest(args, { api, input } = {}) {
   const p = parseGhArgs(args);
   // -R owner/name (crew adds it for a moved or renamed repo, #43): every path addresses that repo, not the remote's
   const repo = p.flags['-R'] ?? p.flags['--repo'];
-  const scoped = typeof repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repo)
-    ? (method, path, body) => api(method, path.replace('{owner}/{repo}', repo), body)
-    : api;
-  const ctx = new Ctx(scoped);
+  const other = typeof repo === 'string' && /^[\w.-]+\/[\w.-]+$/.test(repo) ? (path) => path.replace('{owner}/{repo}', repo) : null;
+  const scoped = other ? (method, path, body) => api(method, other(path), body) : api;
+  const many = api.many && other ? (paths) => api.many(paths.map(other)) : api.many;
+  const ctx = new Ctx(scoped, many);
   const handler = HANDLERS[`${p.group} ${p.verb}`];
   if (!handler) return null;
   try {
@@ -71,8 +72,35 @@ export function ghViaRest(args, { api, input } = {}) {
   }
 }
 
+/** One page of a list endpoint: the same text for the call and for prefetch, which finds its answer by it. */
+const pageOf = (path, page = 1) => `${path}${path.includes('?') ? '&' : '?'}per_page=100&page=${page}`;
+const PATHS = {
+  pr: (n) => `repos/{owner}/{repo}/pulls/${n}`,
+  commits: (n) => `repos/{owner}/{repo}/pulls/${n}/commits`,
+  comments: (n) => `repos/{owner}/{repo}/issues/${n}/comments`,
+  checkRuns: (sha) => `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`,
+  statuses: (sha) => `repos/{owner}/{repo}/commits/${sha}/statuses?per_page=100`,
+};
+/** Fewer reads than this: one after another is as fast as starting the helper. */
+const PREFETCH_MIN = 3;
+
 class Ctx {
-  constructor(api) { this.api = api; this.cache = new Map(); }
+  constructor(api, many) { this.live = api; this.many = many; this.cache = new Map(); this.ready = new Map(); this.unread = new Set(); }
+  /**
+   * Ask these GETs at the same time (#258). A list of 100 PRs needs up to four more reads for each, and one after
+   * another they took minutes. The answers live as long as this one command. A failed answer is an answer too: asking
+   * again one by one would bring the minutes back, for example after a rate limit. Only when the helper itself failed
+   * does each read go its own way.
+   */
+  prefetch(paths) {
+    const todo = [...new Set(paths)].filter((p) => !this.ready.has(p));
+    if (!this.many || todo.length < PREFETCH_MIN) return;
+    const got = this.many(todo);
+    if (Array.isArray(got) && got.length === todo.length) todo.forEach((p, i) => this.ready.set(p, got[i]));
+  }
+  api(method, path, body) {
+    return method === 'GET' && this.ready.has(path) ? this.ready.get(path) : this.live(method, path, body);
+  }
   call(method, path, body) {
     const r = this.api(method, path, body);
     if (r.code !== 0) throw new Error((r.stderr || `gh api ${method} ${path} failed`).split('\n')[0]);
@@ -86,8 +114,7 @@ class Ctx {
   pages(path, limit = 1000, keep = () => true) {
     const out = [];
     for (let page = 1; out.length < limit && page <= 50; page++) {
-      const sep = path.includes('?') ? '&' : '?';
-      const batch = this.call('GET', `${path}${sep}per_page=100&page=${page}`);
+      const batch = this.call('GET', pageOf(path, page));
       const items = Array.isArray(batch) ? batch : batch?.items ?? [];
       out.push(...items.filter(keep));
       if (items.length < 100) break;
@@ -95,7 +122,7 @@ class Ctx {
     return out.slice(0, limit);
   }
   comments(n) {
-    return this.once(`comments ${n}`, () => this.pages(`repos/{owner}/{repo}/issues/${n}/comments`).map((c) => ({
+    return this.once(`comments ${n}`, () => this.pages(PATHS.comments(n)).map((c) => ({
       body: c.body ?? '', author: { login: c.user?.login ?? null }, authorAssociation: c.author_association ?? null, createdAt: c.created_at,
     })));
   }
@@ -138,6 +165,7 @@ function issueList(p, ctx) {
   const path = `repos/{owner}/{repo}/issues?state=${stateParam(state)}${labels ? `&labels=${encodeURIComponent(labels)}` : ''}`;
   // the issues endpoint returns PRs too: gh issue list does not
   const items = ctx.pages(path, limit, (i) => !i.pull_request);
+  if (fields.includes('comments')) ctx.prefetch(items.map((i) => pageOf(PATHS.comments(i.number))));
   return output(items.map((i) => issueShape(i, fields, ctx)), p.flags);
 }
 
@@ -196,8 +224,9 @@ const issuePin = () => ({ code: 0, stdout: '', stderr: 'pinning needs GitHub Gra
 
 function rollup(ctx, sha) {
   if (!sha) return [];
-  const runs = ctx.tryCall('GET', `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`);
-  const statuses = ctx.tryCall('GET', `repos/{owner}/{repo}/commits/${sha}/statuses?per_page=100`);
+  const runs = ctx.tryCall('GET', PATHS.checkRuns(sha));
+  const statuses = ctx.tryCall('GET', PATHS.statuses(sha));
+  if (runs.code !== 0 || statuses.code !== 0 || !Array.isArray(runs.data?.check_runs) || !Array.isArray(statuses.data)) ctx.unread.add(sha);
   // one row per check name, its latest run (gh pr checks does the same; reruns of a workflow add older runs here)
   const latest = new Map();
   for (const c of runs.data?.check_runs ?? []) {
@@ -218,9 +247,24 @@ function rollup(ctx, sha) {
   return out;
 }
 
+const needs = (fields) => (f) => fields.length === 0 || fields.includes(f);
+const prDetail = (ctx, n) => ctx.once(`pr ${n}`, () => ctx.call('GET', PATHS.pr(n)));
+
+/** Every PR of a list with its fields; what each still needs from GitHub is asked at the same time. */
+function prShapes(prs, fields, ctx) {
+  const need = needs(fields);
+  ctx.prefetch(prs.flatMap((pr) => [
+    ...((need('mergeable') || need('mergedBy')) && !ctx.cache.has(`pr ${pr.number}`) ? [PATHS.pr(pr.number)] : []),
+    ...(need('comments') ? [pageOf(PATHS.comments(pr.number))] : []),
+    ...(need('statusCheckRollup') && pr.head?.sha ? [PATHS.checkRuns(pr.head.sha), PATHS.statuses(pr.head.sha)] : []),
+    ...(need('commits') ? [pageOf(PATHS.commits(pr.number))] : []),
+  ]));
+  return prs.map((pr) => prShape(pr, fields, ctx));
+}
+
 function prShape(pr, fields, ctx) {
-  const need = (f) => fields.length === 0 || fields.includes(f);
-  const detail = need('mergeable') || need('mergedBy') ? ctx.once(`pr ${pr.number}`, () => ctx.call('GET', `repos/{owner}/{repo}/pulls/${pr.number}`)) : pr;
+  const need = needs(fields);
+  const detail = need('mergeable') || need('mergedBy') ? prDetail(ctx, pr.number) : pr;
   const all = {
     number: pr.number,
     title: pr.title,
@@ -246,32 +290,36 @@ function prShape(pr, fields, ctx) {
   if (need('comments')) all.comments = ctx.comments(pr.number);
   if (need('statusCheckRollup')) all.statusCheckRollup = rollup(ctx, pr.head?.sha);
   if (need('commits')) {
-    all.commits = ctx.pages(`repos/{owner}/{repo}/pulls/${pr.number}/commits`).map((c) => {
+    all.commits = ctx.pages(PATHS.commits(pr.number)).map((c) => {
       const [headline, ...rest] = String(c.commit?.message ?? '').split('\n');
       return { oid: c.sha, messageHeadline: headline, messageBody: rest.join('\n').trim() };
     });
   }
-  return pick(all, fields);
+  // checksUnread: GitHub did not answer about the checks, so the list is short or empty; crew must not keep it (#258)
+  return { ...pick(all, fields), ...(need('statusCheckRollup') && ctx.unread.has(pr.head?.sha) ? { checksUnread: true } : {}) };
 }
 
 function prList(p, ctx) {
   const fields = fieldsOf(p.flags);
   const limit = Number(p.flags['--limit']) || 30;
   const state = p.flags['--state'] ?? 'open';
-  if (p.flags['--search'] || state === 'merged') {
+  if (p.flags['--search']) {
     const q = [`repo:${ctx.repo().full_name}`, 'is:pr', state === 'merged' ? 'is:merged' : state === 'all' ? '' : `is:${state}`, p.flags['--search'] ?? ''].filter(Boolean).join(' ');
     const found = ctx.pages(`search/issues?q=${encodeURIComponent(q)}`, limit);
-    const prs = found.map((i) => ctx.once(`pr ${i.number}`, () => ctx.call('GET', `repos/{owner}/{repo}/pulls/${i.number}`)));
-    return output(prs.map((pr) => prShape(pr, fields, ctx)), p.flags);
+    ctx.prefetch(found.map((i) => PATHS.pr(i.number)));
+    return output(prShapes(found.map((i) => prDetail(ctx, i.number)), fields, ctx), p.flags);
   }
-  const prs = ctx.pages(`repos/{owner}/{repo}/pulls?state=${stateParam(state)}`, limit);
-  return output(prs.map((pr) => prShape(pr, fields, ctx)), p.flags);
+  // merged is not a state of this list: a merged PR is a closed one with merged_at. A search would answer with numbers
+  // only and take one more request for each PR, which stopped crew status in cloud sessions (#258).
+  const merged = state === 'merged';
+  const prs = ctx.pages(`repos/{owner}/{repo}/pulls?state=${merged ? 'closed' : stateParam(state)}`, limit, merged ? (pr) => !!pr.merged_at : undefined);
+  return output(prShapes(prs, fields, ctx), p.flags);
 }
 
 /** A PR by number, URL or head branch. */
 function findPr(ctx, target) {
   const n = numberOf(target);
-  if (Number.isInteger(n) && /^\d+$|\/pull\/\d+/.test(String(target))) return ctx.call('GET', `repos/{owner}/{repo}/pulls/${n}`);
+  if (Number.isInteger(n) && /^\d+$|\/pull\/\d+/.test(String(target))) return prDetail(ctx, n);
   const owner = ctx.repo().full_name.split('/')[0];
   const list = ctx.call('GET', `repos/{owner}/{repo}/pulls?state=all&head=${encodeURIComponent(`${owner}:${target}`)}&per_page=10`);
   if (!Array.isArray(list)) throw new Error(`invalid pull request list for branch "${target}"`);
@@ -280,7 +328,7 @@ function findPr(ctx, target) {
 }
 
 function prView(p, ctx) {
-  return output(prShape(findPr(ctx, p.target), fieldsOf(p.flags), ctx), p.flags);
+  return output(prShapes([findPr(ctx, p.target)], fieldsOf(p.flags), ctx)[0], p.flags);
 }
 
 function prCreate(p, ctx, input) {
@@ -326,7 +374,9 @@ function prChecks(p, ctx) {
     if (s === 'CANCELLED') return 'cancel';
     return 'pending';
   };
-  const rows = rollup(ctx, pr.head?.sha).map((c) => ({ name: c.name ?? c.context, state: c.conclusion || c.state || c.status, bucket: bucket(c), link: c.detailsUrl ?? c.targetUrl ?? '' }));
+  const checks = rollup(ctx, pr.head?.sha);
+  if (ctx.unread.has(pr.head?.sha)) return fail(`GitHub did not answer about all the checks of PR #${pr.number}`);
+  const rows = checks.map((c) => ({ name: c.name ?? c.context, state: c.conclusion || c.state || c.status, bucket: bucket(c), link: c.detailsUrl ?? c.targetUrl ?? '' }));
   return output(rows.map((r) => pick(r, fieldsOf(p.flags))), p.flags);
 }
 

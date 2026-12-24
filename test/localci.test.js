@@ -15,6 +15,7 @@ const pr = (over = {}) => ({ number: 7, headRefOid: 'h7', baseRefOid: 'b0', isDr
 test('which PRs get a local check: no drafts, no forks, nothing already reported on the head', () => {
   assert.equal(needsLocalCheck(pr()), true);
   assert.equal(needsLocalCheck(pr({ isDraft: true })), false);
+  assert.equal(needsLocalCheck(pr({ checksUnread: true })), false, '#258: GitHub did not answer about the checks');
   assert.equal(needsLocalCheck(pr({ isCrossRepository: true })), false, 'a fork never runs on a team machine');
   assert.equal(needsLocalCheck(pr({ statusCheckRollup: [{ context: 'check', state: 'PENDING' }] })), false, 'running elsewhere');
   assert.equal(needsLocalCheck(pr({ statusCheckRollup: [{ name: 'check', conclusion: 'FAILURE' }] })), false);

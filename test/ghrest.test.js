@@ -102,6 +102,104 @@ const gateRoutes = {
   'GET repos/{owner}/{repo}/commits/abc/statuses': [{ context: 'crew-guard', state: 'success', created_at: reported }],
 };
 
+test('#258: the merged PRs come from the list, 100 per request, not one request each', () => {
+  const closed = Array.from({ length: 230 }, (_, i) => ({ number: 500 - i, title: 't', state: 'closed', head: { sha: 's' }, merged_at: i % 10 === 3 ? null : merged }));
+  const page = (path) => { const n = Number(/[?&]page=(\d+)/.exec(path)[1]); return closed.slice((n - 1) * 100, n * 100); };
+  const { r, calls } = run(['pr', 'list', '--state', 'merged', '--limit', '100', '--json', 'number,mergedAt'], { 'GET repos/{owner}/{repo}/pulls': page });
+  const got = json(r);
+  assert.equal(got.length, 100, 'the limit counts merged PRs');
+  assert.ok(got.every((p) => p.mergedAt === merged), 'a PR closed without a merge is not in the list');
+  assert.deepEqual(got.slice(0, 5).map((p) => p.number), [500, 499, 498, 496, 495], 'newest first');
+  assert.deepEqual(calls.map((c) => c.path.split('?')[0]), ['repos/{owner}/{repo}/pulls', 'repos/{owner}/{repo}/pulls']);
+  assert.match(calls[0].path, /state=closed/);
+
+  const searched = run(['pr', 'list', '--state', 'merged', '--search', 'merged:>=2026-11-01', '--json', 'number'], gateRoutes);
+  assert.deepEqual(json(searched.r), [{ number: 12 }]);
+  assert.ok(searched.calls.some((c) => c.path.startsWith('search/issues')), 'a search stays a search');
+});
+
+/** 40 merged PRs behind an api with many: what was asked one by one and what at the same time. */
+function manyApi({ many, routes = {} } = {}) {
+  const prs = Array.from({ length: 40 }, (_, i) => ({ number: 100 + i, title: 't', state: 'closed', body: '', user: user('a'), head: { sha: `s${100 + i}` }, merged_at: merged }));
+  const f = fakeApi({
+    'GET repos/{owner}/{repo}': REPO,
+    'GET repos/{owner}/{repo}/pulls': prs,
+    ...Object.fromEntries(prs.flatMap((p) => [
+      [`GET repos/{owner}/{repo}/pulls/${p.number}`, { ...p, merged_by: user(`m${p.number}`) }],
+      [`GET repos/{owner}/{repo}/issues/${p.number}/comments`, [{ body: `c${p.number}`, user: user('a') }]],
+      [`GET repos/{owner}/{repo}/commits/s${p.number}/check-runs`, { check_runs: [{ name: 'check', status: 'completed', conclusion: 'success' }] }],
+      [`GET repos/{owner}/{repo}/commits/s${p.number}/statuses`, [{ context: 'crew-guard', state: 'success' }]],
+    ])),
+    ...routes,
+  });
+  const live = [];
+  const batches = [];
+  const api = (method, path, body) => { live.push(`${method} ${path}`); return f.api(method, path, body); };
+  api.many = many ?? ((paths) => { batches.push(paths); return paths.map((p) => f.api('GET', p)); });
+  return { api, live, batches };
+}
+const MERGED = ['pr', 'list', '--state', 'merged', '--limit', '100', '--json', 'number,mergedBy,statusCheckRollup,comments'];
+
+test('#258: what each PR of a list still needs is asked at the same time, not one after another', () => {
+  const g = manyApi();
+  const got = json(ghViaRest(MERGED, { api: g.api }));
+  assert.equal(got.length, 40);
+  assert.deepEqual(g.live.map((c) => c.split('?')[0]), ['GET repos/{owner}/{repo}/pulls'], 'one by one: only the list itself');
+  assert.deepEqual(g.batches.map((b) => b.length), [160], 'details, comments, check runs and statuses of 40 PRs in one batch');
+  assert.deepEqual([got[7].number, got[7].mergedBy.login, got[7].comments[0].body, got[7].statusCheckRollup.map((c) => c.name ?? c.context)], [107, 'm107', 'c107', ['check', 'crew-guard']], 'each answer reaches its own PR');
+  assert.ok(got.every((p) => !('checksUnread' in p)));
+
+  const plain = manyApi();
+  delete plain.api.many;
+  assert.deepEqual(json(ghViaRest(MERGED, { api: plain.api })), got, 'the same answer without many');
+
+  // -R names another repo: the batch asks about that one
+  const other = manyApi();
+  ghViaRest([...MERGED, '-R', 'acme/other'], { api: Object.assign((m, p) => other.api(m, p.replace('acme/other', '{owner}/{repo}')), { many: (paths) => { other.batches.push(paths); return null; } }) });
+  assert.ok(other.batches[0].every((p) => p.startsWith('repos/acme/other/')));
+});
+
+test('#258: comments past the first hundred are still read', () => {
+  const all = Array.from({ length: 130 }, (_, i) => ({ body: `n${i}`, user: user('a') }));
+  const page = (path) => { const n = Number(/[?&]page=(\d+)/.exec(path)[1]); return all.slice((n - 1) * 100, n * 100); };
+  const g = manyApi({ routes: { 'GET repos/{owner}/{repo}/issues/105/comments': page } });
+  const got = json(ghViaRest(MERGED, { api: g.api }));
+  assert.equal(got.find((p) => p.number === 105).comments.length, 130);
+  assert.equal(g.live.length, 2, 'the list and the second page of one PR');
+});
+
+test('#258: a failed answer is not asked again one by one; a failed helper is', () => {
+  const limited = manyApi({ routes: { 'GET repos/{owner}/{repo}/pulls/103': { __error: 'HTTP 403: rate limit exceeded' } } });
+  const r = ghViaRest(MERGED, { api: limited.api });
+  assert.notEqual(r.code, 0);
+  assert.match(r.stderr, /rate limit/);
+  assert.equal(limited.live.length, 1);
+
+  const broken = manyApi({ many: () => null });
+  assert.equal(json(ghViaRest(MERGED, { api: broken.api })).length, 40);
+  assert.equal(broken.live.length, 161, 'each read went its own way');
+});
+
+test('#258: checks GitHub did not answer about are marked, also when only half of them came', () => {
+  const g = manyApi({ routes: { 'GET repos/{owner}/{repo}/commits/s104/check-runs': { __error: 'HTTP 502' } } });
+  const got = json(ghViaRest(MERGED, { api: g.api }));
+  assert.deepEqual(got.filter((p) => p.checksUnread).map((p) => p.number), [104]);
+  assert.deepEqual(got.find((p) => p.number === 104).statusCheckRollup.map((c) => c.context), ['crew-guard']);
+  const listed = ghViaRest(['pr', 'checks', '104', '--json', 'name,bucket'], { api: g.api });
+  assert.notEqual(listed.code, 0, 'gh pr checks does not list only the half that came');
+  // an answer that is not the expected shape is no answer
+  const odd = manyApi({ routes: { 'GET repos/{owner}/{repo}/commits/s104/statuses': () => null } });
+  assert.deepEqual(json(ghViaRest(MERGED, { api: odd.api })).filter((p) => p.checksUnread).map((p) => p.number), [104]);
+});
+
+test('#258: one PR by number is read once', () => {
+  const g = manyApi();
+  const got = json(ghViaRest(['pr', 'view', '107', '--json', 'number,mergedBy,statusCheckRollup,comments'], { api: g.api }));
+  assert.equal(got.mergedBy.login, 'm107');
+  assert.deepEqual(g.live, ['GET repos/{owner}/{repo}/pulls/107']);
+  assert.deepEqual(g.batches.map((b) => b.length), [3]);
+});
+
 test('pr list and view expose closure, check run and status timestamps', () => {
   const fields = ['--json', 'closedAt,statusCheckRollup'];
   const [listed] = json(run(['pr', 'list', '--state', 'closed', ...fields], gateRoutes).r);
