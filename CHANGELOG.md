@@ -6,7 +6,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Changed
-- CI also installs npm dependencies in the root of the project, not only in `web/` and `api/`. A project with a `package.json` in the root had a red `check` on every PR although `crew check` was green locally. With a pnpm, yarn or bun lockfile in the root crew installs nothing there and says so; an npm workspace in `web/` or `api/` comes with the root. Arrives with `crew upgrade --apply`; a root lockfile that no longer matches its `package.json` will now turn `check` red (#266).
+- CI also installs npm dependencies in the root of the project, not only in `web/` and `api/`. A project with a `package.json` in the root had a red `check` on every PR although `crew check` was green locally. With a pnpm, yarn or bun lockfile in the root crew installs nothing there and says so, and `web/` and `api/` are installed on their own; as a workspace of an npm root they come with it. Arrives with `crew upgrade --apply`; a root lockfile that no longer matches its `package.json` will now turn `check` red (#266).
 
 ### Fixed
 - The first PR of a project that adds crew is not red any more because `CREW_HARNESS` is not set yet: `check` runs the newest crew and names `crew github setup --apply`. The jobs that can write still wait for the pinned version; `crew-guard` says why it cannot run (#266).

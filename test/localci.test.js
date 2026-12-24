@@ -26,6 +26,8 @@ test('which PRs get a local check: no drafts, no forks, nothing already reported
   assert.deepEqual(root('package.json', 'pnpm-lock.yaml', 'web/package-lock.json'), ['web: npm ci'], '#266: a pnpm root is left to its check step');
   assert.deepEqual(root('package.json', 'package-lock.json', 'yarn.lock'), [], '#266: a leftover package-lock.json does not make it an npm project');
   assert.deepEqual(root('package.json', 'package-lock.json', 'web/package.json', 'workspaces'), ['.: npm ci'], '#266: a workspace comes with the root');
+  assert.deepEqual(root('package.json', 'yarn.lock', 'web/package.json', 'workspaces'), ['web: npm install'], '#266: not when npm did not install the root');
+  assert.deepEqual(installSteps('/w', (p) => p === join('/w', 'package.json')).map((s) => s.run), ['npm install --no-package-lock --no-audit --no-fund'], '#266: no new lockfile in the checkout');
 });
 
 /** A fake git that records calls and answers the base config. */

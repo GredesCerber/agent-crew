@@ -82,14 +82,18 @@ jobs:
           fi
       # Clean runner: without node_modules the lint/tsc/test steps from crew.config.json fail on every PR.
       # Python dependencies are installed by `uv run` itself (it syncs the api/ environment before running).
-      # A root that uses pnpm, yarn or bun: npm would install something else, so its check step installs them itself.
+      # A root that uses pnpm, yarn or bun: npm would install something else, so its check step installs them itself;
+      # web/ and api/ are then installed on their own, workspace of that root or not.
       - name: Product dependencies (the root, web/, api/)
         run: |
+          root=npm
           for d in . web api; do
             if [ "$d" = . ] && [ -n "$(ls pnpm-lock.yaml yarn.lock bun.lock bun.lockb 2>/dev/null)" ]; then
               echo '::notice::The root has a pnpm, yarn or bun lockfile: crew installs only npm dependencies. If a check needs them, start its command in crew.config.json with the install.'
+              root=other
             elif [ -f "$d/package-lock.json" ]; then npm --prefix "$d" ci --no-audit --no-fund
-            elif [ "$d" != . ] && [ -f "$d/package.json" ] && [ -f package.json ] && npm pkg get name -w "$d" >/dev/null 2>&1; then
+            elif [ "$d" = . ] && [ -f package.json ]; then npm --prefix . install --no-package-lock --no-audit --no-fund # a new lockfile would look like a change of the PR
+            elif [ "$root" = npm ] && [ -f "$d/package.json" ] && [ -f package.json ] && npm pkg get name -w "./$d" >/dev/null 2>&1; then
               echo "$d is a workspace of the root: installed with it"
             elif [ -f "$d/package.json" ]; then npm --prefix "$d" install --no-audit --no-fund
             fi

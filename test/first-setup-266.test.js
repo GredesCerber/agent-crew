@@ -37,7 +37,7 @@ test('CI installs the dependencies of a project in the root, and web/ and api/ a
   const text = script(workflow('crew.yml'), 'Product dependencies');
   const npm = (...files) => bash(text, { files }).out.map((l) => l.replace(' --no-audit --no-fund', ''));
   assert.deepEqual(npm('package.json', 'package-lock.json'), ['npm --prefix . ci']);
-  assert.deepEqual(npm('package.json'), ['npm --prefix . install']);
+  assert.deepEqual(npm('package.json'), ['npm --prefix . install --no-package-lock'], 'a new lockfile would count as a changed file');
   assert.deepEqual(npm('web/package.json', 'web/package-lock.json', 'api/package.json'), ['npm --prefix web ci', 'npm --prefix api install']);
   assert.deepEqual(npm('README.md'), [], 'a Python or Go project');
   assert.deepEqual(npm('package.json', 'package-lock.json', 'web/package.json', 'workspaces'), ['npm --prefix . ci', 'web is a workspace of the root: installed with it']);
@@ -45,6 +45,7 @@ test('CI installs the dependencies of a project in the root, and web/ and api/ a
     const got = npm('package.json', 'package-lock.json', lock, 'web/package-lock.json');
     assert.match(got[0], /^::notice::.*crew\.config\.json/, lock);
     assert.deepEqual(got.slice(1), ['npm --prefix web ci'], lock);
+    assert.deepEqual(npm('package.json', lock, 'web/package.json', 'workspaces').slice(1), ['npm --prefix web install'], `${lock}: nothing came with the root, so web/ is installed on its own`);
   }
 });
 
