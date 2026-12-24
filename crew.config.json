@@ -14,6 +14,14 @@
     {
       "name": "test",
       "run": "npm test"
+    },
+    {
+      "name": "web-test",
+      "run": "npm --prefix web test"
+    },
+    {
+      "name": "api-test",
+      "run": "npm --prefix api test"
     }
   ],
   "lease_minutes": 45,
