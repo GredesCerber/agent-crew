@@ -1,6 +1,6 @@
 # Status
 
-Updated: 2026-12-24, Claude
+Updated: 2026-12-25, Claude
 
 ## Goal
 Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (ROADMAP "Next before 1.0"): every advertised host proven in a full loop ([#184](https://github.com/GredesCerber/agent-crew/issues/184)), a smaller command surface (ADR 0002, [#202](https://github.com/GredesCerber/agent-crew/issues/202)–[#208](https://github.com/GredesCerber/agent-crew/issues/208)) and a passed outside-team rehearsal (`docs/REHEARSAL.md`). No new features before 1.0 (see Decisions).
@@ -10,7 +10,7 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 - Draft PR [#106](https://github.com/GredesCerber/agent-crew/pull/106) for [#104](https://github.com/GredesCerber/agent-crew/issues/104): the Claude Code cloud-session report. Its three findings are already fixed (#108, #126, #127); the text still calls them open.
 
 ## Done recently
-- 2026-12-24 0.28.2 prepared ([#271](https://github.com/GredesCerber/agent-crew/issues/271)): #258 and #266 below. After the merge: tag `v0.28.2`, then the maintainer approves the staged npm package. A project already on 0.28.1 gets two changed files from `crew upgrade --apply`: `crew.yml` and `crew-guard.yml`.
+- 2026-12-24 0.28.2 released (npm `latest`, [GitHub Release](https://github.com/GredesCerber/agent-crew/releases/tag/v0.28.2)): #258 and #266 below. PR [#272](https://github.com/GredesCerber/agent-crew/pull/272). A project already on 0.28.1 gets two changed files from `crew upgrade --apply`: `crew.yml` and `crew-guard.yml`.
 - 2026-12-24 [#266](https://github.com/GredesCerber/agent-crew/issues/266), in 0.28.2: a team that adds crew to an existing repository no longer stalls on its first PR. CI installs npm dependencies in the root too and runs without `CREW_HARNESS` (`check` only); the missing `area:*` label and a missing sign-in are named. PR [#267](https://github.com/GredesCerber/agent-crew/pull/267). The new `crew.yml` was run on GitHub from a trial PR (npm, npm workspaces, pnpm and yarn roots). Not run live: `crew-guard`, `sweep` and `promote` under their real events with the new files, and any job with `CREW_HARNESS` set.
 - 2026-12-24 [#258](https://github.com/GredesCerber/agent-crew/issues/258), in 0.28.2: over REST crew reads at the same time and keeps merged PRs in `.crew/`. In a real cloud session `crew status` took 17 s, then 6 s (it was over 2 minutes, and a tool call is cut after 60 s). `crew pr merge` refuses when some checks were not read. PR [#265](https://github.com/GredesCerber/agent-crew/pull/265).
 - 2026-12-24 0.28.1 released (npm `latest`, [GitHub Release](https://github.com/GredesCerber/agent-crew/releases/tag/v0.28.1)): #256, #259 and #178 below. PR [#262](https://github.com/GredesCerber/agent-crew/pull/262). A project already on 0.28.0 gets one changed file from `crew upgrade --apply`: `.github/workflows/crew.yml`.
@@ -53,8 +53,7 @@ Reach 1.0: crew usable by a team that did not build it. 1.0 needs three things (
 2. Upgrade [matstat-lab](https://github.com/GredesCerber/matstat-lab), the only other project with the crew workflows (public, pinned to 0.22.0, its scheduled workflow is switched off by hand), from its own session: `crew upgrade --apply`, then `crew adapters build`.
 3. [#203](https://github.com/GredesCerber/agent-crew/issues/203): the 30-day usage recount, not before 2027-01-10; #204–#208 wait for it.
 4. Find the outside team and schedule the rehearsal from `docs/REHEARSAL.md`.
-5. Finish the 0.28.2 release: tag, approval on npm, then check `npm view @gredescerber/agent-crew dist-tags`.
-6. The maintainer decides draft PR #106.
+5. The maintainer decides draft PR #106.
 
 ## Known gaps (left on purpose, no issue yet)
 - `crew inbox`, `crew idea` and `crew merge-ready` do not name a missing GitHub sign-in; `crew inbox` answers "To answer: 0".
