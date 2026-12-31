@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { needsLocalCheck, installSteps, checkPr, localChecks } from '../src/core/localci.js';
+import { needsLocalCheck, installSteps, checkPr, localChecks, isOwnStatus } from '../src/core/localci.js';
 import { planSetup, mergeProtection, ACTIONS_APP_ID } from '../src/commands/github.js';
 import { defaultSteps } from '../src/commands/tick.js';
 
@@ -62,6 +62,26 @@ test('one PR: pending, a throwaway worktree with the base crew.config.json, crew
   assert.equal(lost.state, 'error');
   const thrown = checkPr(pr(), '/repo', { git: fakeGit([]), tmp: () => mkdtempSync(join(tmpdir(), 'crew-lci-')), exists: () => false, post: () => {}, check: () => { throw new Error('not a crew project'); } });
   assert.equal(thrown.state, 'failure', 'a crash of crew check is a red check, not a silent pass');
+});
+
+test('#284: every text checkPr posts is known as its own', () => {
+  const texts = (over = {}, base = pr()) => {
+    const posted = [];
+    checkPr(base, '/repo', { git: fakeGit([]), tmp: () => mkdtempSync(join(tmpdir(), 'crew-lci-')), exists: () => false, post: (sha, state, text) => posted.push(text), check: () => ({ status: 'success', summary: 'ok' }), ...over });
+    return posted;
+  };
+  const all = [
+    ...texts(),
+    ...texts({ git: fakeGit([], { fetch: 1 }) }),
+    ...texts({}, pr({ baseRefOid: null })),
+    ...texts({ exists: (p) => p.endsWith(join('web', 'package.json')), sh: () => ({ code: 1 }) }),
+    ...texts({ check: () => ({ status: 'error', summary: 'Failed: test' }) }),
+    ...texts({ check: () => ({ status: 'success', summary: 'x', artifacts: { outcome: 'not_verified' } }) }),
+    ...texts({ sh: () => { throw new Error('boom'); }, exists: () => true }),
+  ];
+  assert.ok(all.length >= 14 && all.some((t) => t.startsWith('dependencies: ')), all.join(' | '));
+  for (const description of all) assert.equal(isOwnStatus({ context: 'check', description }), true, description);
+  assert.equal(isOwnStatus({ context: 'check', description: 'dependencies: outdated' }), false);
 });
 
 test('all open PRs: only the ones that need it; tick adds the step only when asked or while Actions are down', async () => {

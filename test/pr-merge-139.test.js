@@ -83,6 +83,50 @@ test('#284: a check that has not finished is pending, also next to an older gree
   }
 });
 
+const OWN = 'crew check: Failed: test';
+const local = (state, description, startedAt = '2026-12-13T09:00:00Z') => ({ context: 'check', state, startedAt, description });
+const actions = (conclusion, startedAt, workflowName = 'crew') => ({ name: 'check', workflowName, status: 'COMPLETED', conclusion, startedAt });
+
+test("#284: a later green check of the crew workflow replaces the check status crew tick posted, nothing else does", () => {
+  const later = actions('SUCCESS', '2026-12-13T10:00:00Z');
+  for (const s of [local('FAILURE', OWN), local('PENDING', 'crew tick: running crew check on a team machine'), local('FAILURE', 'dependencies: web: npm ci --no-audit --no-fund failed')]) {
+    assert.deepEqual(checksVerdict([s, later]), { ok: true, green: ['check'], red: [], pending: [] }, s.description);
+  }
+  const red = (...rollup) => checksVerdict(rollup).red;
+  assert.deepEqual(red(local('FAILURE', 'Build failed'), later), ['status / check'], "someone else's status");
+  assert.deepEqual(red(local('FAILURE', undefined), later), ['status / check'], 'a status without its text');
+  assert.deepEqual(red({ ...local('FAILURE', OWN), context: 'ci' }, later), ['ci'], 'another context');
+  assert.deepEqual(red(local('FAILURE', OWN), actions('SUCCESS', '2026-12-13T08:00:00Z')), ['status / check'], 'an older run');
+  assert.deepEqual(red(local('FAILURE', OWN), actions('SUCCESS', '2026-12-13T10:00:00Z', 'docs')), ['status / check'], 'a job of another workflow');
+  assert.deepEqual(red(local('FAILURE', OWN), actions('SKIPPED', '2026-12-13T10:00:00Z')), ['status / check'], 'a skipped job checked nothing');
+  assert.deepEqual(red(local('SUCCESS', 'crew check: ok'), actions('FAILURE', '2026-12-13T10:00:00Z')), ['crew / check'], 'a red run stays red');
+});
+
+test("#284: gh pr view leaves out the text of a status, so crew pr merge asks for it; without a newer run the message says what clears it", async () => {
+  const { description: _text, ...stuck } = local('PENDING', '');
+  const statuses = { code: 0, stdout: JSON.stringify([{ context: 'check', state: 'pending', description: 'crew tick: running crew check on a team machine' }]) };
+  const merge = async (rollup, api = statuses) => {
+    const w = world({ pr: prView({ statusCheckRollup: rollup }) });
+    const { gh } = w.deps;
+    const asked = [];
+    w.deps.gh = (args) => (args[0] === 'api' ? (asked.push(args[1]), api) : gh(args));
+    return { r: await prMerge.run({ pr: 7 }, w.deps), asked, w };
+  };
+  const cleared = await merge([...green, stuck, actions('SUCCESS', '2026-12-13T10:00:00Z')]);
+  assert.equal(cleared.r.status, 'success', cleared.r.summary);
+  assert.deepEqual(cleared.asked, [`repos/{owner}/{repo}/commits/${SHA}/statuses?per_page=100`]);
+  assert.deepEqual((await merge(green)).asked, [], 'nothing to ask when all is green');
+
+  const alone = await merge([...green, stuck]);
+  assert.equal(alone.r.error.code, 'checks_not_green');
+  assert.match(alone.r.error.cause_hint, /crew tick/);
+  assert.match(alone.r.error.retry, /push a commit/);
+  assert.equal(alone.w.mergeCall(), undefined);
+
+  const unread = await merge([...green, stuck, actions('SUCCESS', '2026-12-13T10:00:00Z')], { code: 1, stderr: 'HTTP 502' });
+  assert.equal(unread.r.error.code, 'checks_not_green', 'the text was not read: the status counts');
+});
+
 test('happy path: merges the head it checked, marks done, closes, cleans, pulls', async () => {
   const w = world();
   const r = await prMerge.run({ pr: 7 }, w.deps);

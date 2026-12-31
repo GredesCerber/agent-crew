@@ -268,6 +268,9 @@ test('#284: pr view names the workflow of same-named checks, asked only when a n
   assert.equal(json(unnamed.r).checksUnread, true, 'the workflows were not read: neither are the checks, so crew pr merge stops');
   assert.deepEqual(verdict(unnamed).red, [], 'and a result that may be an old one is not shown as red');
   assert.equal(asked(run(VIEW, routes([check('build', 1, 'success', 10), check('lint', 1, 'success', 10)], workflows))), 0, 'no shared name, no extra request');
+  const own = { 'GET repos/{owner}/{repo}/commits/abc/statuses': [{ context: 'check', state: 'failure', description: 'crew check: Failed: test', created_at: '2026-11-26T09:00:00Z' }] };
+  const crew = { 'GET repos/{owner}/{repo}/actions/runs': { workflow_runs: [{ check_suite_id: 1, name: 'crew' }] } };
+  assert.equal(verdict(run(VIEW, routes([check('check', 1, 'success', 10)], { ...own, ...crew }))).ok, true, 'a check run beside a status of its name gets its workflow too');
   assert.equal(asked(run(['pr', 'list', '--json', 'number,statusCheckRollup'], routes(runs, workflows))), 0, 'a list stays as quick as before (#258)');
 });
 

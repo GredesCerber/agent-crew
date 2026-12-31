@@ -8,6 +8,7 @@ import { gh, git } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
 import { linkedIssue, taskOfBranch } from '../core/guard.js';
 import { labelValue } from '../core/issues.js';
+import { CHECK_CONTEXT, CHECK_WORKFLOW, isOwnStatus } from '../core/localci.js';
 import taskCommands, { mainRepoRoot } from './task.js';
 
 const GREEN = new Set(['SUCCESS', 'SKIPPED', 'NEUTRAL']);
@@ -19,14 +20,35 @@ const firstLine = (r) => String(r?.stderr || r?.stdout || '').trim().split('\n')
 const timeOf = (s) => Math.max(Date.parse(s ?? '') || 0, 0);
 
 /**
+ * crew tick checks a PR while GitHub Actions are down and posts the result as a commit status (localci.js). Nothing
+ * updates that status later, so a green `check` of the crew workflow that started after it takes its place.
+ */
+const replacedByActions = (c, rollup) => {
+  const at = isOwnStatus(c) ? timeOf(c.startedAt) || timeOf(c.createdAt) : 0;
+  return at > 0 && rollup.some((x) => x.name === CHECK_CONTEXT && x.workflowName === CHECK_WORKFLOW
+    && String(x.conclusion).toUpperCase() === 'SUCCESS' && timeOf(x.startedAt) > at);
+};
+
+/** gh pr view does not give the text of a commit status: read it for `check`, which only its text shows to be crew's own. */
+function withCheckText(rollup, sha, sh) {
+  if (!rollup.some((c) => c.context === CHECK_CONTEXT && c.description === undefined)) return rollup;
+  const r = sh(['api', `repos/{owner}/{repo}/commits/${sha}/statuses?per_page=100`]);
+  let list = null;
+  try { list = r.code === 0 ? JSON.parse(r.stdout) : null; } catch { /* not read: the status counts as it is */ }
+  const newest = Array.isArray(list) ? list.find((s) => s.context === CHECK_CONTEXT) : null; // GitHub lists the newest first
+  return newest ? rollup.map((c) => (c.context === CHECK_CONTEXT ? { ...c, description: newest.description ?? '' } : c)) : rollup;
+}
+
+/**
  * Checks of one commit (pure): the latest entry per check, since a rerun leaves the old result beside the new one.
  * A check is a name within its workflow: two workflows may both have a job "build", and each has to pass (#284). A
- * commit status is a check of its own too. The latest is the one that started last; one that has not finished comes
- * after any that has. -> { ok, green, red, pending }. No checks at all is not ok: nothing was verified.
+ * commit status is a check of its own too, except one of crew tick that Actions have replaced. The latest is the one
+ * that started last; one that has not finished comes after any that has. -> { ok, green, red, pending }. No checks at all is not ok: nothing was verified.
  */
 export function checksVerdict(rollup = []) {
   const latest = new Map();
   for (const c of rollup ?? []) {
+    if (replacedByActions(c, rollup)) continue;
     const name = c.name ?? c.context ?? '?';
     const workflow = c.workflowName || (c.name == null ? 'status' : '');
     const running = c.status != null && String(c.status).toUpperCase() !== 'COMPLETED';
@@ -88,7 +110,9 @@ export default {
         retry: `look at the new commits (gh pr view ${pr} --json commits), then crew pr merge ${pr} --expected-head ${sha.slice(0, 7)}`,
       });
     }
-    const checks = checksVerdict(view.statusCheckRollup);
+    let rollup = view.statusCheckRollup ?? [];
+    let checks = checksVerdict(rollup);
+    if (!checks.ok) checks = checksVerdict(rollup = withCheckText(rollup, sha, sh));
     // #258: over REST the checks come in two reads; with one of them unanswered the rest may look all green
     if (view.checksUnread && !checks.red.length) {
       return fail('checks_unread', `Not merged: GitHub did not answer about all the checks of PR #${pr} at ${sha.slice(0, 7)}`, {
@@ -100,9 +124,10 @@ export default {
     }
     if (!checks.ok) {
       const why = checks.red.length ? `red: ${checks.red.join(', ')}` : checks.pending.length ? `still running: ${checks.pending.join(', ')}` : 'no checks reported';
+      const own = rollup.find((c) => isOwnStatus(c) && !GREEN.has(String(c.state).toUpperCase()) && !replacedByActions(c, rollup));
       return fail('checks_not_green', `Not merged: the checks of PR #${pr} at ${sha.slice(0, 7)} are not all green (${why})`, {
-        cause_hint: 'crew merges only a commit every reported check passed on',
-        retry: checks.red.length ? `crew pr logs ${pr}` : checks.pending.length ? `gh pr checks ${pr} --watch, then crew pr merge ${pr}` : `gh pr checks ${pr}`,
+        cause_hint: `crew merges only a commit every reported check passed on${own ? '; the status "check" comes from crew tick on a team machine, and nothing updates it once that run has ended' : ''}`,
+        retry: own ? `push a commit: its checks start anew; when they are green, crew pr merge ${pr}` : checks.red.length ? `crew pr logs ${pr}` : checks.pending.length ? `gh pr checks ${pr} --watch, then crew pr merge ${pr}` : `gh pr checks ${pr}`,
         stop_when: 'the repository has no CI at all: merge by hand with gh pr merge, knowing nothing was checked',
         artifacts: { pr, sha, ...checks },
       });
