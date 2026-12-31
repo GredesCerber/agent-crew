@@ -60,7 +60,8 @@ and `crew-guard`, each review runs `crew-guard`, each push to `main` runs `check
 Do it on a new branch, because in a folder that is not empty `crew init` needs `--force` and writes its template
 files over files with the same name (`AGENTS.md`, `.github/workflows/crew*.yml`, `.claude/settings.json` and others)
 and names the ones it replaced. Commit your work first, so that git has the old text. Your `README.md` is kept; it only
-gets one "New on the team?" line. Your `.gitignore` keeps its entries and gets the ones of crew that it lacks.
+gets one "New on the team?" line. Your `.gitignore` keeps its entries and gets the ones of crew that it lacks;
+the result names an entry that was left out because your own lines decide about that path.
 
 ```bash
 git switch -c try-crew
