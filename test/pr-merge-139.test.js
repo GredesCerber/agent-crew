@@ -83,6 +83,37 @@ test('#284: a check that has not finished is pending, also next to an older gree
   }
 });
 
+test('two runs of one check at the same time both have to pass; a rerun starts after the old one ended', () => {
+  const at = (t) => `2026-12-13T10:${t}Z`;
+  const run = (conclusion, from, to, over = {}) => ({ name: 'check', workflowName: 'crew', status: 'COMPLETED', conclusion, startedAt: at(from), completedAt: at(to), ...over });
+  const red = { ok: false, green: [], red: ['check'], pending: [] };
+  const ok = { ok: true, green: ['check'], red: [], pending: [] };
+  const cases = [
+    ['the red one started first and ended last', [run('FAILURE', '00:00', '10:00'), run('SUCCESS', '00:03', '05:00')], red],
+    ['the red one started first and ended first', [run('FAILURE', '00:00', '02:00'), run('SUCCESS', '00:03', '05:00')], red],
+    ['the red one started last', [run('SUCCESS', '00:00', '05:00'), run('FAILURE', '00:03', '02:00')], red],
+    ['started in the same second', [run('FAILURE', '00:00', '02:00'), run('SUCCESS', '00:00', '05:00')], red],
+    ['both green', [run('SUCCESS', '00:00', '10:00'), run('SUCCESS', '00:03', '05:00')], ok],
+    ['a rerun after the red one ended', [run('FAILURE', '00:00', '02:00'), run('SUCCESS', '02:10', '05:00')], ok],
+    ['a run that starts the second the old one ends', [run('CANCELLED', '00:00', '02:00'), run('SUCCESS', '02:00', '05:00')], ok],
+    ['two at the same time, then a rerun of the red one', [run('FAILURE', '00:00', '02:00'), run('SUCCESS', '00:03', '01:00'), run('SUCCESS', '03:00', '05:00')], ok],
+    ['a red one without times', [run('FAILURE', '00:00', '02:00', { startedAt: null, completedAt: null }), run('SUCCESS', '03:00', '05:00')], red],
+    ['a later run that was skipped', [run('FAILURE', '00:00', '02:00'), run('SKIPPED', '03:00', '03:00')], red],
+    ['only skipped', [run('SKIPPED', '00:00', '00:00')], ok],
+    // GitHub starts the next run of a concurrency group first and then notes the end of the one it cancels
+    ['cancelled by a run that started before it ended', [run('CANCELLED', '52:39', '52:40'), run('SUCCESS', '52:39', '52:42')], ok],
+    ['the same, a second apart', [run('CANCELLED', '52:38', '52:40'), run('SUCCESS', '52:39', '52:42')], ok],
+    ['the same, and that run is red', [run('CANCELLED', '52:39', '52:40'), run('FAILURE', '52:39', '52:42')], red],
+    ['the same, and that run has not finished', [run('CANCELLED', '52:39', '52:40'), run('', '52:39', '52:42', { status: 'IN_PROGRESS' })], { ok: false, green: [], red: [], pending: ['check'] }],
+    ['cancelled one after another', [run('CANCELLED', '52:30', '52:35'), run('CANCELLED', '52:34', '52:40'), run('SUCCESS', '52:39', '52:42')], ok],
+    ['the newest one was cancelled', [run('SUCCESS', '52:30', '52:40'), run('CANCELLED', '52:39', '52:42')], red],
+    ['both cancelled, in the same second', [run('CANCELLED', '52:39', '52:40'), run('CANCELLED', '52:39', '52:42')], red],
+    ['cancelled, and the next one was skipped', [run('CANCELLED', '52:39', '52:40'), run('SKIPPED', '52:40', '52:40')], red],
+    ['a cancelled one without times', [run('CANCELLED', '52:39', '52:40', { startedAt: null, completedAt: null }), run('SUCCESS', '52:39', '52:42')], red],
+  ];
+  for (const [name, rollup, want] of cases) for (const order of [rollup, [...rollup].reverse()]) assert.deepEqual(checksVerdict(order), want, name);
+});
+
 const OWN = 'crew check: Failed: test';
 const local = (state, description, startedAt = '2026-12-13T09:00:00Z') => ({ context: 'check', state, startedAt, description });
 const actions = (conclusion, startedAt, workflowName = 'crew') => ({ name: 'check', workflowName, status: 'COMPLETED', conclusion, startedAt });
@@ -104,7 +135,7 @@ test("#284: a later green check of the crew workflow replaces the check status c
 
 test("#284: gh pr view leaves out the text of a status, so crew pr merge asks for it; without a newer run the message says what clears it", async () => {
   const { description: _text, ...stuck } = local('PENDING', '');
-  const statuses = { code: 0, stdout: JSON.stringify([{ context: 'check', state: 'pending', description: 'crew tick: running crew check on a team machine' }]) };
+  const statuses = { code: 0, stdout: JSON.stringify({ statuses: [{ context: 'check', state: 'pending', description: 'crew tick: running crew check on a team machine' }] }) };
   const merge = async (rollup, api = statuses) => {
     const w = world({ pr: prView({ statusCheckRollup: rollup }) });
     const { gh } = w.deps;
@@ -114,7 +145,7 @@ test("#284: gh pr view leaves out the text of a status, so crew pr merge asks fo
   };
   const cleared = await merge([...green, stuck, actions('SUCCESS', '2026-12-13T10:00:00Z')]);
   assert.equal(cleared.r.status, 'success', cleared.r.summary);
-  assert.deepEqual(cleared.asked, [`repos/{owner}/{repo}/commits/${SHA}/statuses?per_page=100`]);
+  assert.deepEqual(cleared.asked, [`repos/{owner}/{repo}/commits/${SHA}/status?per_page=100`], 'the latest status of each context');
   assert.deepEqual((await merge(green)).asked, [], 'nothing to ask when all is green');
 
   const alone = await merge([...green, stuck]);

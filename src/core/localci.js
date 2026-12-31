@@ -7,6 +7,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ghJson, run, runShell } from './exec.js';
+import { isRunning, newestOf } from './check-times.js';
 
 export const CHECK_CONTEXT = 'check';
 /** The name of crew.yml: its job `check` is the run this one stands in for. */
@@ -14,27 +15,6 @@ export const CHECK_WORKFLOW = 'crew';
 
 /** Is this commit status one that checkPr posted? Told by its text: whatever checkPr says has to match here. */
 export const isOwnStatus = (s) => s?.context === CHECK_CONTEXT && /^(crew (tick|check)\b|dependencies: (\.|web|api): npm )/.test(s.description ?? '');
-
-/** A time as a number, 0 when there is none: gh prints a missing time as 0001-01-01T00:00:00Z. */
-export const timeOf = (s) => Math.max(Date.parse(s ?? '') || 0, 0);
-
-/** Has this check run not finished yet? A commit status has no `status` field: its state says it. */
-export const isRunning = (c) => c.status != null && String(c.status).toUpperCase() !== 'COMPLETED';
-
-/** When a check started, to tell a current result from an older one; one still running comes after any that has ended. */
-export const startOf = (c) => (isRunning(c) ? Infinity : timeOf(c.startedAt) || timeOf(c.createdAt) || timeOf(c.completedAt));
-
-/** When a check ended. A commit status has only the time it was posted, and crew tick posts it at the end of its run. */
-const endOf = (c) => (isRunning(c) ? Infinity : timeOf(c.completedAt) || startOf(c));
-
-/**
- * The newest entries: the one that started last and the one that ended last. Mostly that is one entry; two that ran at
- * the same time both count, so neither hides what the other found. All of them when their times do not tell them apart.
- */
-export function newestOf(entries) {
-  const last = (at) => { const max = Math.max(...entries.map(at)); return entries.filter((c) => at(c) === max); };
-  return [...new Set([...last(startOf), ...last(endOf)])];
-}
 
 /**
  * Did GitHub fail this check run without running a step of its job? That is what it does while Actions are blocked by

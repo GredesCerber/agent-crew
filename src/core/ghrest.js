@@ -4,6 +4,8 @@
 // api(method, path, body) → { code, data, stderr } is passed in, so this module has no I/O of its own and tests stub it.
 // api.many(paths), when there, asks several GETs at the same time (#258): → the answers in the same order, or null.
 
+import { newestOf } from './check-times.js';
+
 const VALUE_FLAGS = new Set(['--state', '--label', '--limit', '--json', '--search', '--title', '--body', '--body-file', '--assignee',
   '--add-label', '--remove-label', '--add-assignee', '--remove-assignee', '--reason', '--comment', '--head', '--base', '--color',
   '--description', '-q', '--jq', '--match-head-commit', '-R', '--repo']);
@@ -80,7 +82,8 @@ const PATHS = {
   comments: (n) => `repos/{owner}/{repo}/issues/${n}/comments`,
   checkRuns: (sha) => `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`,
   workflowRuns: (sha) => `repos/{owner}/{repo}/actions/runs?head_sha=${sha}&per_page=100`,
-  statuses: (sha) => `repos/{owner}/{repo}/commits/${sha}/statuses?per_page=100`,
+  // the latest status of each context: crew-guard posts again on every sweep, so the plain list grows long
+  statuses: (sha) => `repos/{owner}/{repo}/commits/${sha}/status?per_page=100`,
 };
 /** Fewer reads than this: one after another is as fast as starting the helper. */
 const PREFETCH_MIN = 3;
@@ -223,52 +226,73 @@ const issuePin = () => ({ code: 0, stdout: '', stderr: 'pinning needs GitHub Gra
 
 /* ---------- pull requests ---------- */
 
+const CHECK_PASSED = new Set(['success', 'neutral', 'skipped']);
+/** The two checks a merge waits for (prChecks in queue.js). */
+const GATES = new Set(['check', 'crew-guard']);
+
+/** data[key] of every page (up to 1000 items) of an answer about a commit; ctx.unread when GitHub did not give it all. */
+function allOf(ctx, sha, path, key) {
+  const out = [];
+  for (let page = 1; page <= 10; page++) {
+    const r = ctx.tryCall('GET', page === 1 ? path : `${path}&page=${page}`);
+    const items = r.code === 0 ? r.data?.[key] : null;
+    if (!Array.isArray(items)) break;
+    out.push(...items);
+    if (out.length >= (r.data.total_count ?? 0)) return out;
+    if (!items.length) break;
+  }
+  ctx.unread.add(sha);
+  return out;
+}
+
+/** The check runs and the latest commit statuses of one commit, as far as GitHub gave them (ctx.unread: not all). */
+const checksOf = (ctx, sha) => ctx.once(`checks ${sha}`, () => ({
+  runs: allOf(ctx, sha, PATHS.checkRuns(sha), 'check_runs'),
+  statuses: allOf(ctx, sha, PATHS.statuses(sha), 'statuses'),
+}));
+
+const suiteOf = (c) => c.check_suite?.id;
+/**
+ * The runs whose workflow has to be asked: their name occurs in several check suites, or as a commit status too.
+ * workflows 'gates' (the list of open PRs): only for the two checks a merge waits for, and only when a run or a status
+ * of the name did not pass, as nothing else could be hidden; one more request per PR would bring the minutes of #258 back.
+ */
+function sharedRuns({ runs, statuses }, workflows) {
+  if (!workflows) return [];
+  const matters = (name) => workflows !== 'gates' || (GATES.has(name) && (runs.some((x) => x.name === name && x.conclusion && !CHECK_PASSED.has(x.conclusion))
+    || statuses.some((s) => s.context === name && s.state !== 'success')));
+  return runs.filter((c) => suiteOf(c) != null && matters(c.name) && (statuses.some((s) => s.context === c.name) || runs.some((x) => x.name === c.name && suiteOf(x) !== suiteOf(c))));
+}
+
 /**
  * Check runs do not say which workflow they belong to, and two workflows may both have a job "build" (#284). For the
- * names that occur in several check suites, or as a commit status too, it is asked: → the runs of these names, each with
- * its workflowName; a suite GitHub gives no workflow for stands for itself, so that its result is never taken for an
- * older one of another suite. With no answer an old red run cannot be told from a current one: the checks of this
- * commit count as not read.
+ * runs of sharedRuns it is asked: → these runs, each with its workflowName; a suite GitHub gives no workflow for stands
+ * for itself, so that its result is never taken for an older one of another suite. With no answer an old red run
+ * cannot be told from a current one: the checks of this commit count as not read.
  */
-function sharedNames(ctx, sha, runs, statuses) {
-  const suiteOf = (c) => c.check_suite?.id;
-  const shared = runs.filter((c) => suiteOf(c) != null && (statuses.some((s) => s.context === c.name) || runs.some((x) => x.name === c.name && suiteOf(x) !== suiteOf(c))));
+function sharedNames(ctx, sha, shared) {
   if (!shared.length) return new Map();
-  const r = ctx.tryCall('GET', PATHS.workflowRuns(sha));
-  const list = r.code === 0 ? r.data?.workflow_runs : null;
-  if (!Array.isArray(list)) { ctx.unread.add(sha); return new Map(); }
+  const list = allOf(ctx, sha, PATHS.workflowRuns(sha), 'workflow_runs');
+  if (ctx.unread.has(sha)) return new Map();
   const names = new Map(list.map((w) => [w.check_suite_id, w.name]));
   return new Map(shared.map((c) => [c, names.get(suiteOf(c)) || `check suite ${suiteOf(c)}`]));
 }
 
-/** workflows: also tell apart same-named checks of different workflows (one more request, only when there are any). */
+/** workflows: which same-named checks of different workflows to tell apart (sharedRuns): true for all, 'gates' or false. */
 function rollup(ctx, sha, { workflows = false } = {}) {
   if (!sha) return [];
-  const runs = ctx.tryCall('GET', PATHS.checkRuns(sha));
-  const statuses = ctx.tryCall('GET', PATHS.statuses(sha));
-  if (runs.code !== 0 || statuses.code !== 0 || !Array.isArray(runs.data?.check_runs) || !Array.isArray(statuses.data)) ctx.unread.add(sha);
-  const all = runs.data?.check_runs ?? [];
-  const shared = workflows ? sharedNames(ctx, sha, all, Array.isArray(statuses.data) ? statuses.data : []) : new Map();
-  // one row per check name, its latest run (gh pr checks does the same; reruns of a workflow add older runs here)
-  const latest = new Map();
-  for (const c of all) {
-    if (shared.has(c)) continue;
-    const t = Date.parse(c.started_at ?? c.completed_at ?? '') || 0;
-    const had = latest.get(c.name);
-    if (!had || t > had.t) latest.set(c.name, { t, c });
-  }
-  const rows = [...[...latest.values()].map(({ c }) => c), ...shared.keys()];
-  const out = rows.map((c) => ({
+  const checks = checksOf(ctx, sha);
+  const shared = sharedNames(ctx, sha, sharedRuns(checks, workflows));
+  const row = (c) => ({
     name: c.name, ...(shared.has(c) ? { workflowName: shared.get(c) } : {}), status: up(c.status), conclusion: up(c.conclusion) ?? '', detailsUrl: c.details_url ?? c.html_url,
     startedAt: c.started_at ?? null, completedAt: c.completed_at ?? null,
-  }));
-  const seen = new Set();
-  for (const s of Array.isArray(statuses.data) ? statuses.data : []) {
-    if (seen.has(s.context)) continue; // newest first: the latest state of each context
-    seen.add(s.context);
-    out.push({ context: s.context, state: up(s.state), description: s.description ?? '', targetUrl: s.target_url ?? null, createdAt: s.created_at ?? null });
-  }
-  return out;
+  });
+  // one row per check name, its latest run (gh pr checks does the same; reruns of a workflow add older runs here);
+  // runs that overlapped each keep theirs, and one that waits for a runner has no start time but is the latest
+  const byName = new Map();
+  for (const c of checks.runs) if (!shared.has(c)) byName.set(c.name, [...(byName.get(c.name) ?? []), row(c)]);
+  const out = [...[...byName.values()].flatMap(newestOf), ...[...shared.keys()].map(row)];
+  return [...out, ...checks.statuses.map((s) => ({ context: s.context, state: up(s.state), description: s.description ?? '', targetUrl: s.target_url ?? null, createdAt: s.created_at ?? null }))];
 }
 
 const needs = (fields) => (f) => fields.length === 0 || fields.includes(f);
@@ -283,6 +307,9 @@ function prShapes(prs, fields, ctx, opts = {}) {
     ...(need('statusCheckRollup') && pr.head?.sha ? [PATHS.checkRuns(pr.head.sha), PATHS.statuses(pr.head.sha)] : []),
     ...(need('commits') ? [pageOf(PATHS.commits(pr.number))] : []),
   ]));
+  if (need('statusCheckRollup') && opts.workflows) {
+    ctx.prefetch(prs.map((pr) => pr.head?.sha).filter((sha) => sha && sharedRuns(checksOf(ctx, sha), opts.workflows).length).map(PATHS.workflowRuns));
+  }
   return prs.map((pr) => prShape(pr, fields, ctx, opts));
 }
 
@@ -330,17 +357,19 @@ function prList(p, ctx) {
   const fields = fieldsOf(p.flags);
   const limit = Number(p.flags['--limit']) || 30;
   const state = p.flags['--state'] ?? 'open';
+  // crew merge-ready decides by the open PRs
+  const opts = { workflows: state === 'open' ? 'gates' : false };
   if (p.flags['--search']) {
     const q = [`repo:${ctx.repo().full_name}`, 'is:pr', state === 'merged' ? 'is:merged' : state === 'all' ? '' : `is:${state}`, p.flags['--search'] ?? ''].filter(Boolean).join(' ');
     const found = ctx.pages(`search/issues?q=${encodeURIComponent(q)}`, limit);
     ctx.prefetch(found.map((i) => PATHS.pr(i.number)));
-    return output(prShapes(found.map((i) => prDetail(ctx, i.number)), fields, ctx), p.flags);
+    return output(prShapes(found.map((i) => prDetail(ctx, i.number)), fields, ctx, opts), p.flags);
   }
   // merged is not a state of this list: a merged PR is a closed one with merged_at. A search would answer with numbers
   // only and take one more request for each PR, which stopped crew status in cloud sessions (#258).
   const merged = state === 'merged';
   const prs = ctx.pages(`repos/{owner}/{repo}/pulls?state=${merged ? 'closed' : stateParam(state)}`, limit, merged ? (pr) => !!pr.merged_at : undefined);
-  return output(prShapes(prs, fields, ctx), p.flags);
+  return output(prShapes(prs, fields, ctx, opts), p.flags);
 }
 
 /** A PR by number, URL or head branch. */
@@ -355,7 +384,7 @@ function findPr(ctx, target) {
 }
 
 function prView(p, ctx) {
-  // crew pr merge decides by this answer; for a list the extra request per PR would bring the minutes of #258 back
+  // crew pr merge decides by this answer, and by every check in it
   return output(prShapes([findPr(ctx, p.target)], fieldsOf(p.flags), ctx, { workflows: true })[0], p.flags);
 }
 

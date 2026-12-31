@@ -5,7 +5,8 @@ import { authorAgent, linkedIssue, reviewPolicy, needsHumanMerge, reviewState, r
 import { labelValue, tierAllows } from './issues.js';
 import { isOtherVendor, mayBeAuthor } from './reviewer.js';
 import { sameAgent } from './session.js';
-import { CHECK_WORKFLOW, newestOf } from './localci.js';
+import { CHECK_WORKFLOW } from './localci.js';
+import { newestOf } from './check-times.js';
 import { gh as ghReal } from './exec.js';
 
 /** What the queue needs of each open PR: body (author agent), comments (reviews), checks, commits (who wrote code). */
@@ -58,9 +59,11 @@ export const unlabeledText = (x) => (x?.risk_unlabeled ? ` [risk label missing, 
 /**
  * PR check summary from statusCheckRollup: { check, guard } -> 'success' | 'failure' | 'pending' | null.
  * A check can report several times on one commit: the newest result counts (newestOf), so an older green one does not
- * hide a later failure where main is not protected (#287). A skipped, neutral or cancelled one is no result: it
- * neither hides a result nor stands for one. The status crew tick posts stands for the crew workflow's
- * `check`, so it takes the place of a job GitHub never started (#286). A `check` job of another workflow counts too.
+ * hide a later failure where main is not protected (#287); of runs that overlapped each has to pass. A skipped, neutral
+ * or cancelled one is no result: it neither hides a result nor stands for one. The status crew tick posts stands for the
+ * crew workflow's `check`, so it takes the place of a job GitHub never started (#286). A `check` job of another workflow
+ * counts too.
+ * checksUnread: GitHub did not answer about all the checks, so a green one may not be the whole result: pending.
  */
 export function prChecks(pr) {
   const seen = { check: new Map(), guard: new Map() };
@@ -77,7 +80,7 @@ export function prChecks(pr) {
     const result = (c) => String(c.conclusion || c.state || '').toUpperCase();
     const ran = (cs) => cs.filter((c) => !['SKIPPED', 'NEUTRAL', 'CANCELLED', 'STALE'].includes(result(c)));
     const xs = [...bySource.values()].flatMap((cs) => newestOf(ran(cs))).map(result);
-    if (xs.length && xs.every((s) => s === 'SUCCESS')) return 'success';
+    if (xs.length && xs.every((s) => s === 'SUCCESS')) return pr.checksUnread ? 'pending' : 'success';
     if (xs.some((s) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED'].includes(s))) return 'failure';
     return 'pending';
   };
