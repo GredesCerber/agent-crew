@@ -18,6 +18,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 - `crew task cleanup` sees new files that were never added to git also when `status.showUntrackedFiles` is `no`; before, they were deleted with the folder (#287).
 - `crew check` skips a step such as `npm --prefix web run test --if-present` when `package.json` has no such script, and says so. Before, the step counted as passed. A project where no other step runs on the changed code now gets `not_verified` until it has the script (#287).
 - `crew eval` no longer scores a run the host cut short (usage limit, sign-in or API error) as a failed task: it is left out of the metrics, counted in `host_errors`, and the report is a warning. After a usage limit the agent is not launched again (#277).
+- `crew pr merge` and the queue tell a rerun of a check from two runs at the same time (for example of a push and of its pull request): a rerun, which starts after the old run has ended, replaces it; of runs that overlapped each has to pass. In `crew pr merge` a later run that was skipped no longer replaces a result.
+- In a cloud session `crew merge-ready` and the queue wait for a check that is queued again, count `check` jobs of two workflows separately, and do not call a commit green while GitHub did not answer about some of its checks. `crew pr merge` already did so.
+- `crew init --force` keeps every line of an existing `.gitignore` and adds only the entries of crew it lacks, above them, so that the project's own `!exceptions` keep their effect. A folder entry that would undo such an exception is left out. The result names the files that now hold crew's text.
 
 ## [0.28.2] — 2026-12-24
 
