@@ -82,7 +82,8 @@ const PATHS = {
   comments: (n) => `repos/{owner}/{repo}/issues/${n}/comments`,
   checkRuns: (sha) => `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`,
   workflowRuns: (sha) => `repos/{owner}/{repo}/actions/runs?head_sha=${sha}&per_page=100`,
-  statuses: (sha) => `repos/{owner}/{repo}/commits/${sha}/statuses?per_page=100`,
+  // the latest status of each context: crew-guard posts again on every sweep, so the plain list grows long
+  statuses: (sha) => `repos/{owner}/{repo}/commits/${sha}/status?per_page=100`,
 };
 /** Fewer reads than this: one after another is as fast as starting the helper. */
 const PREFETCH_MIN = 3;
@@ -229,25 +230,37 @@ const CHECK_PASSED = new Set(['success', 'neutral', 'skipped']);
 /** The two checks a merge waits for (prChecks in queue.js). */
 const GATES = new Set(['check', 'crew-guard']);
 
-/** The check runs and commit statuses of one commit, each a list or [] when GitHub did not answer (ctx.unread then). */
-function checksOf(ctx, sha) {
-  return ctx.once(`checks ${sha}`, () => {
-    const got = [ctx.tryCall('GET', PATHS.checkRuns(sha)), ctx.tryCall('GET', PATHS.statuses(sha))];
-    const [runs, statuses] = [got[0].data?.check_runs, got[1].data].map((x) => (Array.isArray(x) ? x : null));
-    if (got.some((r) => r.code !== 0) || !runs || !statuses) ctx.unread.add(sha);
-    return { runs: runs ?? [], statuses: statuses ?? [] };
-  });
+/** data[key] of every page (up to 1000 items) of an answer about a commit; ctx.unread when GitHub did not give it all. */
+function allOf(ctx, sha, path, key) {
+  const out = [];
+  for (let page = 1; page <= 10; page++) {
+    const r = ctx.tryCall('GET', page === 1 ? path : `${path}&page=${page}`);
+    const items = r.code === 0 ? r.data?.[key] : null;
+    if (!Array.isArray(items)) break;
+    out.push(...items);
+    if (out.length >= (r.data.total_count ?? 0)) return out;
+    if (!items.length) break;
+  }
+  ctx.unread.add(sha);
+  return out;
 }
+
+/** The check runs and the latest commit statuses of one commit, as far as GitHub gave them (ctx.unread: not all). */
+const checksOf = (ctx, sha) => ctx.once(`checks ${sha}`, () => ({
+  runs: allOf(ctx, sha, PATHS.checkRuns(sha), 'check_runs'),
+  statuses: allOf(ctx, sha, PATHS.statuses(sha), 'statuses'),
+}));
 
 const suiteOf = (c) => c.check_suite?.id;
 /**
  * The runs whose workflow has to be asked: their name occurs in several check suites, or as a commit status too.
- * workflows 'gates' (the list of open PRs): only for the two checks a merge waits for, and only when a run of the name
- * did not pass, as nothing else could be hidden; one more request per PR would bring the minutes of #258 back.
+ * workflows 'gates' (the list of open PRs): only for the two checks a merge waits for, and only when a run or a status
+ * of the name did not pass, as nothing else could be hidden; one more request per PR would bring the minutes of #258 back.
  */
 function sharedRuns({ runs, statuses }, workflows) {
   if (!workflows) return [];
-  const matters = (name) => workflows !== 'gates' || (GATES.has(name) && runs.some((x) => x.name === name && x.conclusion && !CHECK_PASSED.has(x.conclusion)));
+  const matters = (name) => workflows !== 'gates' || (GATES.has(name) && (runs.some((x) => x.name === name && x.conclusion && !CHECK_PASSED.has(x.conclusion))
+    || statuses.some((s) => s.context === name && s.state !== 'success')));
   return runs.filter((c) => suiteOf(c) != null && matters(c.name) && (statuses.some((s) => s.context === c.name) || runs.some((x) => x.name === c.name && suiteOf(x) !== suiteOf(c))));
 }
 
@@ -259,9 +272,8 @@ function sharedRuns({ runs, statuses }, workflows) {
  */
 function sharedNames(ctx, sha, shared) {
   if (!shared.length) return new Map();
-  const r = ctx.tryCall('GET', PATHS.workflowRuns(sha));
-  const list = r.code === 0 ? r.data?.workflow_runs : null;
-  if (!Array.isArray(list)) { ctx.unread.add(sha); return new Map(); }
+  const list = allOf(ctx, sha, PATHS.workflowRuns(sha), 'workflow_runs');
+  if (ctx.unread.has(sha)) return new Map();
   const names = new Map(list.map((w) => [w.check_suite_id, w.name]));
   return new Map(shared.map((c) => [c, names.get(suiteOf(c)) || `check suite ${suiteOf(c)}`]));
 }
@@ -280,13 +292,7 @@ function rollup(ctx, sha, { workflows = false } = {}) {
   const byName = new Map();
   for (const c of checks.runs) if (!shared.has(c)) byName.set(c.name, [...(byName.get(c.name) ?? []), row(c)]);
   const out = [...[...byName.values()].flatMap(newestOf), ...[...shared.keys()].map(row)];
-  const seen = new Set();
-  for (const s of checks.statuses) {
-    if (seen.has(s.context)) continue; // newest first: the latest state of each context
-    seen.add(s.context);
-    out.push({ context: s.context, state: up(s.state), description: s.description ?? '', targetUrl: s.target_url ?? null, createdAt: s.created_at ?? null });
-  }
-  return out;
+  return [...out, ...checks.statuses.map((s) => ({ context: s.context, state: up(s.state), description: s.description ?? '', targetUrl: s.target_url ?? null, createdAt: s.created_at ?? null }))];
 }
 
 const needs = (fields) => (f) => fields.length === 0 || fields.includes(f);

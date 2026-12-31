@@ -9,15 +9,26 @@ import { pastGates } from '../src/core/flow.js';
 import { checksVerdict } from '../src/commands/pr-merge.js';
 import mergeReadyCmd from '../src/commands/merge-ready.js';
 
+/** 100 per page, as GitHub answers; a list under a key comes with the count of all. */
+function page(path, data) {
+  const n = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? 1);
+  const cut = (list) => list.slice((n - 1) * 100, n * 100);
+  const key = ['check_runs', 'statuses'].find((k) => Array.isArray(data?.[k]));
+  return key ? { total_count: data[key].length, ...data, [key]: cut(data[key]) } : /\/statuses\?/.test(path) && Array.isArray(data) ? cut(data) : data;
+}
 /** A fake GitHub REST API: routes by "METHOD path" (query string stripped), records every call. */
 function fakeApi(routes) {
   const calls = [];
   const api = (method, path, body) => {
     calls.push({ method, path, body });
     const key = `${method} ${path.split('?')[0]}`;
-    const hit = routes[key];
+    // the combined status of a commit is the latest of each context; made here from its list of statuses, newest first
+    const latest = (list) => (Array.isArray(list) ? { statuses: list.filter((s, i) => list.findIndex((x) => x.context === s.context) === i) } : list);
+    const combined = key.endsWith('/status');
+    const hit = routes[combined ? `${key}es` : key];
     if (hit === undefined) return { code: 1, data: null, stderr: `HTTP 404: Not Found (${key})` };
-    const r = typeof hit === 'function' ? hit(path, body) : hit;
+    const got = typeof hit === 'function' ? hit(path, body) : hit;
+    const r = page(path, combined ? latest(got) : got);
     return r && r.__error ? { code: 1, data: null, stderr: r.__error } : { code: 0, data: r, stderr: '' };
   };
   return { api, calls };
@@ -286,6 +297,13 @@ test('merge-ready over REST waits for a check that is queued again and for each 
   assert.deepEqual(ready(checkRun(1, 'failure', 10, 11), checkRun(2, 'success', 12, 13)), [[12], [12]], 'a rerun');
 });
 
+test('pr view over REST: a later run that was skipped does not take the place of a red one', () => {
+  const pr = { 'GET repos/{owner}/{repo}/pulls/12': { number: 12, state: 'open', head: { sha: 'abc' } }, 'GET repos/{owner}/{repo}/commits/abc/statuses': [] };
+  const red = (...runs) => checksVerdict(json(run(['pr', 'view', '12', '--json', 'statusCheckRollup'], { ...pr, ...checkRuns(...runs) }).r).statusCheckRollup).red;
+  for (const later of ['skipped', 'neutral']) assert.deepEqual(red(checkRun(1, 'failure', 10, 11), checkRun(1, later, 12, 13)), ['check'], later);
+  assert.deepEqual(red(checkRun(1, 'failure', 10, 11), checkRun(1, 'success', 12, 13)), []);
+});
+
 test('merge-ready over REST tells a check of another workflow from a rerun, and asks only when one of them did not pass', () => {
   const workflows = (...names) => ({ 'GET repos/{owner}/{repo}/actions/runs': { workflow_runs: names.map((name, i) => ({ check_suite_id: i + 1, name })) } });
   const runs = checkRuns(checkRun(1, 'failure', 10, 11), checkRun(2, 'success', 12, 13));
@@ -297,6 +315,35 @@ test('merge-ready over REST tells a check of another workflow from a rerun, and 
   const one = checkRuns(checkRun(1, 'failure', 10, 11));
   assert.deepEqual(mergeReady({ ...workflows('api'), ...one, ...status }), { ready: [], asked: 1 });
   assert.deepEqual(mergeReady({ ...workflows('crew'), ...one, ...status }), { ready: [12], asked: 1 });
+  // and the other way round: a status that is not green, then a green run
+  for (const state of ['failure', 'pending']) {
+    const before = { 'GET repos/{owner}/{repo}/commits/abc/statuses': [['check', state], ['crew-guard', 'success']].map(([context, s]) => ({ context, state: s, created_at: '2026-11-26T09:00:00Z' })) };
+    const green = checkRuns(checkRun(1, 'success', 10, 11));
+    assert.deepEqual(mergeReady({ ...workflows('api'), ...green, ...before }), { ready: [], asked: 1 }, state);
+    assert.deepEqual(mergeReady({ ...workflows('crew'), ...green, ...before }), { ready: [12], asked: 1 }, state);
+  }
+});
+
+test('every check of a commit is read over REST, also when there are more than one page of results', () => {
+  const routes = (check_runs, statuses = []) => ({
+    'GET repos/{owner}/{repo}/pulls/12': { number: 12, state: 'open', head: { sha: 'abc' } },
+    'GET repos/{owner}/{repo}/commits/abc/check-runs': typeof check_runs === 'function' ? check_runs : { check_runs },
+    'GET repos/{owner}/{repo}/commits/abc/statuses': statuses,
+  });
+  const view = (...args) => json(run(['pr', 'view', '12', '--json', 'statusCheckRollup'], routes(...args)).r);
+  const verdict = (...args) => checksVerdict(view(...args).statusCheckRollup);
+  const row = (name, conclusion = 'success') => ({ name, check_suite: { id: 1 }, status: 'completed', conclusion, started_at: started, completed_at: completed });
+  const many = (n) => Array.from({ length: n }, (_, i) => row(`job ${i}`));
+
+  // crew-guard posts its status again on every sweep, so an older one of another context moves off the first page
+  const guard = Array.from({ length: 150 }, () => ({ context: 'crew-guard', state: 'success', created_at: reported }));
+  assert.deepEqual(verdict([row('test')], [...guard, { context: 'deploy', state: 'failure', created_at: started }]).red, ['deploy']);
+  assert.deepEqual(verdict([...many(230), row('last', 'failure')]).red, ['last']);
+  assert.equal(view(many(230)).checksUnread, undefined);
+  const short = (path) => ({ total_count: 130, check_runs: /[?&]page=/.test(path.replace('per_page', '')) ? [] : many(100) });
+  assert.equal(view(short).checksUnread, true, 'GitHub has more than it gave');
+  const failed = (path) => (/&page=2/.test(path) ? { __error: 'HTTP 502' } : { total_count: 130, check_runs: many(100) });
+  assert.equal(view(failed).checksUnread, true, 'the second page was not read');
 });
 
 test('merge-ready over REST waits when GitHub did not answer about some of the checks', () => {

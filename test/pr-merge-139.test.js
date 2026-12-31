@@ -135,7 +135,7 @@ test("#284: a later green check of the crew workflow replaces the check status c
 
 test("#284: gh pr view leaves out the text of a status, so crew pr merge asks for it; without a newer run the message says what clears it", async () => {
   const { description: _text, ...stuck } = local('PENDING', '');
-  const statuses = { code: 0, stdout: JSON.stringify([{ context: 'check', state: 'pending', description: 'crew tick: running crew check on a team machine' }]) };
+  const statuses = { code: 0, stdout: JSON.stringify({ statuses: [{ context: 'check', state: 'pending', description: 'crew tick: running crew check on a team machine' }] }) };
   const merge = async (rollup, api = statuses) => {
     const w = world({ pr: prView({ statusCheckRollup: rollup }) });
     const { gh } = w.deps;
@@ -145,7 +145,7 @@ test("#284: gh pr view leaves out the text of a status, so crew pr merge asks fo
   };
   const cleared = await merge([...green, stuck, actions('SUCCESS', '2026-12-13T10:00:00Z')]);
   assert.equal(cleared.r.status, 'success', cleared.r.summary);
-  assert.deepEqual(cleared.asked, [`repos/{owner}/{repo}/commits/${SHA}/statuses?per_page=100`]);
+  assert.deepEqual(cleared.asked, [`repos/{owner}/{repo}/commits/${SHA}/status?per_page=100`], 'the latest status of each context');
   assert.deepEqual((await merge(green)).asked, [], 'nothing to ask when all is green');
 
   const alone = await merge([...green, stuck]);

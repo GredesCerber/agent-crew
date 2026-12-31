@@ -30,10 +30,10 @@ const replacedByActions = (c, rollup) => {
 /** gh pr view does not give the text of a commit status: read it for `check`, which only its text shows to be crew's own. */
 function withCheckText(rollup, sha, sh) {
   if (!rollup.some((c) => c.context === CHECK_CONTEXT && c.description === undefined)) return rollup;
-  const r = sh(['api', `repos/{owner}/{repo}/commits/${sha}/statuses?per_page=100`]);
+  const r = sh(['api', `repos/{owner}/{repo}/commits/${sha}/status?per_page=100`]);
   let list = null;
-  try { list = r.code === 0 ? JSON.parse(r.stdout) : null; } catch { /* not read: the status counts as it is */ }
-  const newest = Array.isArray(list) ? list.find((s) => s.context === CHECK_CONTEXT) : null; // GitHub lists the newest first
+  try { list = r.code === 0 ? JSON.parse(r.stdout).statuses : null; } catch { /* not read: the status counts as it is */ }
+  const newest = Array.isArray(list) ? list.find((s) => s.context === CHECK_CONTEXT) : null; // the latest of each context
   return newest ? rollup.map((c) => (c.context === CHECK_CONTEXT ? { ...c, description: newest.description ?? '' } : c)) : rollup;
 }
 
