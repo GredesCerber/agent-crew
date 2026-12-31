@@ -194,7 +194,8 @@ export default {
       return { kind: 'usage_limit', message, resetsAt: limit?.resetsAt ?? null };
     }
     // 403 is often one model the account may not use: it must not stop the other models of this host
-    if (status === 401 || result.api_error === 'no_credential') return { kind: 'auth', message };
+    // an expired sign-in comes without a status
+    if (status === 401 || result.api_error === 'no_credential' || (status == null && /^failed to authenticate/i.test(message))) return { kind: 'auth', message };
     if (status === 400 || status === 413) return null;
     return { kind: 'api', message };
   },

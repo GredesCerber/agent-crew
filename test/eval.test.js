@@ -261,6 +261,10 @@ test('hostError: limit, sign-in and API errors are told apart from a failed task
   assert.equal(codex.hostError({ code: 1, stdout: full, stderr: "Error: you've hit your usage limit" }), null);
   assert.equal(of({ api_error_status: null, result: "You've hit your session limit" }), 'usage_limit');
   assert.equal(of({ api_error_status: 403, result: 'no access to the model' }), 'api');
+  // texts Claude Code printed in real sessions
+  assert.equal(of({ api_error_status: 429, result: "You've hit your 5-hour limit · resets 9:30pm" }), 'usage_limit');
+  assert.equal(of({ api_error_status: null, result: 'Failed to authenticate: this login reached its time limit and cannot be renewed.' }), 'auth');
+  assert.equal(of({ api_error_status: 403, result: 'Failed to authenticate. API Error: 403' }), 'api');
 });
 
 test('runEval: a usage limit is not a task failure and stops that agent; a sign-in error stops the whole host', () => {
