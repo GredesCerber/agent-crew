@@ -100,6 +100,16 @@ test('two runs of one check at the same time both have to pass; a rerun starts a
     ['a red one without times', [run('FAILURE', '00:00', '02:00', { startedAt: null, completedAt: null }), run('SUCCESS', '03:00', '05:00')], red],
     ['a later run that was skipped', [run('FAILURE', '00:00', '02:00'), run('SKIPPED', '03:00', '03:00')], red],
     ['only skipped', [run('SKIPPED', '00:00', '00:00')], ok],
+    // GitHub starts the next run of a concurrency group first and then notes the end of the one it cancels
+    ['cancelled by a run that started before it ended', [run('CANCELLED', '52:39', '52:40'), run('SUCCESS', '52:39', '52:42')], ok],
+    ['the same, a second apart', [run('CANCELLED', '52:38', '52:40'), run('SUCCESS', '52:39', '52:42')], ok],
+    ['the same, and that run is red', [run('CANCELLED', '52:39', '52:40'), run('FAILURE', '52:39', '52:42')], red],
+    ['the same, and that run has not finished', [run('CANCELLED', '52:39', '52:40'), run('', '52:39', '52:42', { status: 'IN_PROGRESS' })], { ok: false, green: [], red: [], pending: ['check'] }],
+    ['cancelled one after another', [run('CANCELLED', '52:30', '52:35'), run('CANCELLED', '52:34', '52:40'), run('SUCCESS', '52:39', '52:42')], ok],
+    ['the newest one was cancelled', [run('SUCCESS', '52:30', '52:40'), run('CANCELLED', '52:39', '52:42')], red],
+    ['both cancelled, in the same second', [run('CANCELLED', '52:39', '52:40'), run('CANCELLED', '52:39', '52:42')], red],
+    ['cancelled, and the next one was skipped', [run('CANCELLED', '52:39', '52:40'), run('SKIPPED', '52:40', '52:40')], red],
+    ['a cancelled one without times', [run('CANCELLED', '52:39', '52:40', { startedAt: null, completedAt: null }), run('SUCCESS', '52:39', '52:42')], red],
   ];
   for (const [name, rollup, want] of cases) for (const order of [rollup, [...rollup].reverse()]) assert.deepEqual(checksVerdict(order), want, name);
 });

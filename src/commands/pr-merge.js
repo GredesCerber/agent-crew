@@ -41,7 +41,7 @@ function withCheckText(rollup, sha, sh) {
  * Checks of one commit (pure): the current result of each check, since a rerun leaves the old one beside the new one.
  * A check is a name within its workflow: two workflows may both have a job "build", and each has to pass (#284). A
  * commit status is a check of its own too, except one of crew tick that Actions have replaced. Two runs of a check
- * that overlapped are no rerun (newestOf): both have to pass. A skipped or neutral run replaces no result.
+ * that overlapped are no rerun (newestOf): both have to pass.
  * -> { ok, green, red, pending }. No checks at all is not ok: nothing was verified.
  */
 export function checksVerdict(rollup = []) {
@@ -59,8 +59,7 @@ export function checksVerdict(rollup = []) {
   const colour = (c) => (isRunning(c) ? 'pending' : GREEN.has(result(c)) ? 'green' : RED.has(result(c)) ? 'red' : 'pending');
   const out = { green: [], red: [], pending: [] };
   for (const { name, workflow, runs } of checks) {
-    const ran = runs.filter((c) => !['SKIPPED', 'NEUTRAL'].includes(result(c)));
-    const colours = newestOf(ran.length ? ran : runs).map(colour);
+    const colours = newestOf(runs).map(colour);
     const shared = workflow && checks.filter((x) => x.name === name).length > 1;
     out[['red', 'pending'].find((x) => colours.includes(x)) ?? 'green'].push(shared ? `${workflow} / ${name}` : name);
   }

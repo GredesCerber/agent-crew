@@ -13,11 +13,25 @@ export const startOf = (c) => (isRunning(c) ? Infinity : timeOf(c.startedAt) || 
 /** When a check ended. A commit status has only the time it was posted, and crew tick posts it at the end of its run. */
 const endOf = (c) => (isRunning(c) ? Infinity : timeOf(c.completedAt) || startOf(c) || Infinity);
 
+const isOneOf = (...results) => (c) => !isRunning(c) && results.includes(String(c.conclusion || c.state || '').toUpperCase());
+const isSkipped = isOneOf('SKIPPED', 'NEUTRAL');
+const isStopped = isOneOf('CANCELLED', 'STALE');
+
 /**
- * The entries that still count: all but those another one replaced. An entry replaces another by starting after that
- * one ended, as a rerun does (GitHub reruns only what has ended). Entries that ran at the same time all count, so none
- * hides what another found; so does every entry whose times do not tell.
+ * Does x take the place of c? By starting after c ended, as a rerun does (GitHub reruns only what has ended). A stopped
+ * run found nothing, so any run that started no earlier takes its place: GitHub cancels a run of a `concurrency` group
+ * once the next one has started, and notes the end up to a second after that start. Of two stopped ones only the later.
+ */
+const replaces = (x, c) => (startOf(x) > startOf(c) && startOf(x) >= endOf(c))
+  || (isStopped(c) && startOf(c) > 0 && (isStopped(x) ? startOf(x) > startOf(c) : startOf(x) >= startOf(c)));
+
+/**
+ * The entries of one check that still count: all but those another one replaced. Entries that ran at the same time all
+ * count, so none hides what another found; so does every entry whose times do not tell. A skipped or neutral one counts
+ * only when there is nothing else.
  */
 export function newestOf(entries) {
-  return entries.filter((c) => !entries.some((x) => startOf(x) > startOf(c) && startOf(x) >= endOf(c)));
+  const ran = entries.filter((c) => !isSkipped(c));
+  const all = ran.length ? ran : entries;
+  return all.filter((c) => !all.some((x) => replaces(x, c)));
 }
