@@ -8,7 +8,8 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { outcomeOf, isNonCode, checkLine } from '../src/commands/check.js';
+import { outcomeOf, isNonCode, checkLine, changedFiles } from '../src/commands/check.js';
+import { spikeFiles } from '../src/commands/discover.js';
 import { checkPr } from '../src/core/localci.js';
 
 const CREW = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'crew.js');
@@ -81,6 +82,21 @@ test('only docs changed since the base -> not_applicable: success, submittable, 
   assert.equal(lastCheck(dir).green, true);
 });
 
+test('#285: file names outside ASCII are read as they are: a document is a document, code is named', () => {
+  const { dir, base } = fixture();
+  commit(dir, 'docs/заметки.md', '# заметки\n');
+  writeFileSync(join(dir, 'docs', 'план работ.md'), 'not committed yet\n');
+  assert.deepEqual(changedFiles(dir, base).sort(), ['docs/заметки.md', 'docs/план работ.md']);
+  assert.deepEqual(spikeFiles(fixture({ 'spikes/проба.js': '' }).dir), ['spikes/проба.js']);
+  const docs = crew(['check'], dir, { CREW_BASE_SHA: base });
+  assert.equal(docs.code, 0, JSON.stringify(docs.out));
+  assert.equal(docs.out.artifacts.outcome, 'not_applicable');
+  commit(dir, 'src/проба.js', 'export {};\n');
+  const code = crew(['check'], dir, { CREW_BASE_SHA: base });
+  assert.equal(code.out.error.code, 'not_verified');
+  assert.match(code.out.error.cause_hint, /src\/проба\.js/);
+});
+
 test('nothing changed since the base (a push to main) -> not_applicable', () => {
   const { dir, base } = fixture();
   const r = crew(['check'], dir, { CREW_BASE_SHA: base });
@@ -110,6 +126,20 @@ test('a required tool is missing on this machine -> deferred to CI (warning, sub
   assert.equal(lastCheck(dir).green, true, 'a member without the tool can still hand in; CI runs the step');
   const ci = crew(['check'], dir, { CREW_BASE_SHA: base, CI: 'true' });
   assert.equal(ci.code, 1);
+});
+
+test('#287: a commit made while the steps run is not the one the receipt names', () => {
+  const makes = "const { execFileSync } = require('node:child_process'); const g = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a]); g('add', '-A'); g('commit', '-q', '--allow-empty', '-m', 'meanwhile');";
+  const { dir, base } = fixture({ 'step.cjs': makes }, [{ name: 'test', run: 'node step.cjs' }]);
+  const clean = crew(['check'], dir);
+  assert.equal(clean.out.status, 'success', JSON.stringify(clean.out));
+  assert.notEqual(g(dir, 'rev-parse', 'HEAD').stdout.trim(), base, 'the step committed');
+  assert.deepEqual([clean.out.artifacts.sha, lastCheck(dir).sha, lastCheck(dir).dirty], [base, base, false]);
+  // the same with work that was not committed when the check started: the clean tree at the end does not describe it
+  writeFileSync(join(dir, 'app.js'), 'export {};\n');
+  crew(['check'], dir);
+  assert.equal(g(dir, 'status', '--porcelain').stdout, '');
+  assert.equal(lastCheck(dir).dirty, true);
 });
 
 test('R3: crew pr open refuses a check that verified nothing, also from a last-check.json written by an older crew', () => {

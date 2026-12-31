@@ -362,6 +362,15 @@ export function graphqlBlocked(cmd, args = [], stderr = '', env = process.env) {
 
 export const git = (args, opts) => run('git', args, opts);
 
+/**
+ * The paths a git command lists (diff --name-only, ls-files), as they are on disk: → { code, paths }. Asked with -z:
+ * without it git puts a non-ASCII name in quotes with octal codes, and no rule about paths matches it (#285).
+ */
+export function gitPaths([command, ...args], opts) {
+  const r = git([command, '-z', ...args], opts);
+  return { code: r.code, paths: r.stdout.split('\0').filter(Boolean) };
+}
+
 /** Current branch; also works in a new repo with no commits (unborn HEAD). */
 export const currentBranch = (cwd) => git(['symbolic-ref', '--short', 'HEAD'], { cwd, allowFail: true }).stdout || 'HEAD';
 export const gh = (args, opts) => run('gh', args, opts);

@@ -931,17 +931,26 @@ export function taskWorktrees(porcelain = '') {
 /**
  * What to delete (pure function). We delete only the folder of a task that is closed, with no uncommitted changes
  * and no commits missing from origin/main or from the branch on GitHub. Everything else is kept, with the reason.
+ * dirty and unsaved answer true, false, or null when git could not tell: that is never taken for "nothing to lose" (#283).
  */
 export function planCleanup(worktrees, { issueState, dirty, unsaved }) {
   return worktrees.map((w) => {
     const state = issueState(w.id);
-    const why = state !== 'CLOSED' ? `task #${w.id} is still ${state ? state.toLowerCase() : 'not found'}`
-      : dirty(w) ? 'has uncommitted changes'
-        : unsaved(w) ? 'has commits that are neither in main nor on GitHub'
-          : null;
+    const lost = () => {
+      const changes = dirty(w);
+      if (changes) return 'has uncommitted changes';
+      if (changes === null) return 'git could not tell whether it has uncommitted changes';
+      const commits = unsaved(w);
+      if (commits) return 'has commits that are neither in main nor on GitHub';
+      return commits === null ? 'git could not tell whether its commits are in main or on GitHub' : null;
+    };
+    const why = state !== 'CLOSED' ? `task #${w.id} is still ${state ? state.toLowerCase() : 'not found'}` : lost();
     return { ...w, remove: !why, why };
   });
 }
+
+/** Did a git command that lists something find any? null when it failed: an empty answer then means nothing (#283). */
+const listed = (r) => (r.code === 0 ? r.stdout.trim() !== '' : null);
 
 /**
  * The folders of closed tasks go away by themselves: crew task next runs the same safe cleanup (closed, nothing
@@ -1002,20 +1011,23 @@ const cleanup = {
   name: 'task cleanup',
   summary: 'Remove the folders (worktrees) of closed tasks: with no uncommitted changes and with the work already saved in main or on GitHub',
   args: [{ name: 'dry_run', type: 'boolean', description: 'show only what would be removed' }],
-  run({ dry_run = false, cwd } = {}) {
+  run({ dry_run = false, cwd } = {}, deps = {}) {
     const loaded = loadConfig(cwd);
     const root = mainRepoRoot(loaded.root);
+    const issueState = deps.issueState ?? ((id) => ghJson(['issue', 'view', String(id), '--json', 'state'], { cwd: root, allowFail: true })?.state ?? null);
     git(['fetch', '--quiet', 'origin'], { cwd: root, allowFail: true });
     const wts = taskWorktrees(git(['worktree', 'list', '--porcelain'], { cwd: root }).stdout);
     const states = new Map();
     const plan = planCleanup(wts, {
       issueState: (id) => {
-        if (!states.has(id)) states.set(id, ghJson(['issue', 'view', String(id), '--json', 'state'], { cwd: root, allowFail: true })?.state ?? null);
+        if (!states.has(id)) states.set(id, issueState(id));
         return states.get(id);
       },
-      dirty: (w) => git(['status', '--porcelain'], { cwd: w.path, allowFail: true }).stdout.trim() !== '',
-      // branch commits that are neither in origin/main nor in its copy on GitHub (if the branch was not deleted)
-      unsaved: (w) => git(['log', '--oneline', `${w.branch}`, '--not', 'origin/main', '--remotes=origin'], { cwd: root, allowFail: true }).stdout.trim() !== '',
+      // a folder someone deleted by hand has nothing left to lose
+      dirty: (w) => (existsSync(w.path) ? listed(git(['status', '--porcelain'], { cwd: w.path, allowFail: true })) : false),
+      // branch commits that are on no branch of origin: not in the default one, whatever its name, nor in the branch's
+      // own copy on GitHub (if it was not deleted)
+      unsaved: (w) => listed(git(['log', '--oneline', `refs/heads/${w.branch}`, '--not', '--remotes=origin'], { cwd: root, allowFail: true })),
     });
     const removed = [];
     if (!dry_run) {

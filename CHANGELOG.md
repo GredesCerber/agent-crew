@@ -6,7 +6,12 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Fixed
-
+- `crew task cleanup` (`crew task next` runs it too) keeps the folder and the branch of a closed task when git cannot tell whether everything in them is saved, and says so. In a repository whose default branch is not `main` it could remove a task with commits that were never pushed (#283).
+- `crew pr merge` counts each check on its own: two workflows with a job of the same name both have to pass, and a check that runs again is pending until it ends, whatever its older result was. A `check` status that `crew tick` posted while GitHub Actions were down gives way to a later green `check` of the crew workflow; without one the message says to push a commit (#284).
+- File names outside ASCII: a change that only adds a document such as `docs/заметки.md` is `not_applicable` in `crew check`, not `not_verified`, and `crew commit` and `crew pr open` read such names as they are (#285).
+- `crew check` records the commit and the state of the tree it started on, so a commit made while the steps run needs a check of its own before `crew pr open` (#287).
+- In a cloud session `crew pr merge` fast-forwards `main` in the project folder after the merge, as it does elsewhere (#287).
+- The READMEs say that the operator warnings of Claude Code cover its PowerShell tool (#287).
 - `crew eval` no longer scores a run the host cut short (usage limit, sign-in or API error) as a failed task: it is left out of the metrics, counted in `host_errors`, and the report is a warning. After a usage limit the agent is not launched again (#277).
 
 ## [0.28.2] — 2026-12-24

@@ -9,6 +9,11 @@ import { tmpdir } from 'node:os';
 import { run, runShell } from './exec.js';
 
 export const CHECK_CONTEXT = 'check';
+/** The name of crew.yml: its job `check` is the run this one stands in for. */
+export const CHECK_WORKFLOW = 'crew';
+
+/** Is this commit status one that checkPr posted? Told by its text: whatever checkPr says has to match here. */
+export const isOwnStatus = (s) => s?.context === CHECK_CONTEXT && /^(crew (tick|check)\b|dependencies: (\.|web|api): npm )/.test(s.description ?? '');
 
 /** Does this PR still need a local `check` run? Not a draft, not from a fork, and no check result on its head yet. */
 export function needsLocalCheck(pr) {

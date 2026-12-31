@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok, fail } from '../core/output.js';
-import { git, gh, ghJson, currentBranch } from '../core/exec.js';
+import { git, gitPaths, gh, ghJson, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { viewIssue, setStatus, labelValue } from '../core/issues.js';
 import { WAIVABLE, readPinVar, pinnedVersion, pinUnreadableNote, waiveMarker, taskOfBranch, authorAgent, reviewMarker, reviewPolicy, needsHumanMerge, vendorOf, commitWriters, reviewCountsNow } from '../core/guard.js';
@@ -71,9 +71,9 @@ export function addPrLabels(target, labels = [], sh = (args) => gh(args, { allow
  */
 export function mainConflicts(root, sh = (args) => git(args, { cwd: root, allowFail: true })) {
   sh(['fetch', '--quiet', 'origin', 'main']);
-  const r = sh(['merge-tree', '--write-tree', '--name-only', '--no-messages', 'origin/main', 'HEAD']);
+  const r = sh(['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', 'origin/main', 'HEAD']);
   if (r.code !== 1) return [];
-  return r.stdout.split('\n').slice(1).map((s) => s.trim()).filter(Boolean);
+  return r.stdout.split('\0').slice(1).filter(Boolean); // the tree id comes first
 }
 
 /** What crew pr open leaves under "## What was done" until the agent writes a summary (#114). */
@@ -446,7 +446,7 @@ function openPr({ draft, summary, cwd }, deps = {}) {
     '- [ ] Rollout safety (rollback possible, does not break main)',
   ].join('\n');
   // Visual change: show the human and the reviewer what it looked like before and after (crew shots).
-  const changed = git(['diff', '--name-only', 'origin/main...HEAD'], { cwd: root, allowFail: true }).stdout.split('\n').filter(Boolean);
+  const changed = gitPaths(['diff', '--name-only', 'origin/main...HEAD'], { cwd: root, allowFail: true }).paths;
   const ui = uiFiles(changed);
   const shots = listShots(root, id);
   const repoSlug = /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(git(['remote', 'get-url', 'origin'], { cwd: root, allowFail: true }).stdout)?.[1];
