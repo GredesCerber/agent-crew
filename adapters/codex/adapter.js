@@ -81,7 +81,7 @@ export default {
     const limit = this.usageLimit({ logTail: event == null ? stderr : `error: ${event}` });
     if (limit || /\b429 Too Many Requests\b/i.test(message)) return { kind: 'usage_limit', message: message || 'usage limit reached', resetsAt: limit?.resetsAt ?? null };
     if (/\b(?:401 Unauthorized|not logged in)\b/i.test(message)) return { kind: 'auth', message };
-    return /\b(?:403 Forbidden|unexpected status 5\d\d|last status: 5\d\d|stream disconnected)\b/i.test(message) ? { kind: 'api', message } : null;
+    return /\b(?:403 Forbidden|unexpected status 5\d\d|last status: 5\d\d|stream disconnected|model is not supported)\b/i.test(message) ? { kind: 'api', message } : null;
   },
 
   usageLimit({ logTail }) {

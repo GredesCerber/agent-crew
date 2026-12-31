@@ -246,6 +246,9 @@ test('hostError: limit, sign-in and API errors are told apart from a failed task
   assert.equal(failed('unexpected status 401 Unauthorized'), 'auth');
   assert.equal(failed('unexpected status 503 Service Unavailable'), 'api');
   assert.equal(failed('the context window is full'), null);
+  // as codex-cli 0.180.0 printed them
+  assert.equal(failed("The 'gpt-nonexistent' model is not supported when using Codex with a ChatGPT account."), 'api');
+  assert.equal(codex.hostError({ code: 1, stdout: '', stderr: 'Error: Not logged in. Run `codex login` or set CODEX_API_KEY.' }).kind, 'auth');
   assert.equal(failed('exceeded retry limit, last status: 429 Too Many Requests'), 'usage_limit');
   assert.equal(failed('exceeded retry limit, last status: 503 Service Unavailable'), 'api');
   assert.equal(failed('stream disconnected before completion: error sending request'), 'api');
