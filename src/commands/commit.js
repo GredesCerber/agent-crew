@@ -3,7 +3,7 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok, fail } from '../core/output.js';
-import { git, currentBranch } from '../core/exec.js';
+import { git, gitPaths, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { checkLease, leaseLostError } from '../core/lease.js';
 import { issueFromBranch } from './pr.js';
@@ -45,9 +45,9 @@ export default {
     git(['add', '-A'], { cwd: root });
     // .crew/ is gitignored (local state), but before/after screenshots belong to the PR (crew shots).
     if (existsSync(join(root, '.crew', 'shots'))) git(['add', '-f', '--', '.crew/shots'], { cwd: root });
-    const names = git(['diff', '--cached', '--name-only'], { cwd: root }).stdout.split('\n').filter(Boolean);
+    const names = gitPaths(['diff', '--cached', '--name-only'], { cwd: root }).paths;
     if (!names.length) return fail('nothing_to_commit', 'Nothing to commit', { retry: 'crew check' });
-    const hits = scanStaged(names, git(['diff', '--cached', '-U0', '--no-color'], { cwd: root }).stdout);
+    const hits = scanStaged(names, git(['-c', 'core.quotepath=off', 'diff', '--cached', '-U0', '--no-color'], { cwd: root }).stdout);
     if (hits.length) {
       git(['reset', '-q'], { cwd: root }); // unstage; leave the files untouched
       return fail('secret_suspected', `Looks like secrets, commit not made: ${hits.map((h) => `${h.file} (${h.reason})`).join(', ')}`, {

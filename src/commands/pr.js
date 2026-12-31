@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok, fail } from '../core/output.js';
-import { git, gh, ghJson, currentBranch } from '../core/exec.js';
+import { git, gitPaths, gh, ghJson, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { viewIssue, setStatus, labelValue } from '../core/issues.js';
 import { WAIVABLE, readPinVar, pinnedVersion, pinUnreadableNote, waiveMarker, taskOfBranch, authorAgent, reviewMarker, reviewPolicy, needsHumanMerge, vendorOf, commitWriters, reviewCountsNow } from '../core/guard.js';
@@ -446,7 +446,7 @@ function openPr({ draft, summary, cwd }, deps = {}) {
     '- [ ] Rollout safety (rollback possible, does not break main)',
   ].join('\n');
   // Visual change: show the human and the reviewer what it looked like before and after (crew shots).
-  const changed = git(['diff', '--name-only', 'origin/main...HEAD'], { cwd: root, allowFail: true }).stdout.split('\n').filter(Boolean);
+  const changed = gitPaths(['diff', '--name-only', 'origin/main...HEAD'], { cwd: root, allowFail: true }).paths;
   const ui = uiFiles(changed);
   const shots = listShots(root, id);
   const repoSlug = /github\.com[/:]([^/]+\/[^/]+?)(?:\.git)?\/?$/i.exec(git(['remote', 'get-url', 'origin'], { cwd: root, allowFail: true }).stdout)?.[1];

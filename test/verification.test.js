@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { outcomeOf, isNonCode, checkLine } from '../src/commands/check.js';
+import { outcomeOf, isNonCode, checkLine, changedFiles } from '../src/commands/check.js';
 import { checkPr } from '../src/core/localci.js';
 
 const CREW = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'crew.js');
@@ -79,6 +79,20 @@ test('only docs changed since the base -> not_applicable: success, submittable, 
   assert.equal(r.out.artifacts.verified, false);
   assert.match(r.out.summary, /Nothing to verify/);
   assert.equal(lastCheck(dir).green, true);
+});
+
+test('#285: file names outside ASCII are read as they are: a document is a document, code is named', () => {
+  const { dir, base } = fixture();
+  commit(dir, 'docs/заметки.md', '# заметки\n');
+  writeFileSync(join(dir, 'docs', 'план работ.md'), 'not committed yet\n');
+  assert.deepEqual(changedFiles(dir, base).sort(), ['docs/заметки.md', 'docs/план работ.md']);
+  const docs = crew(['check'], dir, { CREW_BASE_SHA: base });
+  assert.equal(docs.code, 0, JSON.stringify(docs.out));
+  assert.equal(docs.out.artifacts.outcome, 'not_applicable');
+  commit(dir, 'src/проба.js', 'export {};\n');
+  const code = crew(['check'], dir, { CREW_BASE_SHA: base });
+  assert.equal(code.out.error.code, 'not_verified');
+  assert.match(code.out.error.cause_hint, /src\/проба\.js/);
 });
 
 test('nothing changed since the base (a push to main) -> not_applicable', () => {

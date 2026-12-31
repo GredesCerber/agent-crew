@@ -219,6 +219,18 @@ test('M3: crew commit refuses on main and does not commit secrets (the files sta
   assert.equal(g(root, 'diff', '--cached', '--name-only').stdout.trim(), '', 'the index is cleared');
 });
 
+test('#285: crew commit reads staged file names outside ASCII as they are and names them in its answer', () => {
+  const root = mkdtempSync(join(tmpdir(), 'crew-cm-'));
+  g(root, 'init', '-q', '-b', 'crew/4-x');
+  writeFileSync(join(root, 'crew.config.json'), '{}');
+  mkdirSync(join(root, 'папка'));
+  writeFileSync(join(root, 'папка', 'сервер.key'), 'x\n');
+  writeFileSync(join(root, 'папка', 'текст.txt'), `token = ${'ghp_' + 'a'.repeat(36)}\n`);
+  const r = crew(['commit', '-m', 'feat: x'], root, { CREW_AGENT: 'claude/t' });
+  assert.equal(r.out.error.code, 'secret_suspected', JSON.stringify(r.out));
+  assert.deepEqual(r.out.artifacts.hits.map((h) => h.file), ['папка/сервер.key', 'папка/текст.txt']);
+});
+
 // -- M1: release / heartbeat / status check the owner --──────────────────────────────
 
 test('M1: task status claimed is forbidden (only via claim); release/status have --force for humans', () => {

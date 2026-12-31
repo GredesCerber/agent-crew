@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import { isSource } from '../core/source.js';
 import { ok, fail } from '../core/output.js';
-import { runShell, run, git, currentBranch } from '../core/exec.js';
+import { runShell, run, git, gitPaths, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { checkLease } from '../core/lease.js';
 import { claimedUnderOtherName, otherNameRecovery } from '../core/session.js';
@@ -118,13 +118,13 @@ export function resolveBase(root, { base, env = process.env, sh = (args) => git(
 }
 
 /** Paths that differ between the base and the working tree, committed or not, untracked included. null without a base. */
-export function changedFiles(root, base, { sh = (args) => git(args, { cwd: root, allowFail: true }) } = {}) {
+export function changedFiles(root, base) {
   if (!base) return null;
-  const diff = sh(['diff', '--name-only', base]);
+  const list = (args) => gitPaths(args, { cwd: root, allowFail: true });
+  const diff = list(['diff', '--name-only', base]);
   if (diff.code !== 0) return null;
-  const untracked = sh(['ls-files', '--others', '--exclude-standard']);
-  const lines = `${diff.stdout}\n${untracked.code === 0 ? untracked.stdout : ''}`.split('\n').map((s) => s.trim()).filter(Boolean);
-  return [...new Set(lines)];
+  const untracked = list(['ls-files', '--others', '--exclude-standard']);
+  return [...new Set([...diff.paths, ...(untracked.code === 0 ? untracked.paths : [])])];
 }
 
 const skipNote = (r) => `${r.name}${r.reason ? ` (${r.reason})` : ''}`;

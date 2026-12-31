@@ -32,7 +32,7 @@ export const textReason = (line) => SECRET_TEXT.find(([re]) => re.test(line))?.[
 
 /**
  * Simple index check before committing.
- * names — paths from `git diff --cached --name-only`; diff — `git diff --cached -U0`.
+ * names — paths from `git diff --cached --name-only -z`; diff — `git diff --cached -U0`.
  * → [{ file, reason }]
  */
 export function scanStaged(names = [], diff = '') {
