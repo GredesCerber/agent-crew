@@ -58,8 +58,9 @@ and `crew-guard`, each review runs `crew-guard`, each push to `main` runs `check
 ## 2. Add crew to the repo
 
 Do it on a new branch, because in a folder that is not empty `crew init` needs `--force` and writes its template
-files over files with the same name (`AGENTS.md`, `.github/workflows/crew*.yml`, `.gitignore` and others). Your
-`README.md` is kept; it only gets one "New on the team?" line.
+files over files with the same name (`AGENTS.md`, `.github/workflows/crew*.yml`, `.claude/settings.json` and others)
+and names the ones it replaced. Commit your work first, so that git has the old text. Your `README.md` is kept; it only
+gets one "New on the team?" line. Your `.gitignore` keeps its entries and gets the ones of crew that it lacks.
 
 ```bash
 git switch -c try-crew
@@ -125,4 +126,4 @@ workflow reports once the files are gone):
    (`gh label delete <name>`); in a public repo, remove the Actions policy `crew-guard may start from
    pull_request_target` (Settings → Actions).
 4. **Files:** remove what `crew init` added (`crew.config.json`, `.github/workflows/crew*.yml`, `agents/`, the agent
-   configs) and restore your files it overwrote (`AGENTS.md`, `.gitignore`, ...), in a PR.
+   configs, its lines in `.gitignore`) and restore your files it overwrote (`AGENTS.md`, ...), in a PR.

@@ -1,19 +1,55 @@
 // crew init <dir> [--stack web-fastapi] — create an empty product repo with all configs.
 // Creates no product code: only rules, templates and checks (also compatible with event rules that forbid code written before the start).
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { ok, fail } from '../core/output.js';
 import { git, repoFromRemote } from '../core/exec.js';
 import { HARNESS_ROOT, DEFAULT_CONFIG, isHarnessSource, harnessRepoRefusal } from '../core/config.js';
-import { buildFiles, ignoreEntries, splitHosts } from './adapters.js';
+import { buildFiles, ignoreEntries, LOCAL_SECTION, sectionEntries, splitHosts } from './adapters.js';
 
 export const STACKS_DIR = join(HARNESS_ROOT, 'templates', 'stacks');
+
+/** Every file of a folder, by its path there. */
+const filesOf = (dir) => readdirSync(dir, { withFileTypes: true, recursive: true }).filter((e) => e.isFile()).map((e) => relative(dir, join(e.parentPath ?? e.path, e.name)));
 
 /** owner/name from the folder's own origin, or null: no repo yet, no remote, or a remote that is a local folder. */
 function originRepo(root) {
   if (!existsSync(join(root, '.git'))) return null;
   const r = git(['remote', 'get-url', 'origin'], { cwd: root, allowFail: true });
   return r.code === 0 && /^([a-z+]+:\/\/|[\w.-]+@)/i.test(r.stdout) && !/^file:/i.test(r.stdout) ? repoFromRemote(r.stdout, {}) : null;
+}
+
+const OTHER_IGNORES = ['node_modules/', '__pycache__/', '.venv/', 'dist/'];
+
+/**
+ * The text of .gitignore: crew's entries, and every line a project already has. git goes by the last line that matches,
+ * so what is missing goes above the project's lines, and its own !exceptions keep their effect. git never looks into an
+ * ignored folder: a folder entry that would undo an exception inside it is left out. local: the entries of the
+ * "# crew: local files" section, which crew task claim reads, so they are looked for there and put there.
+ */
+export function mergeIgnore(text, local) {
+  const own = text.replace(/^\xEF\xBB\xBF/, ''); // read as latin1: a byte order mark stays the first thing in the file
+  const lines = own.split('\n');
+  const cr = own.includes('\r\n') ? '\r' : '';
+  const bare = (l) => l.trim().replace(/\/$/, '');
+  const has = new Set(lines.map(bare));
+  const kept = lines.map((l) => l.trim()).filter((l) => l.startsWith('!')).map((l) => bare(l.slice(1)).replace(/^\//, ''));
+  const fits = (e) => !e.endsWith('/') || !kept.some((k) => `/${k}/`.includes(`/${e}`));
+  const missing = (entries) => entries.filter((e) => !has.has(bare(e)) && fits(e));
+
+  const listed = sectionEntries(own);
+  const add = ['.crew/', ...local].filter((e) => !listed.includes(e) && fits(e) && !kept.includes(e));
+  const section = lines.findIndex((l) => l.trim() === LOCAL_SECTION);
+  if (section >= 0 && add.length) {
+    const at = section + 1 + listed.length;
+    if (at === lines.length) { lines[at - 1] += cr; lines.push(''); } // the last line had no line end
+    lines.splice(at, 0, ...add.map((e) => e + cr));
+  }
+  const secrets = missing(['.env', '.env.*']);
+  if (secrets.includes('.env.*')) secrets.push('!.env.example');
+  const blocks = [section < 0 && add.length ? [LOCAL_SECTION, ...add] : [], secrets.length ? ['# secrets', ...secrets] : [], missing(OTHER_IGNORES)].filter((b) => b.length);
+  const above = blocks.map((b) => b.map((l) => `${l}${cr}\n`).join('')).join(`${cr}\n`);
+  return text.slice(0, text.length - own.length) + above + (above && own ? `${cr}\n` : '') + lines.join('\n');
 }
 
 export default {
@@ -40,6 +76,10 @@ export default {
     }
     const preset = JSON.parse(readFileSync(stackPath, 'utf8'));
     mkdirSync(root, { recursive: true });
+    // what the files crew writes held before, to name the ones it replaced
+    const before = new Map();
+    const textOf = (p) => readFileSync(p, 'latin1').replace(/\r\n/g, '\n');
+    const note = (paths) => { for (const p of paths) if (existsSync(join(root, p))) before.set(p.replaceAll('\\', '/'), textOf(join(root, p))); };
 
     // 1. Product template (AGENTS.md, .github, contracts/, events/, ...)
     // An existing README.md is the user's own: --force refreshes crew files, not their project description.
@@ -47,6 +87,7 @@ export default {
     const keepReadme = existsSync(join(root, 'README.md'));
     // docs/STATUS.md is the team's own notes once it exists (#227)
     const own = ['README.md', join('docs', 'STATUS.md')].filter((p) => existsSync(join(root, p))).map((p) => resolve(HARNESS_ROOT, 'templates', 'product', p));
+    note(filesOf(join(HARNESS_ROOT, 'templates', 'product')).filter((p) => !own.includes(resolve(HARNESS_ROOT, 'templates', 'product', p))));
     cpSync(join(HARNESS_ROOT, 'templates', 'product'), root, { recursive: true, force: true, filter: (src) => !own.includes(resolve(src)) });
     if (keepReadme) {
       // keep their text, add only the newcomer line (once) under the first heading
@@ -67,6 +108,7 @@ export default {
       : readFileSync(readmeFile, 'utf8').replaceAll('{{repo}}', repo));
     const unnamed = readFileSync(readmeFile, 'utf8').split('\n').some((l) => (!keepReadme || l.startsWith('> **New on the team?**')) && l.includes('{{repo}}'));
     // 2. Vendor-neutral roles and skills → agents/ (source for adapters)
+    for (const d of ['roles', 'skills']) note(filesOf(join(HARNESS_ROOT, d)).map((p) => join('agents', d, p)));
     cpSync(join(HARNESS_ROOT, 'roles'), join(root, 'agents', 'roles'), { recursive: true });
     cpSync(join(HARNESS_ROOT, 'skills'), join(root, 'agents', 'skills'), { recursive: true });
     // 3. Config
@@ -85,24 +127,28 @@ export default {
       ecc: JSON.parse(readFileSync(join(HARNESS_ROOT, 'ecc', 'profile.json'), 'utf8')),
       mcp: JSON.parse(readFileSync(join(HARNESS_ROOT, 'templates', 'mcp.optional.json'), 'utf8')),
     };
+    note(['crew.config.json']);
     writeFileSync(join(root, 'crew.config.json'), JSON.stringify(config, null, 2) + '\n');
     // 4. Per-host configs; machine-specific ones go to .gitignore
     const { files } = await buildFiles(root, config);
+    note(files.map((f) => f.path).filter((p) => !before.has(p)));
     for (const f of files) {
       mkdirSync(dirname(join(root, f.path)), { recursive: true });
       writeFileSync(join(root, f.path), f.content);
     }
-    const local = ignoreEntries(files);
-    const gi = ['# crew: local files', '.crew/', ...local, '', '# secrets', '.env', '.env.*', '!.env.example', '', 'node_modules/', '__pycache__/', '.venv/', 'dist/', ''];
-    writeFileSync(join(root, '.gitignore'), gi.join('\n'));
+    const ignoreFile = join(root, '.gitignore');
+    writeFileSync(ignoreFile, mergeIgnore(existsSync(ignoreFile) ? readFileSync(ignoreFile, 'latin1') : '', ignoreEntries(files)), 'latin1');
     // 5. git
     if (!existsSync(join(root, '.git'))) git(['init', '-b', 'main'], { cwd: root });
 
+    const replaced = [...before].filter(([p, text]) => textOf(join(root, p)) !== text).map(([p]) => p);
+    const look = replaced.length ? [`files you had that now hold crew's text: ${replaced.slice(0, 10).join(', ')}${replaced.length > 10 ? ` and ${replaced.length - 10} more (artifacts.replaced)` : ''}. Put back what you need before the commit; git diff shows the changes in the files you had committed`] : [];
     const nameIt = unnamed ? ['README.md: put <owner>/<name> of the GitHub repo in place of {{repo}} (crew up does it for you)'] : [];
     return ok(`Project created: ${root} (stack ${stack}, hosts ${config.hosts.join(', ')}${solo ? ', solo' : ''})`, {
-      artifacts: { root, stack, hosts: config.hosts, files: files.length, solo, phase: config.phase },
+      artifacts: { root, stack, hosts: config.hosts, files: files.length, solo, phase: config.phase, ...(replaced.length ? { replaced } : {}) },
       next_actions: solo ? [
         `cd ${dir}`,
+        ...look,
         ...nameIt,
         'git add -A && git commit -m "chore: crew init"',
         'gh repo create <you>/<name> --private --source . --push (or crew up for the whole setup)',
@@ -110,6 +156,7 @@ export default {
         'tasks: write issues with Given/When/Then criteria and crew task status <n> ready, or a PRD and crew kickoff; your agent: crew task next',
       ] : [
         `cd ${dir}`,
+        ...look,
         ...nameIt,
         'git add -A && git commit -m "chore: crew init"',
         'gh repo create <org>/<name> --private --source . --push',
