@@ -60,6 +60,29 @@ test('checksVerdict: the latest entry per name wins; running, red and none are n
   assert.deepEqual(checksVerdict([{ name: 'lint', status: 'COMPLETED', conclusion: 'SKIPPED' }, { name: 'x', status: 'COMPLETED', conclusion: 'CANCELLED' }]).red, ['x']);
 });
 
+test('#284: checks of the same name in two workflows both count; a rerun of one of them replaces only its own result', () => {
+  const run = (workflowName, conclusion, startedAt, completedAt) => ({ name: 'build', workflowName, status: 'COMPLETED', conclusion, startedAt, completedAt });
+  const red = run('api', 'FAILURE', '2026-12-13T09:00:00Z', '2026-12-13T09:05:00Z');
+  const ok = run('web', 'SUCCESS', '2026-12-13T09:00:00Z', '2026-12-13T09:30:00Z');
+  const r = checksVerdict([red, ok]);
+  assert.equal(r.ok, false);
+  assert.deepEqual([r.red, r.green], [['api / build'], ['web / build']], 'the names say which is which');
+  assert.deepEqual(checksVerdict([red, ok, run('api', 'SUCCESS', '2026-12-13T10:00:00Z', '2026-12-13T10:05:00Z')]), { ok: true, green: ['api / build', 'web / build'], red: [], pending: [] });
+  // the older run ended later: the one that started last is the current one
+  assert.deepEqual(checksVerdict([run('api', 'SUCCESS', '2026-12-13T09:00:00Z', '2026-12-13T11:00:00Z'), run('api', 'FAILURE', '2026-12-13T10:00:00Z', '2026-12-13T10:05:00Z')]).red, ['build']);
+  // a commit status and a check run of the same name are two checks, as main protection counts them
+  assert.deepEqual(checksVerdict([{ name: 'check', workflowName: 'crew', status: 'COMPLETED', conclusion: 'FAILURE', startedAt: '2026-12-13T09:00:00Z' }, { context: 'check', state: 'SUCCESS', startedAt: '2026-12-13T10:00:00Z' }]).red, ['crew / check']);
+});
+
+test('#284: a check that has not finished is pending, also next to an older green result', () => {
+  const none = '0001-01-01T00:00:00Z'; // what gh prints for a missing time
+  const done = { name: 'check', workflowName: 'crew', status: 'COMPLETED', conclusion: 'SUCCESS', startedAt: '2026-12-13T09:00:00Z', completedAt: '2026-12-13T09:05:00Z' };
+  for (const [status, startedAt] of [['IN_PROGRESS', '2026-12-13T10:00:00Z'], ['QUEUED', none]]) {
+    const again = { ...done, status, conclusion: '', startedAt, completedAt: none };
+    for (const rollup of [[done, again], [again, done]]) assert.deepEqual(checksVerdict(rollup), { ok: false, green: [], red: [], pending: ['check'] }, status);
+  }
+});
+
 test('happy path: merges the head it checked, marks done, closes, cleans, pulls', async () => {
   const w = world();
   const r = await prMerge.run({ pr: 7 }, w.deps);

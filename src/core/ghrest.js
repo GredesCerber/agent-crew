@@ -79,6 +79,7 @@ const PATHS = {
   commits: (n) => `repos/{owner}/{repo}/pulls/${n}/commits`,
   comments: (n) => `repos/{owner}/{repo}/issues/${n}/comments`,
   checkRuns: (sha) => `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`,
+  workflowRuns: (sha) => `repos/{owner}/{repo}/actions/runs?head_sha=${sha}&per_page=100`,
   statuses: (sha) => `repos/{owner}/{repo}/commits/${sha}/statuses?per_page=100`,
 };
 /** Fewer reads than this: one after another is as fast as starting the helper. */
@@ -222,20 +223,39 @@ const issuePin = () => ({ code: 0, stdout: '', stderr: 'pinning needs GitHub Gra
 
 /* ---------- pull requests ---------- */
 
-function rollup(ctx, sha) {
+/**
+ * Check runs do not say which workflow they belong to, and two workflows may both have a job "build" (#284). For the
+ * names that occur in several check suites it is asked: → the runs of these names, each with its workflowName; a suite
+ * GitHub gives no workflow for stands for itself, so that its result is never taken for an older one of another suite.
+ */
+function sharedNames(ctx, sha, runs) {
+  const suiteOf = (c) => c.check_suite?.id;
+  const shared = runs.filter((c) => suiteOf(c) != null && runs.some((x) => x.name === c.name && suiteOf(x) !== suiteOf(c)));
+  if (!shared.length) return new Map();
+  const list = ctx.tryCall('GET', PATHS.workflowRuns(sha)).data?.workflow_runs;
+  const names = new Map((Array.isArray(list) ? list : []).map((w) => [w.check_suite_id, w.name]));
+  return new Map(shared.map((c) => [c, names.get(suiteOf(c)) || `check suite ${suiteOf(c)}`]));
+}
+
+/** workflows: also tell apart same-named checks of different workflows (one more request, only when there are any). */
+function rollup(ctx, sha, { workflows = false } = {}) {
   if (!sha) return [];
   const runs = ctx.tryCall('GET', PATHS.checkRuns(sha));
   const statuses = ctx.tryCall('GET', PATHS.statuses(sha));
   if (runs.code !== 0 || statuses.code !== 0 || !Array.isArray(runs.data?.check_runs) || !Array.isArray(statuses.data)) ctx.unread.add(sha);
+  const all = runs.data?.check_runs ?? [];
+  const shared = workflows ? sharedNames(ctx, sha, all) : new Map();
   // one row per check name, its latest run (gh pr checks does the same; reruns of a workflow add older runs here)
   const latest = new Map();
-  for (const c of runs.data?.check_runs ?? []) {
+  for (const c of all) {
+    if (shared.has(c)) continue;
     const t = Date.parse(c.started_at ?? c.completed_at ?? '') || 0;
     const had = latest.get(c.name);
     if (!had || t > had.t) latest.set(c.name, { t, c });
   }
-  const out = [...latest.values()].map(({ c }) => ({
-    name: c.name, status: up(c.status), conclusion: up(c.conclusion) ?? '', detailsUrl: c.details_url ?? c.html_url,
+  const rows = [...[...latest.values()].map(({ c }) => c), ...shared.keys()];
+  const out = rows.map((c) => ({
+    name: c.name, ...(shared.has(c) ? { workflowName: shared.get(c) } : {}), status: up(c.status), conclusion: up(c.conclusion) ?? '', detailsUrl: c.details_url ?? c.html_url,
     startedAt: c.started_at ?? null, completedAt: c.completed_at ?? null,
   }));
   const seen = new Set();
@@ -251,7 +271,7 @@ const needs = (fields) => (f) => fields.length === 0 || fields.includes(f);
 const prDetail = (ctx, n) => ctx.once(`pr ${n}`, () => ctx.call('GET', PATHS.pr(n)));
 
 /** Every PR of a list with its fields; what each still needs from GitHub is asked at the same time. */
-function prShapes(prs, fields, ctx) {
+function prShapes(prs, fields, ctx, opts = {}) {
   const need = needs(fields);
   ctx.prefetch(prs.flatMap((pr) => [
     ...((need('mergeable') || need('mergedBy')) && !ctx.cache.has(`pr ${pr.number}`) ? [PATHS.pr(pr.number)] : []),
@@ -259,10 +279,10 @@ function prShapes(prs, fields, ctx) {
     ...(need('statusCheckRollup') && pr.head?.sha ? [PATHS.checkRuns(pr.head.sha), PATHS.statuses(pr.head.sha)] : []),
     ...(need('commits') ? [pageOf(PATHS.commits(pr.number))] : []),
   ]));
-  return prs.map((pr) => prShape(pr, fields, ctx));
+  return prs.map((pr) => prShape(pr, fields, ctx, opts));
 }
 
-function prShape(pr, fields, ctx) {
+function prShape(pr, fields, ctx, opts) {
   const need = needs(fields);
   const detail = need('mergeable') || need('mergedBy') ? prDetail(ctx, pr.number) : pr;
   const all = {
@@ -288,7 +308,7 @@ function prShape(pr, fields, ctx) {
     mergedBy: detail.merged_by ? { login: detail.merged_by.login } : null,
   };
   if (need('comments')) all.comments = ctx.comments(pr.number);
-  if (need('statusCheckRollup')) all.statusCheckRollup = rollup(ctx, pr.head?.sha);
+  if (need('statusCheckRollup')) all.statusCheckRollup = rollup(ctx, pr.head?.sha, opts);
   if (need('commits')) {
     all.commits = ctx.pages(PATHS.commits(pr.number)).map((c) => {
       const [headline, ...rest] = String(c.commit?.message ?? '').split('\n');
@@ -328,7 +348,8 @@ function findPr(ctx, target) {
 }
 
 function prView(p, ctx) {
-  return output(prShapes([findPr(ctx, p.target)], fieldsOf(p.flags), ctx)[0], p.flags);
+  // crew pr merge decides by this answer; for a list the extra request per PR would bring the minutes of #258 back
+  return output(prShapes([findPr(ctx, p.target)], fieldsOf(p.flags), ctx, { workflows: true })[0], p.flags);
 }
 
 function prCreate(p, ctx, input) {

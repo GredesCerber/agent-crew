@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { ghViaRest, parseGhArgs, REST_COMMANDS } from '../src/core/ghrest.js';
 import { restMode } from '../src/core/exec.js';
 import { pastGates } from '../src/core/flow.js';
+import { checksVerdict } from '../src/commands/pr-merge.js';
 
 /** A fake GitHub REST API: routes by "METHOD path" (query string stripped), records every call. */
 function fakeApi(routes) {
@@ -238,6 +239,32 @@ test('pr list: checks from check runs (latest per name) and statuses, mergeable,
   assert.deepEqual(p.statusCheckRollup.map((c) => [c.name ?? c.context, c.conclusion || c.state]), [['check', 'SUCCESS'], ['crew-guard', 'PENDING']]);
   assert.equal(p.statusCheckRollup[1].description, 'waiting for review');
   assert.deepEqual([p.mergeable, p.isDraft, p.author, p.isCrossRepository, p.autoMergeRequest], ['CONFLICTING', false, { login: 'bob' }, false, null]);
+});
+
+test('#284: pr view names the workflow of same-named checks, asked only when a name occurs in several suites', () => {
+  const pr = { number: 12, state: 'open', head: { sha: 'abc' } };
+  const check = (name, suite, conclusion, hour) => ({ name, check_suite: { id: suite }, status: 'completed', conclusion, started_at: `2026-11-26T${hour}:00:00Z`, completed_at: `2026-11-26T${hour}:01:00Z` });
+  const routes = (check_runs, more = {}) => ({
+    'GET repos/{owner}/{repo}/pulls': [pr],
+    'GET repos/{owner}/{repo}/pulls/12': pr,
+    'GET repos/{owner}/{repo}/commits/abc/check-runs': { check_runs },
+    'GET repos/{owner}/{repo}/commits/abc/statuses': [],
+    ...more,
+  });
+  const runs = [check('build', 1, 'failure', 10), check('build', 2, 'success', 11), check('lint', 2, 'success', 11)];
+  const workflows = { 'GET repos/{owner}/{repo}/actions/runs': { workflow_runs: [{ check_suite_id: 1, name: 'api' }, { check_suite_id: 2, name: 'web' }] } };
+  const VIEW = ['pr', 'view', '12', '--json', 'statusCheckRollup'];
+  const verdict = ({ r }) => checksVerdict(json(r).statusCheckRollup);
+  const asked = ({ calls }) => calls.filter((c) => c.path.includes('/actions/runs')).length;
+
+  const two = run(VIEW, routes(runs, workflows));
+  assert.deepEqual(verdict(two), { ok: false, green: ['lint', 'web / build'], red: ['api / build'], pending: [] });
+  assert.equal(asked(two), 1);
+  const rerun = run(VIEW, routes(runs, { 'GET repos/{owner}/{repo}/actions/runs': { workflow_runs: [1, 2].map((id) => ({ check_suite_id: id, name: 'ci' })) } }));
+  assert.equal(verdict(rerun).ok, true, 'the same workflow ran again: its newer result counts');
+  assert.deepEqual(verdict(run(VIEW, routes(runs))).red, ['check suite 1 / build'], 'GitHub did not name the workflows: nothing is hidden');
+  assert.equal(asked(run(VIEW, routes([check('build', 1, 'success', 10), check('lint', 1, 'success', 10)], workflows))), 0, 'no shared name, no extra request');
+  assert.equal(asked(run(['pr', 'list', '--json', 'number,statusCheckRollup'], routes(runs, workflows))), 0, 'a list stays as quick as before (#258)');
 });
 
 test('#170: a malformed branch lookup over REST is distinct from an empty PR list', () => {

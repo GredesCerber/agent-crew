@@ -15,23 +15,32 @@ const RED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'CANCEL
 const FIELDS = 'number,title,state,isDraft,mergeable,headRefOid,headRefName,baseRefName,body,labels,statusCheckRollup,mergeCommit';
 const firstLine = (r) => String(r?.stderr || r?.stdout || '').trim().split('\n')[0];
 
+/** A time as a number, 0 when there is none: gh prints a missing time as 0001-01-01T00:00:00Z. */
+const timeOf = (s) => Math.max(Date.parse(s ?? '') || 0, 0);
+
 /**
- * Checks of one commit (pure): the latest entry per name, since a rerun leaves the old result beside the new one.
- * -> { ok, green, red, pending }. No checks at all is not ok: nothing was verified.
+ * Checks of one commit (pure): the latest entry per check, since a rerun leaves the old result beside the new one.
+ * A check is a name within its workflow: two workflows may both have a job "build", and each has to pass (#284). A
+ * commit status is a check of its own too. The latest is the one that started last; one that has not finished comes
+ * after any that has. -> { ok, green, red, pending }. No checks at all is not ok: nothing was verified.
  */
 export function checksVerdict(rollup = []) {
   const latest = new Map();
   for (const c of rollup ?? []) {
     const name = c.name ?? c.context ?? '?';
-    const t = Date.parse(c.completedAt ?? c.startedAt ?? c.createdAt ?? '') || 0;
-    const had = latest.get(name);
-    if (!had || t >= had.t) latest.set(name, { t, c });
-  }
-  const out = { green: [], red: [], pending: [] };
-  for (const [name, { c }] of latest) {
+    const workflow = c.workflowName || (c.name == null ? 'status' : '');
     const running = c.status != null && String(c.status).toUpperCase() !== 'COMPLETED';
+    const t = running ? Infinity : timeOf(c.startedAt) || timeOf(c.createdAt) || timeOf(c.completedAt);
+    const key = JSON.stringify([c.name == null, c.workflowName ?? '', name]);
+    const had = latest.get(key);
+    if (!had || t >= had.t) latest.set(key, { t, c, name, workflow, running });
+  }
+  const checks = [...latest.values()];
+  const out = { green: [], red: [], pending: [] };
+  for (const { c, name, workflow, running } of checks) {
     const s = String(c.conclusion || c.state || '').toUpperCase();
-    (running ? out.pending : GREEN.has(s) ? out.green : RED.has(s) ? out.red : out.pending).push(name);
+    const shared = workflow && checks.filter((x) => x.name === name).length > 1;
+    (running ? out.pending : GREEN.has(s) ? out.green : RED.has(s) ? out.red : out.pending).push(shared ? `${workflow} / ${name}` : name);
   }
   return { ok: latest.size > 0 && !out.red.length && !out.pending.length, ...out };
 }
