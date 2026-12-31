@@ -5,6 +5,8 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+## [0.28.3] — 2026-12-31
+
 ### Fixed
 - `crew tick` checks a PR again after a network failure cut its local check short: a `check` status of its own left in `error`, or in `pending` for more than three hours. `npm` failing on the network is posted as `error`, not `failure` (#293).
 - `crew task cleanup` (`crew task next` runs it too) keeps the folder and the branch of a closed task when git cannot tell whether everything in them is saved, and says so. In a repository whose default branch is not `main` it could remove a task with commits that were never pushed (#283).
