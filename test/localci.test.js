@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 
-import { needsLocalCheck, installSteps, checkPr, localChecks, isOwnStatus } from '../src/core/localci.js';
+import { needsLocalCheck, neverRan, installSteps, checkPr, localChecks, isOwnStatus } from '../src/core/localci.js';
 import { planSetup, mergeProtection, ACTIONS_APP_ID } from '../src/commands/github.js';
 import { defaultSteps } from '../src/commands/tick.js';
 
@@ -82,6 +82,41 @@ test('#284: every text checkPr posts is known as its own', () => {
   assert.ok(all.length >= 14 && all.some((t) => t.startsWith('dependencies: ')), all.join(' | '));
   for (const description of all) assert.equal(isOwnStatus({ context: 'check', description }), true, description);
   assert.equal(isOwnStatus({ context: 'check', description: 'dependencies: outdated' }), false);
+});
+
+const failed = (over = {}) => ({ name: 'check', status: 'COMPLETED', conclusion: 'FAILURE', startedAt: '2026-12-13T09:00:00Z', completedAt: '2026-12-13T09:00:02Z', detailsUrl: 'https://github.com/a/b/actions/runs/5/job/11', ...over });
+
+test('#286: a check counts as never run only when GitHub says its job failed without a step', () => {
+  const asked = [];
+  const answer = (job) => ({ j: (args) => { asked.push(args); return job; } });
+  assert.equal(neverRan(failed(), answer({ conclusion: 'failure', steps: [] })), true);
+  assert.deepEqual(asked, [['api', 'repos/{owner}/{repo}/actions/jobs/11']]);
+  assert.equal(neverRan(failed(), answer({ conclusion: 'failure', steps: [{ name: 'crew check', conclusion: 'failure' }] })), false, 'a real failure');
+  for (const job of [null, {}, { conclusion: 'failure' }, { conclusion: null, steps: [] }]) assert.equal(neverRan(failed(), answer(job)), false, `no clear answer: ${JSON.stringify(job)}`);
+  assert.equal(neverRan(failed(), { j: () => { throw new Error('HTTP 502'); } }), false);
+  const unasked = { j: () => assert.fail('nothing to ask') };
+  for (const c of [failed({ conclusion: 'SUCCESS' }), failed({ status: 'IN_PROGRESS', conclusion: '' }), failed({ detailsUrl: 'https://ci.example.com/11' }), failed({ detailsUrl: undefined }), { context: 'check', state: 'FAILURE' }]) {
+    assert.equal(neverRan(c, unasked), false, JSON.stringify(c));
+  }
+});
+
+test('#286: a PR whose newest check never ran gets a local check; one that ran, or runs, is left alone', async () => {
+  const idle = failed();
+  const needs = (...rollup) => needsLocalCheck(pr({ statusCheckRollup: rollup }), { neverRan: (c) => c === idle });
+  assert.equal(needs(idle, { context: 'crew-guard', state: 'PENDING' }), true);
+  assert.equal(needs(failed({ detailsUrl: 'https://github.com/a/b/actions/runs/5/job/12' })), false, 'a real failure');
+  for (const state of ['PENDING', 'SUCCESS', 'FAILURE']) assert.equal(needs(idle, { context: 'check', state, startedAt: '2026-12-13T10:00:00Z' }), false, `checked here already: ${state}`);
+  assert.equal(needs(failed({ status: 'QUEUED', conclusion: '', startedAt: '0001-01-01T00:00:00Z' }), idle), false, 'waits for a runner');
+  assert.equal(needs({ context: 'check', state: 'SUCCESS', startedAt: '2026-12-13T08:00:00Z' }, idle), true, 'the PR was reopened while Actions were blocked: its newest result is a job that never ran');
+  assert.equal(needs(idle, failed({ detailsUrl: undefined })), false, 'times that tell nothing: the failure counts');
+
+  const posted = [];
+  const out = await localChecks({ root: '/repo', prs: [pr({ statusCheckRollup: [idle] }), pr({ number: 8, statusCheckRollup: [failed({ detailsUrl: undefined })] })], deps: {
+    git: fakeGit([]), tmp: () => mkdtempSync(join(tmpdir(), 'crew-lci-')), exists: () => false, post: (sha, state) => posted.push(state),
+    neverRan: (c) => c === idle, check: () => ({ status: 'error', summary: 'Failed: test' }),
+  } });
+  assert.match(out.summary, /checked 1 PR\(s\): #7 failure/, 'what fails here is posted as a failure');
+  assert.deepEqual(posted, ['pending', 'failure']);
 });
 
 test('all open PRs: only the ones that need it; tick adds the step only when asked or while Actions are down', async () => {

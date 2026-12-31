@@ -12,6 +12,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 - `crew check` records the commit and the state of the tree it started on, so a commit made while the steps run needs a check of its own before `crew pr open` (#287).
 - In a cloud session `crew pr merge` fast-forwards `main` in the project folder after the merge, as it does elsewhere (#287).
 - The READMEs say that the operator warnings of Claude Code cover its PowerShell tool (#287).
+- While GitHub Actions are blocked, `crew tick` also checks a PR whose `check` job GitHub failed without running a step. Before, it took that job for a finished check, ran nothing, and the author was told to fix a red check that never ran (#286).
 - `crew eval` no longer scores a run the host cut short (usage limit, sign-in or API error) as a failed task: it is left out of the metrics, counted in `host_errors`, and the report is a warning. After a usage limit the agent is not launched again (#277).
 
 ## [0.28.2] — 2026-12-24

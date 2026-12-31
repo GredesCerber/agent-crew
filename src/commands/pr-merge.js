@@ -8,16 +8,13 @@ import { gh, git } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
 import { linkedIssue, taskOfBranch } from '../core/guard.js';
 import { labelValue } from '../core/issues.js';
-import { CHECK_CONTEXT, CHECK_WORKFLOW, isOwnStatus } from '../core/localci.js';
+import { CHECK_CONTEXT, CHECK_WORKFLOW, isOwnStatus, isRunning, startOf, timeOf } from '../core/localci.js';
 import taskCommands, { mainRepoRoot } from './task.js';
 
 const GREEN = new Set(['SUCCESS', 'SKIPPED', 'NEUTRAL']);
 const RED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'CANCELLED', 'STARTUP_FAILURE', 'STALE']);
 const FIELDS = 'number,title,state,isDraft,mergeable,headRefOid,headRefName,baseRefName,body,labels,statusCheckRollup,mergeCommit';
 const firstLine = (r) => String(r?.stderr || r?.stdout || '').trim().split('\n')[0];
-
-/** A time as a number, 0 when there is none: gh prints a missing time as 0001-01-01T00:00:00Z. */
-const timeOf = (s) => Math.max(Date.parse(s ?? '') || 0, 0);
 
 /**
  * crew tick checks a PR while GitHub Actions are down and posts the result as a commit status (localci.js). Nothing
@@ -51,8 +48,8 @@ export function checksVerdict(rollup = []) {
     if (replacedByActions(c, rollup)) continue;
     const name = c.name ?? c.context ?? '?';
     const workflow = c.workflowName || (c.name == null ? 'status' : '');
-    const running = c.status != null && String(c.status).toUpperCase() !== 'COMPLETED';
-    const t = running ? Infinity : timeOf(c.startedAt) || timeOf(c.createdAt) || timeOf(c.completedAt);
+    const running = isRunning(c);
+    const t = startOf(c);
     const key = JSON.stringify([c.name == null, c.workflowName ?? '', name]);
     const had = latest.get(key);
     if (!had || t >= had.t) latest.set(key, { t, c, name, workflow, running });
