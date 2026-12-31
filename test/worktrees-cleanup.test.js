@@ -3,11 +3,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 
-import { prepareWorkspace, mainRepoRoot, taskFolder, autoCleanup, AUTO_CLEANUP_HOURS } from '../src/commands/task.js';
+import task, { prepareWorkspace, mainRepoRoot, taskFolder, autoCleanup, planCleanup, AUTO_CLEANUP_HOURS } from '../src/commands/task.js';
 import { pruneLogs } from '../src/core/logs.js';
 
 const g = (cwd, ...args) => spawnSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', ...args], { cwd, encoding: 'utf8' });
@@ -56,6 +56,58 @@ test('automatic cleanup runs at most every few hours and never stops task next',
   assert.equal(runs, 2);
   assert.ok(existsSync(join(root, '.crew', 'last-cleanup')), 'the stamp lives in the main folder');
   assert.equal(autoCleanup(root, { now: t0 + 99 * 3600_000, run: () => { throw new Error('gh down'); }, prune: () => [] }), null, 'an error is swallowed');
+});
+
+const cleanup = task.find((c) => c.name === 'task cleanup');
+/** A clone of a bare origin with this default branch, and task folders: id -> commit there? push it? */
+function clonedRepo(defaultBranch, tasks) {
+  const parent = mkdtempSync(join(tmpdir(), 'crew-wt-'));
+  const root = join(parent, 'proj');
+  g(parent, 'init', '-q', '--bare', '-b', defaultBranch, join(parent, 'origin.git'));
+  g(parent, 'init', '-q', '-b', defaultBranch, root);
+  writeFileSync(join(root, 'crew.config.json'), '{}');
+  writeFileSync(join(root, '.gitignore'), '.crew/\n');
+  g(root, 'add', '-A');
+  g(root, 'commit', '-q', '-m', 'init');
+  g(root, 'remote', 'add', 'origin', join(parent, 'origin.git'));
+  assert.equal(g(root, 'push', '-q', 'origin', defaultBranch).status, 0);
+  for (const [id, { commit, push }] of Object.entries(tasks)) {
+    const { worktree, branch } = prepareWorkspace({ root, id: Number(id), title: 'work' });
+    if (commit) g(worktree, 'commit', '-q', '--allow-empty', '-m', `work of ${id}`);
+    if (push) assert.equal(g(worktree, 'push', '-q', 'origin', branch).status, 0);
+  }
+  return root;
+}
+const run = (root) => cleanup.run({ cwd: root }, { issueState: () => 'CLOSED' }).artifacts;
+const hasBranch = (root, id) => g(root, 'rev-parse', '--verify', '--quiet', `refs/heads/crew/${id}-work`).status === 0;
+
+for (const defaultBranch of ['main', 'master']) {
+  test(`#283: cleanup keeps commits that are only on this machine, default branch ${defaultBranch}`, () => {
+    const root = clonedRepo(defaultBranch, { 1: { commit: true }, 2: { commit: true, push: true }, 3: {}, 4: {} });
+    rmSync(taskFolder(root, 4), { recursive: true, force: true }); // deleted by hand: nothing to ask git there
+    const r = run(root);
+    assert.equal(r.kept.length, 1, JSON.stringify(r));
+    assert.match(r.kept[0], /neither in main nor on GitHub/);
+    assert.ok(existsSync(taskFolder(root, 1)));
+    assert.deepEqual([1, 2, 3, 4].map((id) => hasBranch(root, id)), [true, false, false, false], 'pushed, empty and deleted ones go');
+    assert.equal(r.removed.length, 3);
+  });
+}
+
+test('#283: when git cannot tell, the folder and the branch stay, and the reason says so', () => {
+  const root = clonedRepo('main', { 1: { commit: true, push: true } });
+  // a folder that lost its link to the repository: git status fails there and prints nothing to stdout
+  const link = join(taskFolder(root, 1), '.git');
+  rmSync(link); // git for Windows hides it, and Node does not overwrite a hidden file
+  writeFileSync(link, 'gitdir: /nowhere\n');
+  const r = run(root);
+  assert.deepEqual(r.removed, []);
+  assert.match(r.kept[0], /git could not tell whether it has uncommitted changes/);
+  assert.ok(hasBranch(root, 1));
+
+  const [p] = planCleanup([{ path: '/x', branch: 'crew/5-x', id: 5 }], { issueState: () => 'CLOSED', dirty: () => false, unsaved: () => null });
+  assert.equal(p.remove, false);
+  assert.match(p.why, /git could not tell whether its commits are in main or on GitHub/);
 });
 
 test('old logs are pruned: the newest are kept, older ones only while recent', () => {
