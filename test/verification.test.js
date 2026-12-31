@@ -127,7 +127,9 @@ test('#287: npm run <script> --if-present without such a script -> skipped with 
   assert.match(r.out.summary, /\(web-lint; skipped: web-test \(web\/package\.json has no "test" script\)\)/);
   const only = fixture({ 'web/package.json': '{}' }, [steps[1]]);
   commit(only.dir, 'web/app.js', 'export {};\n');
-  assert.equal(crew(['check'], only.dir, { CREW_BASE_SHA: only.base }).out.error.code, 'not_verified', 'nothing else ran');
+  const { error } = crew(['check'], only.dir, { CREW_BASE_SHA: only.base }).out;
+  assert.equal(error.code, 'not_verified', 'nothing else ran');
+  assert.match(error.retry, /add the script to package\.json/);
 
   // with the script the step runs, and its result counts
   commit(dir, 'web/package.json', '{"scripts":{"test":"node -e \\"process.exit(3)\\""}}');

@@ -9,7 +9,7 @@ import { loadConfig } from '../core/config.js';
 import { linkedIssue, taskOfBranch } from '../core/guard.js';
 import { labelValue } from '../core/issues.js';
 import { CHECK_CONTEXT, CHECK_WORKFLOW, isOwnStatus, isRunning, startOf, timeOf } from '../core/localci.js';
-import taskCommands, { mainRepoRoot } from './task.js';
+import taskCommands, { keptForPerson, mainRepoRoot } from './task.js';
 
 const GREEN = new Set(['SUCCESS', 'SKIPPED', 'NEUTRAL']);
 const RED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED', 'CANCELLED', 'STARTUP_FAILURE', 'STALE']);
@@ -165,6 +165,7 @@ export default {
       res.cleaned = clean.artifacts?.removed ?? [];
       if (clean.status === 'error') notes.push(`task folders not cleaned (${clean.summary}): crew task cleanup`);
       for (const k of clean.artifacts?.kept ?? []) if (/this is the current folder/.test(k)) notes.push(`not removed, you are standing in it: ${k.split(' — ')[0]}; cd out and run crew task cleanup`);
+      for (const k of keptForPerson(clean.artifacts?.kept)) if (new RegExp(`[\\\\/-]${issue}$`).test(k.split(' — ')[0])) notes.push(`the task folder stays: ${k}`);
     }
 
     const branch = String(sg(['symbolic-ref', '--short', 'HEAD']).stdout ?? '').trim();

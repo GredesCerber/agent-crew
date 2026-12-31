@@ -206,6 +206,16 @@ test('#287: the newest result of a check counts, whatever an older one said', ()
     ['checked here, then Actions came back and it failed', [status('SUCCESS', '09'), run('FAILURE', '10')], 'failure'],
     ['over REST: no workflow names, statuses have createdAt', [{ name: 'check', status: 'COMPLETED', conclusion: 'FAILURE', startedAt: at('09') }, { context: 'check', state: 'SUCCESS', createdAt: at('10') }], 'success'],
     ['times that tell nothing: the red one counts', [{ name: 'check', conclusion: 'SUCCESS' }, { name: 'check', conclusion: 'FAILURE' }], 'failure'],
+    // crew tick started at 09, posted at 11; the Actions job started in between and failed after it
+    ['a check here and an Actions job at the same time: neither hides a failure of the other', [status('SUCCESS', '11'), run('FAILURE', '10', { completedAt: at('12') })], 'failure'],
+    ['the same, both green', [status('SUCCESS', '11'), run('SUCCESS', '10', { completedAt: at('12') })], 'success'],
+    ['an older green run that ended after a later red one', [run('SUCCESS', '09', { completedAt: at('12') }), run('FAILURE', '10', { completedAt: at('11') })], 'failure'],
+    ['a rerun after a failure', [run('FAILURE', '09', { completedAt: at('10') }), run('SUCCESS', '11', { completedAt: at('12') })], 'success'],
+    ['a skipped check of another workflow', [run('SKIPPED', '10', { workflowName: 'docs' }), run('SUCCESS', '09')], 'success'],
+    ['a skipped check does not hide a red one', [run('FAILURE', '09'), run('NEUTRAL', '10')], 'failure'],
+    ['a second run was cancelled', [run('SUCCESS', '09'), run('CANCELLED', '10')], 'success'],
+    ['a second run was cancelled, the first one was red', [run('FAILURE', '09'), run('CANCELLED', '10')], 'failure'],
+    ['only skipped: nothing was checked', [run('SKIPPED', '09'), run('NEUTRAL', '10', { workflowName: 'docs' })], 'pending'],
     ['a red check job of another workflow', [run('FAILURE', '08', { workflowName: 'docs' }), run('SUCCESS', '10')], 'failure'],
   ];
   for (const [name, rollup, want] of cases) for (const order of [rollup, [...rollup].reverse()]) assert.equal(prChecks({ statusCheckRollup: order }).check, want, name);

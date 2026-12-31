@@ -277,7 +277,7 @@ export default {
           cause_hint: changed === null
             ? 'crew cannot tell what changed: there is no base commit to compare with (no origin/main, no CREW_BASE_SHA), and a run where every step was skipped proves nothing'
             : `code changed (${code.slice(0, 5).join(', ')}${code.length > 5 ? `, +${code.length - 5} more` : ''}) but no check step ran on it`,
-          retry: 'make a step run: write the acceptance tests of your task (tests_dir) or the code a step keys on (when_exists); if no step covers this code, a human adds one to crew.config.json → check (agents do not change it); then crew check again',
+          retry: 'make a step run: write the acceptance tests of your task (tests_dir) or the code a step keys on (when_exists); a step skipped for a missing npm script: add the script to package.json; if no step covers this code, a human adds one to crew.config.json → check (agents do not change it); then crew check again',
           stop_when: 'no step can cover this change: crew ask <area> --human --text "no crew check step runs <path>" and wait; never open a PR that verified nothing',
           ...(leaseNote.length ? { next_actions: leaseNote } : {}),
           artifacts: { log: logPath, sha, outcome, green: false, verified: false, base, skipped, ...(code.length ? { unverified_code: code.slice(0, 50) } : {}) },

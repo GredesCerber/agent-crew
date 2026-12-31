@@ -110,9 +110,11 @@ test('#283: when git cannot tell, the folder and the branch stay, and the reason
   assert.match(p.why, /git could not tell whether its commits are in main or on GitHub/);
 });
 
+const put = (dir, files) => { for (const [p, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), text); } };
+const whyKept = (root, r, id) => r.kept.find((k) => same(k.split(' — ')[0], taskFolder(root, id)));
+
 test('#287: a folder with git-ignored files of its own stays and they are named; what a tool makes again does not keep it', () => {
   const root = clonedRepo('main', { 1: {}, 2: {}, 3: {} });
-  const put = (dir, files) => { for (const [p, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), text); } };
   // per clone, so the ignore list itself is no change of the tree; the first section is the one crew writes
   put(root, { '.git/info/exclude': '# crew: local files\n.mcp.json\n.claude/skills/\n\n.env\n*.db\nnode_modules/\ndist/\n*.log\n.claude/settings.local.json\n', '.env': 'A=1\n', '.mcp.json': '{"main":1}' });
   const usual = { '.env': 'A=1\n', '.mcp.json': '{}', '.claude/skills/x/SKILL.md': 'x', '.claude/settings.local.json': '{}', 'node_modules/a/index.js': '', 'web/node_modules/b/data.db': '', 'web/dist/app.js': '', 'dev.log': '', '.crew/agent': 'x' };
@@ -121,7 +123,7 @@ test('#287: a folder with git-ignored files of its own stays and they are named;
   put(taskFolder(root, 3), Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`${i}.db`, 'rows'])));
   const r = run(root);
   assert.deepEqual([1, 2, 3].map((id) => existsSync(taskFolder(root, id))), [false, true, true], JSON.stringify(r));
-  const why = (id) => r.kept.find((k) => same(k.split(' — ')[0], taskFolder(root, id)));
+  const why = (id) => whyKept(root, r, id);
   assert.match(why(2), /git-ignored files that would be lost with it: \.env, данные\/app\.db;/);
   assert.match(why(3), /4\.db \(\+2 more\)/);
   assert.equal(readFileSync(join(taskFolder(root, 2), '.env'), 'utf8'), 'A=2\n');
@@ -133,6 +135,49 @@ test('#287: a folder with git-ignored files of its own stays and they are named;
 
   const [p] = planCleanup([{ path: '/x', branch: 'crew/5-x', id: 5 }], { issueState: () => 'CLOSED', dirty: () => false, unsaved: () => false, ignored: () => null });
   assert.equal(p.remove, false, 'git could not tell');
+});
+
+test('#287: with status.showUntrackedFiles=no the folders of closed tasks still go, except one with new files', () => {
+  const root = clonedRepo('main', { 1: {}, 2: {} });
+  g(root, 'config', 'status.showUntrackedFiles', 'no');
+  put(taskFolder(root, 2), { 'notes.txt': 'never added' });
+  const r = run(root);
+  assert.deepEqual([1, 2].map((id) => existsSync(taskFolder(root, id))), [false, true], JSON.stringify(r));
+  assert.match(whyKept(root, r, 2), /has uncommitted changes/);
+});
+
+test('#287: an agent folder ignored as a whole: the configs crew copied there do not keep the task folder, other files do', () => {
+  const root = clonedRepo('main', { 1: {}, 2: {} });
+  put(root, { '.git/info/exclude': '# crew: local files\n.codex/config.toml\n.agents/skills/\n\n.codex/\n.agents/\n' });
+  const usual = { '.codex/config.toml': 'x', '.agents/skills/a/SKILL.md': 'x' };
+  put(taskFolder(root, 1), usual);
+  put(taskFolder(root, 2), { ...usual, '.agents/notes/plan.md': 'mine' });
+  const r = run(root);
+  assert.deepEqual([1, 2].map((id) => existsSync(taskFolder(root, id))), [false, true], JSON.stringify(r));
+  assert.match(whyKept(root, r, 2), /lost with it: \.agents\/notes\/plan\.md;/);
+});
+
+test('#287: a .env file or a database inside build output keeps the folder', () => {
+  const kept = { 1: ['bin/', 'bin/Debug/app.db'], 2: ['build/', 'build/.env.local'], 3: ['target/', 'api/target/data/x.sqlite3'], 4: ['*.db', 'out/x.db'], 5: ['vendor/', 'vendor/a/x.db-wal'] };
+  const gone = { 6: ['vendor/', 'vendor/a/.env.example'], 7: ['build/', 'build/node_modules/a/x.db'], 8: ['dist/', 'dist/app.js'], 9: ['node_modules/', 'node_modules/a/.env'] };
+  const all = { ...kept, ...gone };
+  const root = clonedRepo('main', Object.fromEntries(Object.keys(all).map((id) => [id, {}])));
+  put(root, { '.git/info/exclude': [...new Set(Object.values(all).map(([rule]) => rule))].join('\n') });
+  for (const [id, [, file]] of Object.entries(all)) put(taskFolder(root, id), { [file]: 'x' });
+  const r = run(root);
+  for (const [id, [, file]] of Object.entries(kept)) assert.ok(whyKept(root, r, id)?.includes(`lost with it: ${file};`), `${file}: ${JSON.stringify(r.kept)}`);
+  for (const [id, [, file]] of Object.entries(gone)) assert.equal(existsSync(taskFolder(root, id)), false, file);
+});
+
+test('#287: the automatic cleanup says which folders of closed tasks stay, and crew task next passes it on', () => {
+  const root = tempRepo();
+  const stays = '/p.worktrees/2 — has git-ignored files that would be lost with it: .env';
+  const kept = [stays, '/p.worktrees/3 — task #3 is still open', '/p.worktrees/4 — this is the current folder'];
+  assert.deepEqual(autoCleanup(root, { now: 1e12, run: () => ({ artifacts: { removed: [], kept } }), prune: () => [] }).kept, [stays]);
+  const next = task.find((c) => c.name === 'task next');
+  const picked = (seen) => next.once.call({ pick: (_o, _d, s) => { Object.assign(s, seen); return { status: 'success', next_actions: ['x'], artifacts: {} }; } });
+  assert.deepEqual(picked({}).next_actions, ['x']);
+  assert.match(picked({ kept: [stays, stays] }).next_actions[1], /stays: \/p\.worktrees\/2 — has git-ignored files.*\(\+1 more/);
 });
 
 test('old logs are pruned: the newest are kept, older ones only while recent', () => {

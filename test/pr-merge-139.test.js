@@ -201,6 +201,13 @@ test('a follow-up step that fails is a warning that names the command; the merge
   for (const cmd of [/crew task status 42 done --force/, /gh issue close 42/, /crew task cleanup/]) assert.ok(r.next_actions.some((a) => cmd.test(a)), String(cmd));
 });
 
+test('#287: the folder of the merged task stays: the reason is said; folders of other tasks are not listed', async () => {
+  const w = world();
+  w.deps.cleanup = () => ({ status: 'success', artifacts: { removed: [], kept: ['/repo.worktrees/142 — has uncommitted changes', '/repo.worktrees/42 — has git-ignored files that would be lost with it: .env', '/repo.worktrees/5 — task #5 is still open'] } });
+  const r = await prMerge.run({ pr: 7 }, w.deps);
+  assert.deepEqual(r.next_actions, ['the task folder stays: /repo.worktrees/42 — has git-ignored files that would be lost with it: .env']);
+});
+
 test('an issue GitHub already closed is not closed again', async () => {
   const w = world({ issueState: 'CLOSED' });
   const r = await prMerge.run({ pr: 7 }, w.deps);

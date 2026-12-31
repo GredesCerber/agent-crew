@@ -57,8 +57,9 @@ export const unlabeledText = (x) => (x?.risk_unlabeled ? ` [risk label missing, 
 
 /**
  * PR check summary from statusCheckRollup: { check, guard } -> 'success' | 'failure' | 'pending' | null.
- * A check can report several times on one commit: the result that started last counts, so an older green one does not
- * hide a later failure where main is not protected (#287). The status crew tick posts stands for the crew workflow's
+ * A check can report several times on one commit: the newest result counts (newestOf), so an older green one does not
+ * hide a later failure where main is not protected (#287). A skipped, neutral or cancelled one is no result: it
+ * neither hides a result nor stands for one. The status crew tick posts stands for the crew workflow's
  * `check`, so it takes the place of a job GitHub never started (#286). A `check` job of another workflow counts too.
  */
 export function prChecks(pr) {
@@ -73,8 +74,10 @@ export function prChecks(pr) {
   }
   const sum = (bySource) => {
     if (!bySource.size) return null;
-    const xs = [...bySource.values()].flatMap(newestOf).map((c) => String(c.conclusion || c.state || '').toUpperCase());
-    if (xs.every((s) => s === 'SUCCESS')) return 'success';
+    const result = (c) => String(c.conclusion || c.state || '').toUpperCase();
+    const ran = (cs) => cs.filter((c) => !['SKIPPED', 'NEUTRAL', 'CANCELLED', 'STALE'].includes(result(c)));
+    const xs = [...bySource.values()].flatMap((cs) => newestOf(ran(cs))).map(result);
+    if (xs.length && xs.every((s) => s === 'SUCCESS')) return 'success';
     if (xs.some((s) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED'].includes(s))) return 'failure';
     return 'pending';
   };

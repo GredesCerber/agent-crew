@@ -24,10 +24,16 @@ export const isRunning = (c) => c.status != null && String(c.status).toUpperCase
 /** When a check started, to tell a current result from an older one; one still running comes after any that has ended. */
 export const startOf = (c) => (isRunning(c) ? Infinity : timeOf(c.startedAt) || timeOf(c.createdAt) || timeOf(c.completedAt));
 
-/** The entries that started last: one, or all of them when their times do not tell them apart. */
+/** When a check ended. A commit status has only the time it was posted, and crew tick posts it at the end of its run. */
+const endOf = (c) => (isRunning(c) ? Infinity : timeOf(c.completedAt) || startOf(c));
+
+/**
+ * The newest entries: the one that started last and the one that ended last. Mostly that is one entry; two that ran at
+ * the same time both count, so neither hides what the other found. All of them when their times do not tell them apart.
+ */
 export function newestOf(entries) {
-  const last = Math.max(...entries.map(startOf));
-  return entries.filter((c) => startOf(c) === last);
+  const last = (at) => { const max = Math.max(...entries.map(at)); return entries.filter((c) => at(c) === max); };
+  return [...new Set([...last(startOf), ...last(endOf)])];
 }
 
 /**
