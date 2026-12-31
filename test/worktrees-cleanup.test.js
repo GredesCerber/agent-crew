@@ -3,9 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 
 import task, { prepareWorkspace, mainRepoRoot, taskFolder, autoCleanup, planCleanup, AUTO_CLEANUP_HOURS } from '../src/commands/task.js';
 import { pruneLogs } from '../src/core/logs.js';
@@ -108,6 +108,31 @@ test('#283: when git cannot tell, the folder and the branch stay, and the reason
   const [p] = planCleanup([{ path: '/x', branch: 'crew/5-x', id: 5 }], { issueState: () => 'CLOSED', dirty: () => false, unsaved: () => null });
   assert.equal(p.remove, false);
   assert.match(p.why, /git could not tell whether its commits are in main or on GitHub/);
+});
+
+test('#287: a folder with git-ignored files of its own stays and they are named; what a tool makes again does not keep it', () => {
+  const root = clonedRepo('main', { 1: {}, 2: {}, 3: {} });
+  const put = (dir, files) => { for (const [p, text] of Object.entries(files)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), text); } };
+  // per clone, so the ignore list itself is no change of the tree; the first section is the one crew writes
+  put(root, { '.git/info/exclude': '# crew: local files\n.mcp.json\n.claude/skills/\n\n.env\n*.db\nnode_modules/\ndist/\n*.log\n.claude/settings.local.json\n', '.env': 'A=1\n', '.mcp.json': '{"main":1}' });
+  const usual = { '.env': 'A=1\n', '.mcp.json': '{}', '.claude/skills/x/SKILL.md': 'x', '.claude/settings.local.json': '{}', 'node_modules/a/index.js': '', 'web/node_modules/b/data.db': '', 'web/dist/app.js': '', 'dev.log': '', '.crew/agent': 'x' };
+  put(taskFolder(root, 1), usual);
+  put(taskFolder(root, 2), { ...usual, '.env': 'A=2\n', 'данные/app.db': 'rows' });
+  put(taskFolder(root, 3), Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`${i}.db`, 'rows'])));
+  const r = run(root);
+  assert.deepEqual([1, 2, 3].map((id) => existsSync(taskFolder(root, id))), [false, true, true], JSON.stringify(r));
+  const why = (id) => r.kept.find((k) => same(k.split(' — ')[0], taskFolder(root, id)));
+  assert.match(why(2), /git-ignored files that would be lost with it: \.env, данные\/app\.db;/);
+  assert.match(why(3), /4\.db \(\+2 more\)/);
+  assert.equal(readFileSync(join(taskFolder(root, 2), '.env'), 'utf8'), 'A=2\n');
+  assert.ok(hasBranch(root, 2) && !hasBranch(root, 1));
+  // saved and deleted there: the next cleanup removes the folder
+  rmSync(join(taskFolder(root, 2), '.env'));
+  rmSync(join(taskFolder(root, 2), 'данные'), { recursive: true });
+  assert.equal(run(root).removed.length, 1);
+
+  const [p] = planCleanup([{ path: '/x', branch: 'crew/5-x', id: 5 }], { issueState: () => 'CLOSED', dirty: () => false, unsaved: () => false, ignored: () => null });
+  assert.equal(p.remove, false, 'git could not tell');
 });
 
 test('old logs are pruned: the newest are kept, older ones only while recent', () => {

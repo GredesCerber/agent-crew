@@ -13,6 +13,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 - In a cloud session `crew pr merge` fast-forwards `main` in the project folder after the merge, as it does elsewhere (#287).
 - The READMEs say that the operator warnings of Claude Code cover its PowerShell tool (#287).
 - While GitHub Actions are blocked, `crew tick` also checks a PR whose `check` job GitHub failed without running a step. Before, it took that job for a finished check, ran nothing, and the author was told to fix a red check that never ran (#286).
+- `crew task cleanup` (`crew task next` runs it too) keeps the folder of a closed task that has git-ignored files of its own, such as a changed `.env` or a local database, and names them; before, they were deleted with the folder. Packages, build output, caches, logs and files the main folder has with the same content do not keep it (#287).
+- The queue, `crew merge-ready` and the board go by the newest `check` of a commit: an older green one no longer hides a later failure. This matters where `main` is not protected (#287).
+- `crew check` skips a step such as `npm --prefix web run test --if-present` when `package.json` has no such script, and says so. Before, the step counted as passed. A project where no other step runs on the changed code now gets `not_verified` until it has the script (#287).
 - `crew eval` no longer scores a run the host cut short (usage limit, sign-in or API error) as a failed task: it is left out of the metrics, counted in `host_errors`, and the report is a warning. After a usage limit the agent is not launched again (#277).
 
 ## [0.28.2] — 2026-12-24

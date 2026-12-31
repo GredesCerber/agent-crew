@@ -11,6 +11,7 @@ import { fileURLToPath } from 'node:url';
 import { outcomeOf, isNonCode, checkLine, changedFiles } from '../src/commands/check.js';
 import { spikeFiles } from '../src/commands/discover.js';
 import { checkPr } from '../src/core/localci.js';
+import { missingScript } from '../src/core/deps.js';
 
 const CREW = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'crew.js');
 // CI is cleared: these runs are a developer's machine unless a test sets it.
@@ -112,6 +113,34 @@ test('a step ran and passed -> pass, verified', () => {
   assert.equal(r.out.status, 'success');
   assert.equal(r.out.artifacts.outcome, 'pass');
   assert.equal(r.out.artifacts.verified, true);
+});
+
+test('#287: npm run <script> --if-present without such a script -> skipped with the reason, not passed', () => {
+  const steps = [
+    { name: 'web-lint', run: 'node -e "0"', when_exists: 'web/package.json' },
+    { name: 'web-test', run: 'npm --prefix web run test --if-present', when_exists: 'web/package.json' },
+  ];
+  const { dir, base } = fixture({ 'web/package.json': '{"scripts":{"build":"x"}}' }, steps);
+  commit(dir, 'web/app.js', 'export {};\n');
+  const r = crew(['check'], dir, { CREW_BASE_SHA: base });
+  assert.equal(r.out.artifacts.outcome, 'pass');
+  assert.match(r.out.summary, /\(web-lint; skipped: web-test \(web\/package\.json has no "test" script\)\)/);
+  const only = fixture({ 'web/package.json': '{}' }, [steps[1]]);
+  commit(only.dir, 'web/app.js', 'export {};\n');
+  assert.equal(crew(['check'], only.dir, { CREW_BASE_SHA: only.base }).out.error.code, 'not_verified', 'nothing else ran');
+
+  // with the script the step runs, and its result counts
+  commit(dir, 'web/package.json', '{"scripts":{"test":"node -e \\"process.exit(3)\\""}}');
+  assert.deepEqual(crew(['check'], dir, { CREW_BASE_SHA: base }).out.artifacts.failed, ['web-test']);
+  // only the plain command is read; anything else is left to npm
+  for (const run of ['npm run test --workspaces --if-present', 'npm run test --if-present && node x.js', 'npm run test', 'npm --prefix nowhere run test --if-present']) {
+    assert.equal(missingScript({ run }, dir), null, run);
+  }
+  assert.equal(missingScript({ run: 'npm run test --if-present', cwd: 'web' }, only.dir), 'web/package.json has no "test" script');
+  for (const stack of ['web-node', 'web-fastapi']) {
+    const { check } = JSON.parse(readFileSync(join(dirname(CREW), '..', 'templates', 'stacks', `${stack}.json`), 'utf8'));
+    for (const s of check.filter((x) => /--if-present/.test(x.run))) assert.match(missingScript(s, only.dir) ?? '', s.run.includes('--prefix web') ? /has no/ : /^$/, `${stack}: ${s.name}`);
+  }
 });
 
 test('a required tool is missing on this machine -> deferred to CI (warning, submittable); in CI the same step fails', () => {

@@ -193,6 +193,26 @@ test('PR queue: the team reviewer first, the others after the fallback; own PR a
   assert.deepEqual(prChecks({ statusCheckRollup: [{ name: 'guard', conclusion: 'CANCELLED' }, { context: 'crew-guard', state: 'PENDING' }] }), { check: null, guard: 'pending' });
 });
 
+test('#287: the newest result of a check counts, whatever an older one said', () => {
+  const at = (h) => `2026-11-10T${h}:00:00Z`;
+  const run = (conclusion, h, over = {}) => ({ name: 'check', workflowName: 'crew', status: 'COMPLETED', conclusion, startedAt: at(h), ...over });
+  const status = (state, h, context = 'check') => ({ context, state, startedAt: at(h) });
+  const cases = [
+    ['green, then red: red', [run('SUCCESS', '09'), run('FAILURE', '10')], 'failure'],
+    ['red, then green (a rerun): green', [run('FAILURE', '09'), run('SUCCESS', '10')], 'success'],
+    ['green, and running again', [run('SUCCESS', '09'), run('', '10', { status: 'IN_PROGRESS' })], 'pending'],
+    ['a job that never ran, then crew tick checked it here (#286)', [run('FAILURE', '09'), status('SUCCESS', '10')], 'success'],
+    ['the same, and the check here is red', [run('FAILURE', '09'), status('FAILURE', '10')], 'failure'],
+    ['checked here, then Actions came back and it failed', [status('SUCCESS', '09'), run('FAILURE', '10')], 'failure'],
+    ['over REST: no workflow names, statuses have createdAt', [{ name: 'check', status: 'COMPLETED', conclusion: 'FAILURE', startedAt: at('09') }, { context: 'check', state: 'SUCCESS', createdAt: at('10') }], 'success'],
+    ['times that tell nothing: the red one counts', [{ name: 'check', conclusion: 'SUCCESS' }, { name: 'check', conclusion: 'FAILURE' }], 'failure'],
+    ['a red check job of another workflow', [run('FAILURE', '08', { workflowName: 'docs' }), run('SUCCESS', '10')], 'failure'],
+  ];
+  for (const [name, rollup, want] of cases) for (const order of [rollup, [...rollup].reverse()]) assert.equal(prChecks({ statusCheckRollup: order }).check, want, name);
+  const [stale] = prQueue([pr(31, { risk: 'high', comments: [review('claude@cap')], checks: [run('SUCCESS', '09'), run('FAILURE', '10'), status('SUCCESS', '10', 'crew-guard')] })], { me: 'crew-merge-ready', config: cfg, now: NOW });
+  assert.equal(stale.kind, 'fix', 'crew merge-ready does not merge it');
+});
+
 test('Fable review: own PR with changes/conflict - first; a conflict is not merged; a fork is not reviewed; low/med without auto-merge - merge', () => {
   const green = [{ name: 'check', conclusion: 'SUCCESS' }, { context: 'crew-guard', state: 'SUCCESS' }];
   const approved = [review('claude@cap')];

@@ -9,7 +9,7 @@ import { runShell, run, git, gitPaths, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { checkLease } from '../core/lease.js';
 import { claimedUnderOtherName, otherNameRecovery } from '../core/session.js';
-import { depsState } from '../core/deps.js';
+import { depsState, missingScript } from '../core/deps.js';
 
 const tail = (s, n = 20) => s.trim().split('\n').slice(-n).join('\n');
 
@@ -205,6 +205,11 @@ export default {
           continue;
         }
         results.push({ name: s.name, ok: true, skipped: true, reason: `${s.when_exists} is missing`, exit: 0, excerpt: '' });
+        continue;
+      }
+      const noScript = missingScript(s, root);
+      if (noScript) {
+        results.push({ name: s.name, ok: true, skipped: true, reason: noScript, exit: 0, excerpt: '' });
         continue;
       }
       // requires: tools the step needs (e.g. docker). At the hackathon a Docker test in main blocked every

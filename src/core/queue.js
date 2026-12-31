@@ -5,6 +5,7 @@ import { authorAgent, linkedIssue, reviewPolicy, needsHumanMerge, reviewState, r
 import { labelValue, tierAllows } from './issues.js';
 import { isOtherVendor, mayBeAuthor } from './reviewer.js';
 import { sameAgent } from './session.js';
+import { CHECK_WORKFLOW, newestOf } from './localci.js';
 import { gh as ghReal } from './exec.js';
 
 /** What the queue needs of each open PR: body (author agent), comments (reviews), checks, commits (who wrote code). */
@@ -56,20 +57,24 @@ export const unlabeledText = (x) => (x?.risk_unlabeled ? ` [risk label missing, 
 
 /**
  * PR check summary from statusCheckRollup: { check, guard } -> 'success' | 'failure' | 'pending' | null.
- * Reruns of one check produce several entries: any success counts as success (the merge is still guarded by main protection).
+ * A check can report several times on one commit: the result that started last counts, so an older green one does not
+ * hide a later failure where main is not protected (#287). The status crew tick posts stands for the crew workflow's
+ * `check`, so it takes the place of a job GitHub never started (#286). A `check` job of another workflow counts too.
  */
 export function prChecks(pr) {
-  const seen = { check: [], guard: [] };
+  const seen = { check: new Map(), guard: new Map() };
   let guardText = '';
   for (const c of pr.statusCheckRollup ?? []) {
     const name = c.name ?? c.context;
     const key = name === 'check' ? 'check' : name === 'crew-guard' ? 'guard' : null;
-    if (key) seen[key].push(String(c.conclusion || c.state || '').toUpperCase());
+    const from = c.workflowName || CHECK_WORKFLOW;
+    if (key) seen[key].set(from, [...(seen[key].get(from) ?? []), c]);
     if (key === 'guard' && c.description) guardText = c.description;
   }
-  const sum = (xs) => {
-    if (!xs.length) return null;
-    if (xs.includes('SUCCESS')) return 'success';
+  const sum = (bySource) => {
+    if (!bySource.size) return null;
+    const xs = [...bySource.values()].flatMap(newestOf).map((c) => String(c.conclusion || c.state || '').toUpperCase());
+    if (xs.every((s) => s === 'SUCCESS')) return 'success';
     if (xs.some((s) => ['FAILURE', 'ERROR', 'TIMED_OUT', 'ACTION_REQUIRED'].includes(s))) return 'failure';
     return 'pending';
   };

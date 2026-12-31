@@ -4,7 +4,7 @@ import { depsState, installLine, needsInstall } from '../core/deps.js';
 import { basename, join, resolve, dirname, win32 } from 'node:path';
 import { cpSync, existsSync, readFileSync, realpathSync, mkdirSync, writeFileSync, readdirSync, rmdirSync } from 'node:fs';
 import { ok, warn, fail, CrewError } from '../core/output.js';
-import { git, run, ghJson } from '../core/exec.js';
+import { git, gitPaths, run, ghJson } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import {
   listIssues, viewIssue, setStatus, comment, marker, currentOwner, parseMarkers, ownerState, safeText,
@@ -929,11 +929,13 @@ export function taskWorktrees(porcelain = '') {
 }
 
 /**
- * What to delete (pure function). We delete only the folder of a task that is closed, with no uncommitted changes
- * and no commits missing from origin/main or from the branch on GitHub. Everything else is kept, with the reason.
+ * What to delete (pure function). We delete only the folder of a task that is closed, with no uncommitted changes,
+ * no commits missing from origin/main or from the branch on GitHub and no ignored files of its own. Everything else is
+ * kept, with the reason.
  * dirty and unsaved answer true, false, or null when git could not tell: that is never taken for "nothing to lose" (#283).
+ * ignored: the git-ignored files only this folder has (ignoredFiles below), or null when git could not tell (#287).
  */
-export function planCleanup(worktrees, { issueState, dirty, unsaved }) {
+export function planCleanup(worktrees, { issueState, dirty, unsaved, ignored = () => [] }) {
   return worktrees.map((w) => {
     const state = issueState(w.id);
     const lost = () => {
@@ -942,7 +944,10 @@ export function planCleanup(worktrees, { issueState, dirty, unsaved }) {
       if (changes === null) return 'git could not tell whether it has uncommitted changes';
       const commits = unsaved(w);
       if (commits) return 'has commits that are neither in main nor on GitHub';
-      return commits === null ? 'git could not tell whether its commits are in main or on GitHub' : null;
+      if (commits === null) return 'git could not tell whether its commits are in main or on GitHub';
+      const files = ignored(w);
+      if (files === null) return 'git could not tell which ignored files it has';
+      return files.length ? `has git-ignored files that would be lost with it: ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` (+${files.length - 5} more)` : ''}; save what you need, then delete them there` : null;
     };
     const why = state !== 'CLOSED' ? `task #${w.id} is still ${state ? state.toLowerCase() : 'not found'}` : lost();
     return { ...w, remove: !why, why };
@@ -951,6 +956,28 @@ export function planCleanup(worktrees, { issueState, dirty, unsaved }) {
 
 /** Did a git command that lists something find any? null when it failed: an empty answer then means nothing (#283). */
 const listed = (r) => (r.code === 0 ? r.stdout.trim() !== '' : null);
+
+/** Ignored paths a tool makes again: packages, build output, caches, logs, crew's own files, an agent's local settings. */
+const MADE_AGAIN = new RegExp([
+  String.raw`(^|/)(\.crew|node_modules|\.pnpm-store|\.yarn|bower_components|vendor|\.?venv|__pycache__|[^/]+\.egg-info|\.gradle|\.terraform)(/|$)`,
+  String.raw`(^|/)(dist|build|out|target|bin|obj|coverage|htmlcov|\.next|\.nuxt|\.output|\.svelte-kit|\.vite|\.turbo|\.parcel-cache|\.cache|\.(pytest|ruff|mypy)_cache|\.tox|\.nyc_output|test-results|playwright-report|\.playwright-mcp)(/|$)`,
+  String.raw`(^|/)(\.DS_Store|Thumbs\.db|\.eslintcache|\.coverage|next-env\.d\.ts|\.claude/settings\.local\.json)$`,
+  String.raw`\.(pyc|pyo|log|tsbuildinfo)$`,
+].join('|'));
+
+/**
+ * The git-ignored files of a task folder that go with it for good (#287): git status does not list them and git
+ * worktree remove deletes them without a word. Left out: what a tool makes again, the agent configs crew copied there,
+ * and a file the main folder has with the same content. → paths, or null when git could not tell.
+ */
+export function ignoredFiles(folder, root) {
+  const r = gitPaths(['status', '--porcelain', '--ignored=matching'], { cwd: folder, allowFail: true });
+  if (r.code !== 0) return null;
+  const copied = localAgentFiles(root);
+  const same = (p) => { try { return readFileSync(join(folder, p)).equals(readFileSync(join(root, p))); } catch { return false; } };
+  return r.paths.filter((l) => l.startsWith('!! ')).map((l) => l.slice(3))
+    .filter((p) => !MADE_AGAIN.test(p) && !copied.some((c) => `${p}/`.startsWith(`${c}/`)) && !same(p));
+}
 
 /**
  * The folders of closed tasks go away by themselves: crew task next runs the same safe cleanup (closed, nothing
@@ -1028,6 +1055,7 @@ const cleanup = {
       // branch commits that are on no branch of origin: not in the default one, whatever its name, nor in the branch's
       // own copy on GitHub (if it was not deleted)
       unsaved: (w) => listed(git(['log', '--oneline', `refs/heads/${w.branch}`, '--not', '--remotes=origin'], { cwd: root, allowFail: true })),
+      ignored: (w) => (existsSync(w.path) ? ignoredFiles(w.path, root) : []),
     });
     const removed = [];
     if (!dry_run) {
@@ -1047,7 +1075,7 @@ const cleanup = {
     const would = plan.filter((p) => p.remove).map((p) => p.path);
     return ok(dry_run ? `Task folders to remove: ${would.length}, kept: ${kept.length} (dry-run)` : `Task folders removed: ${removed.length}, kept: ${kept.length}`, {
       artifacts: { removed, would_remove: dry_run ? would : [], kept },
-      next_actions: kept.length ? ['kept ones — see the reason in kept; a human needs to save or discard uncommitted work'] : ['crew task next'],
+      next_actions: kept.length ? ['kept ones — see the reason in kept; a human needs to save or discard uncommitted work and ignored files'] : ['crew task next'],
     });
   },
 };
