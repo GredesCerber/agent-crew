@@ -8,7 +8,8 @@ import { gh, git } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
 import { linkedIssue, taskOfBranch } from '../core/guard.js';
 import { labelValue } from '../core/issues.js';
-import { CHECK_CONTEXT, CHECK_WORKFLOW, isOwnStatus, isRunning, newestOf, timeOf } from '../core/localci.js';
+import { CHECK_CONTEXT, CHECK_WORKFLOW, isOwnStatus } from '../core/localci.js';
+import { isRunning, newestOf, timeOf } from '../core/check-times.js';
 import taskCommands, { keptForPerson, mainRepoRoot } from './task.js';
 
 const GREEN = new Set(['SUCCESS', 'SKIPPED', 'NEUTRAL']);

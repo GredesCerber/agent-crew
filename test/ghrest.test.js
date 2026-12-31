@@ -7,6 +7,7 @@ import { ghViaRest, parseGhArgs, REST_COMMANDS } from '../src/core/ghrest.js';
 import { restMode } from '../src/core/exec.js';
 import { pastGates } from '../src/core/flow.js';
 import { checksVerdict } from '../src/commands/pr-merge.js';
+import mergeReadyCmd from '../src/commands/merge-ready.js';
 
 /** A fake GitHub REST API: routes by "METHOD path" (query string stripped), records every call. */
 function fakeApi(routes) {
@@ -239,6 +240,37 @@ test('pr list: checks from check runs (latest per name) and statuses, mergeable,
   assert.deepEqual(p.statusCheckRollup.map((c) => [c.name ?? c.context, c.conclusion || c.state]), [['check', 'SUCCESS'], ['crew-guard', 'PENDING']]);
   assert.equal(p.statusCheckRollup[1].description, 'waiting for review');
   assert.deepEqual([p.mergeable, p.isDraft, p.author, p.isCrossRepository, p.autoMergeRequest], ['CONFLICTING', false, { login: 'bob' }, false, null]);
+});
+
+/** What crew merge-ready merges over REST: one PR of the open list, whose checks GitHub reports as given. */
+function mergeReady(routes) {
+  const pr = { number: 12, title: 'Fix', body: 'Closes #5', state: 'open', head: { sha: 'abc', ref: 'crew/5-x', repo: { full_name: 'acme/shop' } }, base: { sha: 'b0', repo: { full_name: 'acme/shop' } }, user: user('bob'), labels: [{ name: 'risk:low' }], created_at: '2026-11-26T09:00:00Z', mergeable: true };
+  const f = fakeApi({
+    'GET repos/{owner}/{repo}/pulls': [pr],
+    'GET repos/{owner}/{repo}/pulls/12': pr,
+    'GET repos/{owner}/{repo}/pulls/12/commits': [],
+    'GET repos/{owner}/{repo}/issues/12/comments': [],
+    'GET repos/{owner}/{repo}/commits/abc/check-runs': { check_runs: [] },
+    'GET repos/{owner}/{repo}/commits/abc/statuses': [{ context: 'crew-guard', state: 'success', created_at: '2026-11-26T09:00:00Z' }],
+    ...routes,
+  });
+  const r = mergeReadyCmd.run({ dry_run: true }, { config: { review: { approvals: 0, auto_merge: true } }, gh: (args) => ghViaRest(args, { api: f.api }) });
+  return { ready: r.artifacts.ready, asked: f.calls.filter((c) => c.path.includes('/actions/runs')).length };
+}
+/** A `check` run as the REST API lists it; hours of one day, or a queued one without them. */
+const checkRun = (suite, conclusion, from, to) => ({
+  name: 'check', check_suite: { id: suite }, status: conclusion ? 'completed' : 'queued', conclusion,
+  started_at: from ? `2026-11-26T${from}:00:00Z` : null, completed_at: to ? `2026-11-26T${to}:00:00Z` : null,
+});
+const checkRuns = (...check_runs) => ({ 'GET repos/{owner}/{repo}/commits/abc/check-runs': { check_runs } });
+
+test('merge-ready over REST waits for a check that is queued again and for each of two that overlapped', () => {
+  const ci = { 'GET repos/{owner}/{repo}/actions/runs': { workflow_runs: [1, 2].map((id) => ({ check_suite_id: id, name: 'crew' })) } };
+  const ready = (...runs) => [runs, [...runs].reverse()].map((order) => mergeReady({ ...ci, ...checkRuns(...order) }).ready);
+  assert.deepEqual(ready(checkRun(1, 'success', 10, 11)), [[12], [12]]);
+  assert.deepEqual(ready(checkRun(1, 'success', 10, 11), checkRun(2, null)), [[], []], 'queued: GitHub gives no start time yet');
+  assert.deepEqual(ready(checkRun(1, 'failure', 10, 12), checkRun(2, 'success', 11, 13)), [[], []], 'at the same time');
+  assert.deepEqual(ready(checkRun(1, 'failure', 10, 11), checkRun(2, 'success', 12, 13)), [[12], [12]], 'a rerun');
 });
 
 test('#284: pr view names the workflow of same-named checks, asked only when a name occurs in several suites', () => {

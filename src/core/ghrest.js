@@ -4,6 +4,8 @@
 // api(method, path, body) → { code, data, stderr } is passed in, so this module has no I/O of its own and tests stub it.
 // api.many(paths), when there, asks several GETs at the same time (#258): → the answers in the same order, or null.
 
+import { newestOf } from './check-times.js';
+
 const VALUE_FLAGS = new Set(['--state', '--label', '--limit', '--json', '--search', '--title', '--body', '--body-file', '--assignee',
   '--add-label', '--remove-label', '--add-assignee', '--remove-assignee', '--reason', '--comment', '--head', '--base', '--color',
   '--description', '-q', '--jq', '--match-head-commit', '-R', '--repo']);
@@ -249,19 +251,15 @@ function rollup(ctx, sha, { workflows = false } = {}) {
   if (runs.code !== 0 || statuses.code !== 0 || !Array.isArray(runs.data?.check_runs) || !Array.isArray(statuses.data)) ctx.unread.add(sha);
   const all = runs.data?.check_runs ?? [];
   const shared = workflows ? sharedNames(ctx, sha, all, Array.isArray(statuses.data) ? statuses.data : []) : new Map();
-  // one row per check name, its latest run (gh pr checks does the same; reruns of a workflow add older runs here)
-  const latest = new Map();
-  for (const c of all) {
-    if (shared.has(c)) continue;
-    const t = Date.parse(c.started_at ?? c.completed_at ?? '') || 0;
-    const had = latest.get(c.name);
-    if (!had || t > had.t) latest.set(c.name, { t, c });
-  }
-  const rows = [...[...latest.values()].map(({ c }) => c), ...shared.keys()];
-  const out = rows.map((c) => ({
+  const row = (c) => ({
     name: c.name, ...(shared.has(c) ? { workflowName: shared.get(c) } : {}), status: up(c.status), conclusion: up(c.conclusion) ?? '', detailsUrl: c.details_url ?? c.html_url,
     startedAt: c.started_at ?? null, completedAt: c.completed_at ?? null,
-  }));
+  });
+  // one row per check name, its latest run (gh pr checks does the same; reruns of a workflow add older runs here);
+  // runs that overlapped each keep theirs, and one that waits for a runner has no start time but is the latest
+  const byName = new Map();
+  for (const c of all) if (!shared.has(c)) byName.set(c.name, [...(byName.get(c.name) ?? []), row(c)]);
+  const out = [...[...byName.values()].flatMap(newestOf), ...[...shared.keys()].map(row)];
   const seen = new Set();
   for (const s of Array.isArray(statuses.data) ? statuses.data : []) {
     if (seen.has(s.context)) continue; // newest first: the latest state of each context

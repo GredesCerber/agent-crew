@@ -5,7 +5,8 @@ import { authorAgent, linkedIssue, reviewPolicy, needsHumanMerge, reviewState, r
 import { labelValue, tierAllows } from './issues.js';
 import { isOtherVendor, mayBeAuthor } from './reviewer.js';
 import { sameAgent } from './session.js';
-import { CHECK_WORKFLOW, newestOf } from './localci.js';
+import { CHECK_WORKFLOW } from './localci.js';
+import { newestOf } from './check-times.js';
 import { gh as ghReal } from './exec.js';
 
 /** What the queue needs of each open PR: body (author agent), comments (reviews), checks, commits (who wrote code). */
