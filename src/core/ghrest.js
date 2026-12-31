@@ -294,6 +294,7 @@ function prShape(pr, fields, ctx, opts) {
     headRefOid: pr.head?.sha ?? null,
     headRefName: pr.head?.ref ?? null,
     baseRefOid: pr.base?.sha ?? null,
+    baseRefName: pr.base?.ref ?? null,
     createdAt: pr.created_at,
     mergedAt: pr.merged_at ?? null,
     closedAt: pr.closed_at ?? null,
@@ -306,6 +307,8 @@ function prShape(pr, fields, ctx, opts) {
     autoMergeRequest: pr.auto_merge ? { enabledAt: null, mergeMethod: up(pr.auto_merge.merge_method) } : null,
     mergeable: detail.mergeable === true ? 'MERGEABLE' : detail.mergeable === false ? 'CONFLICTING' : 'UNKNOWN',
     mergedBy: detail.merged_by ? { login: detail.merged_by.login } : null,
+    // on a PR that is not merged, merge_commit_sha is GitHub's own test merge
+    mergeCommit: pr.merged_at && pr.merge_commit_sha ? { oid: pr.merge_commit_sha } : null,
   };
   if (need('comments')) all.comments = ctx.comments(pr.number);
   if (need('statusCheckRollup')) all.statusCheckRollup = rollup(ctx, pr.head?.sha, opts);

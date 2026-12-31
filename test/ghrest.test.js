@@ -267,6 +267,12 @@ test('#284: pr view names the workflow of same-named checks, asked only when a n
   assert.equal(asked(run(['pr', 'list', '--json', 'number,statusCheckRollup'], routes(runs, workflows))), 0, 'a list stays as quick as before (#258)');
 });
 
+test('#287: baseRefName, and mergeCommit of a merged PR only: crew pr merge pulls main by them', () => {
+  const view = (over) => json(run(['pr', 'view', '12', '--json', 'baseRefName,mergeCommit'], { 'GET repos/{owner}/{repo}/pulls/12': { number: 12, base: { ref: 'main', sha: 'b0' }, head: { sha: 'abc' }, merge_commit_sha: 'feed', ...over } }).r);
+  assert.deepEqual(view({ state: 'closed', merged_at: merged }), { baseRefName: 'main', mergeCommit: { oid: 'feed' } });
+  assert.deepEqual(view({ state: 'open', merged_at: null }), { baseRefName: 'main', mergeCommit: null }, 'an open PR has only a test merge');
+});
+
 test('#170: a malformed branch lookup over REST is distinct from an empty PR list', () => {
   const lookup = data => run(['pr', 'view', 'crew/7-thing', '--json', 'url,state'], { 'GET repos/{owner}/{repo}/pulls': data }).r;
   assert.equal(lookup([]).stderr, 'no pull requests found for branch "crew/7-thing"');

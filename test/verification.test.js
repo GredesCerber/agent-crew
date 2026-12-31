@@ -126,6 +126,20 @@ test('a required tool is missing on this machine -> deferred to CI (warning, sub
   assert.equal(ci.code, 1);
 });
 
+test('#287: a commit made while the steps run is not the one the receipt names', () => {
+  const makes = "const { execFileSync } = require('node:child_process'); const g = (...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a]); g('add', '-A'); g('commit', '-q', '--allow-empty', '-m', 'meanwhile');";
+  const { dir, base } = fixture({ 'step.cjs': makes }, [{ name: 'test', run: 'node step.cjs' }]);
+  const clean = crew(['check'], dir);
+  assert.equal(clean.out.status, 'success', JSON.stringify(clean.out));
+  assert.notEqual(g(dir, 'rev-parse', 'HEAD').stdout.trim(), base, 'the step committed');
+  assert.deepEqual([clean.out.artifacts.sha, lastCheck(dir).sha, lastCheck(dir).dirty], [base, base, false]);
+  // the same with work that was not committed when the check started: the clean tree at the end does not describe it
+  writeFileSync(join(dir, 'app.js'), 'export {};\n');
+  crew(['check'], dir);
+  assert.equal(g(dir, 'status', '--porcelain').stdout, '');
+  assert.equal(lastCheck(dir).dirty, true);
+});
+
 test('R3: crew pr open refuses a check that verified nothing, also from a last-check.json written by an older crew', () => {
   const { dir } = fixture();
   g(dir, 'checkout', '-q', '-b', 'crew/1-demo');

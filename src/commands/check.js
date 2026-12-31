@@ -188,6 +188,10 @@ export default {
     if (id) leaseCheck({ id, me: agentId() });
     // The commit this change is compared with (#10, #12); null when unknown (no origin/main, no CREW_BASE_SHA).
     const base = resolveBase(root, { base: deps.base });
+    // The receipt names the commit the steps started on: one made while they ran was not tested as a whole (#287).
+    const sha = git(['rev-parse', 'HEAD'], { cwd: root, allowFail: true }).stdout;
+    const isDirty = () => git(['status', '--porcelain'], { cwd: root, allowFail: true }).stdout !== '';
+    const dirtyBefore = isDirty();
     const results = [];
     let log = '';
     for (const s of steps) {
@@ -238,8 +242,7 @@ export default {
       if (!passed && s.stop_on_fail !== false) break;
     }
     writeFileSync(logPath, log);
-    const sha = git(['rev-parse', 'HEAD'], { cwd: root, allowFail: true }).stdout;
-    const dirty = git(['status', '--porcelain'], { cwd: root, allowFail: true }).stdout !== '';
+    const dirty = dirtyBefore || isDirty();
     const partial = !!only;
     const passedSteps = results.every((r) => r.ok) && results.length === steps.length;
     // What the run proved, against what changed since the base (#10): skipped steps prove nothing.
