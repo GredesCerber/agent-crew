@@ -194,6 +194,19 @@ test('#258: checks GitHub did not answer about are marked, also when only half o
   assert.deepEqual(json(ghViaRest(MERGED, { api: odd.api })).filter((p) => p.checksUnread).map((p) => p.number), [104]);
 });
 
+test('#258: the workflows of the open PRs that need them are asked at the same time too; closed PRs do without', () => {
+  const twice = { check_runs: [checkRun(1, 'failure', 10, 11), checkRun(2, 'success', 12, 13)] };
+  const shas = [101, 102, 103, 104];
+  const g = manyApi({ routes: Object.fromEntries(shas.map((n) => [`GET repos/{owner}/{repo}/commits/s${n}/check-runs`, twice])) });
+  const list = (state) => json(ghViaRest(['pr', 'list', '--state', state, '--limit', '40', '--json', 'number,statusCheckRollup'], { api: g.api }));
+  list('open');
+  assert.deepEqual(g.batches.map((b) => b.length), [80, 4]);
+  assert.ok(g.batches[1].every((p) => p.includes('/actions/runs')));
+  assert.equal(g.live.length, 1, 'one by one: only the list itself');
+  list('merged');
+  assert.deepEqual(g.batches.map((b) => b.length), [80, 4, 80]);
+});
+
 test('#258: one PR by number is read once', () => {
   const g = manyApi();
   const got = json(ghViaRest(['pr', 'view', '107', '--json', 'number,mergedBy,statusCheckRollup,comments'], { api: g.api }));
@@ -271,6 +284,19 @@ test('merge-ready over REST waits for a check that is queued again and for each 
   assert.deepEqual(ready(checkRun(1, 'success', 10, 11), checkRun(2, null)), [[], []], 'queued: GitHub gives no start time yet');
   assert.deepEqual(ready(checkRun(1, 'failure', 10, 12), checkRun(2, 'success', 11, 13)), [[], []], 'at the same time');
   assert.deepEqual(ready(checkRun(1, 'failure', 10, 11), checkRun(2, 'success', 12, 13)), [[12], [12]], 'a rerun');
+});
+
+test('merge-ready over REST tells a check of another workflow from a rerun, and asks only when one of them did not pass', () => {
+  const workflows = (...names) => ({ 'GET repos/{owner}/{repo}/actions/runs': { workflow_runs: names.map((name, i) => ({ check_suite_id: i + 1, name })) } });
+  const runs = checkRuns(checkRun(1, 'failure', 10, 11), checkRun(2, 'success', 12, 13));
+  assert.deepEqual(mergeReady({ ...workflows('api', 'crew'), ...runs }), { ready: [], asked: 1 }, 'both workflows have to pass');
+  assert.deepEqual(mergeReady({ ...workflows('crew', 'crew'), ...runs }), { ready: [12], asked: 1 }, 'the same workflow ran again');
+  assert.deepEqual(mergeReady({ ...workflows('api', 'crew'), ...checkRuns(checkRun(1, 'success', 10, 11), checkRun(2, 'success', 12, 13)) }), { ready: [12], asked: 0 });
+  // the status crew tick posts stands for the check of the crew workflow only
+  const status = { 'GET repos/{owner}/{repo}/commits/abc/statuses': ['check', 'crew-guard'].map((context) => ({ context, state: 'success', description: '', created_at: '2026-11-26T12:00:00Z' })) };
+  const one = checkRuns(checkRun(1, 'failure', 10, 11));
+  assert.deepEqual(mergeReady({ ...workflows('api'), ...one, ...status }), { ready: [], asked: 1 });
+  assert.deepEqual(mergeReady({ ...workflows('crew'), ...one, ...status }), { ready: [12], asked: 1 });
 });
 
 test('#284: pr view names the workflow of same-named checks, asked only when a name occurs in several suites', () => {
