@@ -21,25 +21,53 @@ function originRepo(root) {
 
 const OTHER_IGNORES = ['node_modules/', '__pycache__/', '.venv/', 'dist/'];
 
+/** Does one part of a .gitignore line fit a name? A [group] counts as any character. */
+const like = (part, name) => new RegExp(`^${part.replace(/\\/g, '').replace(/\[[^\]]+\]|\*+|[?.+^${}()|[\]]/g, (m) => (m[0] === '*' ? '.*' : m === '?' || m.length > 1 ? '.' : `\\${m}`))}$`).test(name);
+
+/**
+ * Does this line of a project decide about the entry, or about files in that folder? Then a folder entry of crew would
+ * change what the line says. That is an !exception that fits the entry or a path in it, and a line such as dist/* or
+ * dist/**: it ignores what is in the folder one by one, so that exceptions work. Not counted: a name that may be in any
+ * folder (!.env.example, !*.md), else it would keep out node_modules/ too.
+ */
+function decides(line, entry) {
+  const not = line.startsWith('!');
+  const path = line.replace(/^!/, '').replace(/\/+$/, '');
+  const parts = path.replace(/^(\*\*)?\//, '').split('/');
+  const want = entry.split('/').filter(Boolean);
+  // the line from its part `from` on against the entry from its part `skip` on
+  const fits = (from, skip) => want.slice(skip).every((name, i) => parts.slice(from, from + i + 1).includes('**') || like(parts[from + i] ?? '', name))
+    && (not || /^\*/.test(parts[from + want.length - skip] ?? ''));
+  // an entry such as dist/ is a folder at any depth: a part of the line has to name it, * alone does not
+  if (want.length === 1 && entry.endsWith('/')) return parts.some((p, i) => !/^\*+$/.test(p) && fits(i, 0));
+  return !path.includes('/') || path.startsWith('**/') ? want.some((_, i) => fits(0, i)) : fits(0, 0);
+}
+
 /**
  * The text of .gitignore: crew's entries, and every line a project already has. git goes by the last line that matches,
  * so what is missing goes above the project's lines, and its own !exceptions keep their effect. git never looks into an
- * ignored folder: a folder entry that would undo an exception inside it is left out. local: the entries of the
- * "# crew: local files" section, which crew task claim reads, so they are looked for there and put there.
+ * ignored folder, so a folder entry is left out where the project decides about files in it. local: the entries of the
+ * "# crew: local files" section, which crew task claim reads, so they are looked for there and put there; a section
+ * the project already has may be below its exceptions, so there a file entry is left out for them too.
+ * → { text, left }: left are the entries left out. The secrets (.env, .env.*) are no folders, so never among them.
  */
 export function mergeIgnore(text, local) {
   const own = text.replace(/^\xEF\xBB\xBF/, ''); // read as latin1: a byte order mark stays the first thing in the file
   const lines = own.split('\n');
   const cr = own.includes('\r\n') ? '\r' : '';
-  const bare = (l) => l.trim().replace(/\/$/, '');
-  const has = new Set(lines.map(bare));
-  const kept = lines.map((l) => l.trim()).filter((l) => l.startsWith('!')).map((l) => bare(l.slice(1)).replace(/^\//, ''));
-  const fits = (e) => !e.endsWith('/') || !kept.some((k) => `/${k}/`.includes(`/${e}`));
-  const missing = (entries) => entries.filter((e) => !has.has(bare(e)) && fits(e));
+  const rules = lines.map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+  const has = (e) => rules.includes(e) || (e.endsWith('/') && rules.includes(e.slice(0, -1)));
+  const section = lines.findIndex((l) => l.trim() === LOCAL_SECTION);
+  const left = [];
+  const fits = (e) => {
+    const out = (e.endsWith('/') || (section >= 0 && local.includes(e))) && rules.some((l) => decides(l, e));
+    if (out) left.push(e);
+    return !out;
+  };
+  const missing = (entries) => entries.filter((e) => !has(e) && fits(e));
 
   const listed = sectionEntries(own);
-  const add = ['.crew/', ...local].filter((e) => !listed.includes(e) && fits(e) && !kept.includes(e));
-  const section = lines.findIndex((l) => l.trim() === LOCAL_SECTION);
+  const add = ['.crew/', ...local].filter((e) => !listed.includes(e) && fits(e));
   if (section >= 0 && add.length) {
     const at = section + 1 + listed.length;
     if (at === lines.length) { lines[at - 1] += cr; lines.push(''); } // the last line had no line end
@@ -49,7 +77,7 @@ export function mergeIgnore(text, local) {
   if (secrets.includes('.env.*')) secrets.push('!.env.example');
   const blocks = [section < 0 && add.length ? [LOCAL_SECTION, ...add] : [], secrets.length ? ['# secrets', ...secrets] : [], missing(OTHER_IGNORES)].filter((b) => b.length);
   const above = blocks.map((b) => b.map((l) => `${l}${cr}\n`).join('')).join(`${cr}\n`);
-  return text.slice(0, text.length - own.length) + above + (above && own ? `${cr}\n` : '') + lines.join('\n');
+  return { text: text.slice(0, text.length - own.length) + above + (above && own ? `${cr}\n` : '') + lines.join('\n'), left };
 }
 
 export default {
@@ -137,12 +165,14 @@ export default {
       writeFileSync(join(root, f.path), f.content);
     }
     const ignoreFile = join(root, '.gitignore');
-    writeFileSync(ignoreFile, mergeIgnore(existsSync(ignoreFile) ? readFileSync(ignoreFile, 'latin1') : '', ignoreEntries(files)), 'latin1');
+    const ignore = mergeIgnore(existsSync(ignoreFile) ? readFileSync(ignoreFile, 'latin1') : '', ignoreEntries(files));
+    writeFileSync(ignoreFile, ignore.text, 'latin1');
     // 5. git
     if (!existsSync(join(root, '.git'))) git(['init', '-b', 'main'], { cwd: root });
 
     const replaced = [...before].filter(([p, text]) => textOf(join(root, p)) !== text).map(([p]) => p);
     const look = replaced.length ? [`files you had that now hold crew's text: ${replaced.slice(0, 10).join(', ')}${replaced.length > 10 ? ` and ${replaced.length - 10} more (artifacts.replaced)` : ''}. Put back what you need before the commit; git diff shows the changes in the files you had committed`] : [];
+    if (ignore.left.length) look.push(`crew's entries that are not in .gitignore, because your own lines there decide about these paths: ${ignore.left.join(', ')}. Before the commit, see in git status that nothing of them is added that should stay on this machine`);
     const nameIt = unnamed ? ['README.md: put <owner>/<name> of the GitHub repo in place of {{repo}} (crew up does it for you)'] : [];
     return ok(`Project created: ${root} (stack ${stack}, hosts ${config.hosts.join(', ')}${solo ? ', solo' : ''})`, {
       artifacts: { root, stack, hosts: config.hosts, files: files.length, solo, phase: config.phase, ...(replaced.length ? { replaced } : {}) },

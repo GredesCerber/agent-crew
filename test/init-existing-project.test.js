@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
-import init from '../src/commands/init.js';
+import init, { mergeIgnore } from '../src/commands/init.js';
 import { sectionEntries } from '../src/commands/adapters.js';
 
 /** A folder with these files, after crew init --force. run: init again. files: what git add -A would add. */
@@ -43,6 +43,60 @@ test('crew init --force: the !exceptions of a project keep their effect, and .en
   });
   for (const f of ['.env.test', 'dist/keep.js', '.claude/skills/ours/SKILL.md']) assert.equal(p.files.has(f), true, `${f} is not ignored`);
   for (const f of ['.env.local', '.env.example', 'dist/out.js']) assert.equal(p.files.has(f), false, `${f} is ignored`);
+});
+
+/** Which of these paths does git ignore with this .gitignore? */
+function ignoredBy(dir, text, paths) {
+  writeFileSync(join(dir, '.gitignore'), text, 'latin1');
+  const r = spawnSync('git', ['-c', 'core.excludesFile=', 'check-ignore', '--stdin'], { cwd: dir, encoding: 'utf8', input: paths.join('\n') });
+  assert.ok([0, 1].includes(r.status), r.stderr);
+  return r.stdout.split('\n').filter(Boolean);
+}
+
+test('the entries crew adds to .gitignore never undo an exception of the project', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'crew-ignore-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: dir }).status, 0);
+  const local = ['.mcp.json', '.claude/skills/', '.claude/agents/builder.md', '.codex/config.toml'];
+  const section = '# crew: local files\n.crew/\n';
+  // [the .gitignore of the project, what it keeps, what it or crew ignores, the entries that are left out]
+  const cases = [
+    ['dist/*\n!.gitkeep\n', ['dist/.gitkeep'], ['dist/a.js', 'node_modules/x', '.mcp.json', '.claude/skills/x/SKILL.md'], ['dist/']],
+    ['dist/*\n!*.d.ts\n', ['dist/a.d.ts'], ['dist/a.js'], ['dist/']],
+    ['/dist/**\n!/dist/keep.js\n', ['dist/keep.js'], ['dist/a.js'], ['dist/']],
+    ['web/dist/*\n!.gitkeep\n', ['web/dist/.gitkeep'], ['web/dist/a.js'], ['dist/']],
+    ['[Dd]ist/*\n!keep.js\n', ['dist/keep.js'], ['dist/a.js'], ['dist/']],
+    ['.venv/*\n!.gitkeep\n', ['.venv/.gitkeep'], ['.venv/bin/python', 'dist/a.js'], ['.venv/']],
+    ['.claude/skills/*\n!.claude/skills/ours/\n', ['.claude/skills/ours/SKILL.md'], ['.claude/skills/x/SKILL.md', '.mcp.json'], ['.claude/skills/']],
+    // a name that may be in any folder does not keep the folders out
+    ['.env*\n!.env.example\n*.md\n!README.md\n', ['.env.example', 'README.md', 'web/README.md'], ['.env', 'node_modules/x/README.md', '.crew/x', 'dist/a.js'], []],
+    ['*\n!*/\n!*.js\n', ['src/a.js'], ['src/a.txt'], ['.claude/skills/']],
+    // without a section the exceptions come after the entries of crew
+    ['*.json\n!*.json\n!.codex/*\n', ['.mcp.json', 'package.json', '.codex/config.toml'], ['.claude/agents/builder.md'], []],
+    // a section crew wrote before, below exceptions
+    [`*.json\n!*.json\n${section}`, ['.mcp.json'], ['.codex/config.toml', '.claude/skills/x/SKILL.md'], ['.mcp.json']],
+    [`.codex/*\n!.codex/*\n${section}`, ['.codex/config.toml'], ['.mcp.json'], ['.codex/config.toml']],
+    [`.claude/*\n!.claude/*/\n${section}`, ['.claude/skills/ours/SKILL.md'], ['.claude/agents/builder.md'], ['.claude/skills/']],
+    [`!**/builder.md\n!.claude/**/x\n${section}`, ['.claude/agents/builder.md', '.claude/skills/x'], ['.mcp.json'], ['.claude/skills/', '.claude/agents/builder.md']],
+    [`!package.json\n!/src/**\n${section}`, ['package.json', 'src/a.js'], ['.mcp.json', '.claude/skills/x/SKILL.md', '.codex/config.toml'], []],
+    // the files with secrets are always there: a folder .env/ of the project is not the file .env
+    ['.env/\n!.env*/keep\n!.gitkeep\n', ['.env.example'], ['.env', 'web/.env', '.env.local'], []],
+    [`!*.json\n${section}`, ['.env.example'], ['.env', '.env.local'], ['.mcp.json']],
+  ];
+  for (const [own, kept, ignored, left] of cases) {
+    const got = mergeIgnore(own, local);
+    assert.deepEqual(ignoredBy(dir, own, kept), [], `the case itself: ${own}`);
+    assert.deepEqual(ignoredBy(dir, got.text, [...kept, ...ignored]), ignored, own);
+    assert.deepEqual([...got.left].sort(), [...left].sort(), own);
+  }
+});
+
+test('crew init --force names the entries it left out of .gitignore, before the commit step', async (t) => {
+  const p = await project(t, { '.gitignore': 'dist/*\n!.gitkeep\n', 'dist/.gitkeep': '', 'dist/a.js': 'x' });
+  assert.deepEqual([p.files.has('dist/.gitkeep'), p.files.has('dist/a.js')], [true, false]);
+  const [left, commit] = [/not in \.gitignore.*: dist\/\./, /git add -A/].map((re) => p.result.next_actions.findIndex((a) => re.test(a)));
+  assert.ok(left >= 0 && left < commit, p.result.next_actions.join(' | '));
+  assert.equal((await project(t, { '.gitignore': '!.gitkeep\n' })).result.next_actions.some((a) => a.includes('.gitignore')), false);
 });
 
 test('crew init --force keeps the line endings, the byte order mark and the encoding of .gitignore', async (t) => {
