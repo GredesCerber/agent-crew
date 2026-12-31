@@ -4,7 +4,7 @@ import { depsState, installLine, needsInstall } from '../core/deps.js';
 import { basename, join, resolve, dirname, win32 } from 'node:path';
 import { cpSync, existsSync, readFileSync, realpathSync, mkdirSync, writeFileSync, readdirSync, rmdirSync } from 'node:fs';
 import { ok, warn, fail, CrewError } from '../core/output.js';
-import { git, run, ghJson } from '../core/exec.js';
+import { git, gitPaths, run, ghJson } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import {
   listIssues, viewIssue, setStatus, comment, marker, currentOwner, parseMarkers, ownerState, safeText,
@@ -194,6 +194,7 @@ const next = {
         artifacts: { ...r.artifacts, fixes_held: seen.fixesHeld },
       };
     }
+    if (seen.kept?.length) r = { ...r, next_actions: [...r.next_actions, `tell the human: the folder of a closed task stays: ${seen.kept[0]}${seen.kept.length > 1 ? ` (+${seen.kept.length - 1} more: crew task cleanup --dry-run)` : ''}`] };
     if (!seen.prsError) return r;
     return { ...r, next_actions: [...r.next_actions, prsUnreadLine(seen.prsError)], artifacts: { ...r.artifacts, prs_unread: seen.prsError } };
   },
@@ -202,7 +203,7 @@ const next = {
     if (paused) return paused;
     const { config, root } = deps.config ? { config: deps.config, root: deps.root } : loadConfig();
     // housekeeping between tasks: folders of closed tasks and old logs (at most every few hours, never fails)
-    if (!deps.config) autoCleanup(root);
+    if (!deps.config) seen.kept = autoCleanup(root)?.kept;
     const me = deps.me ?? agentId();
     const login = deps.login !== undefined ? deps.login : myLogin();
     const team = deps.team !== undefined ? deps.team : teamFromPrd(root);
@@ -929,11 +930,13 @@ export function taskWorktrees(porcelain = '') {
 }
 
 /**
- * What to delete (pure function). We delete only the folder of a task that is closed, with no uncommitted changes
- * and no commits missing from origin/main or from the branch on GitHub. Everything else is kept, with the reason.
+ * What to delete (pure function). We delete only the folder of a task that is closed, with no uncommitted changes,
+ * no commits missing from origin/main or from the branch on GitHub and no ignored files of its own. Everything else is
+ * kept, with the reason.
  * dirty and unsaved answer true, false, or null when git could not tell: that is never taken for "nothing to lose" (#283).
+ * ignored: the git-ignored files only this folder has (ignoredFiles below), or null when git could not tell (#287).
  */
-export function planCleanup(worktrees, { issueState, dirty, unsaved }) {
+export function planCleanup(worktrees, { issueState, dirty, unsaved, ignored = () => [] }) {
   return worktrees.map((w) => {
     const state = issueState(w.id);
     const lost = () => {
@@ -942,7 +945,10 @@ export function planCleanup(worktrees, { issueState, dirty, unsaved }) {
       if (changes === null) return 'git could not tell whether it has uncommitted changes';
       const commits = unsaved(w);
       if (commits) return 'has commits that are neither in main nor on GitHub';
-      return commits === null ? 'git could not tell whether its commits are in main or on GitHub' : null;
+      if (commits === null) return 'git could not tell whether its commits are in main or on GitHub';
+      const files = ignored(w);
+      if (files === null) return 'could not tell which ignored files it has';
+      return files.length ? `has git-ignored files that would be lost with it: ${files.slice(0, 5).join(', ')}${files.length > 5 ? ` (+${files.length - 5} more)` : ''}; save what you need, then delete them there` : null;
     };
     const why = state !== 'CLOSED' ? `task #${w.id} is still ${state ? state.toLowerCase() : 'not found'}` : lost();
     return { ...w, remove: !why, why };
@@ -952,10 +958,58 @@ export function planCleanup(worktrees, { issueState, dirty, unsaved }) {
 /** Did a git command that lists something find any? null when it failed: an empty answer then means nothing (#283). */
 const listed = (r) => (r.code === 0 ? r.stdout.trim() !== '' : null);
 
+/** Ignored folders a tool fills again, never looked into: packages, caches, test reports, crew's own files. */
+const TOOL_FOLDER = new RegExp([
+  String.raw`(^|/)(\.crew|node_modules|\.pnpm-store|\.yarn|bower_components|\.?venv|__pycache__|[^/]+\.egg-info|\.gradle|\.terraform)(/|$)`,
+  String.raw`(^|/)(coverage|htmlcov|\.next|\.nuxt|\.output|\.svelte-kit|\.vite|\.turbo|\.parcel-cache|\.cache|\.(pytest|ruff|mypy)_cache|\.tox|\.nyc_output|test-results|playwright-report|\.playwright-mcp)(/|$)`,
+].join('|'));
+/** Build output and vendored packages: made again too, except the local data somebody keeps in there. */
+const OUTPUT_FOLDER = /(^|\/)(vendor|dist|build|out|target|bin|obj)(\/|$)/;
+/** Ignored files a tool writes again: logs, compiled files, an agent's local settings. */
+const TOOL_FILE = /(^|\/)(\.DS_Store|Thumbs\.db|\.eslintcache|\.coverage|next-env\.d\.ts|\.claude\/settings\.local\.json)$|\.(pyc|pyo|log|tsbuildinfo)$/;
+/** Local data: .env files (not their templates) and databases. */
+const LOCAL_DATA = /(^|\/)(\.env(?!\.(example|sample|template|dist)$)[^/]*|[^/]*\.(db3?|db-(wal|shm|journal)|sqlite[^/]*))$/;
+
+/** The files under a folder ("a/b/"), as "a/b/c.txt"; links are not followed. Throws when a folder cannot be read. */
+function filesIn(folder, dir) {
+  return readdirSync(join(folder, dir), { withFileTypes: true }).flatMap((e) => {
+    const p = `${dir}${e.name}`;
+    if (!e.isDirectory()) return [p];
+    return TOOL_FOLDER.test(p) ? [] : filesIn(folder, `${p}/`);
+  });
+}
+
+/**
+ * The git-ignored files of a task folder that go with it for good (#287): git status does not list them and git
+ * worktree remove deletes them without a word. Left out: what a tool makes again, the agent configs crew copied there,
+ * and a file the main folder has with the same content. git names a folder that is ignored as a whole, not its files:
+ * build output is searched for local data, and a folder that also holds copied configs for everything else in it.
+ * → paths, or null when it could not be told.
+ */
+export function ignoredFiles(folder, root) {
+  // -unormal: with status.showUntrackedFiles=no git refuses to list ignored files
+  const r = gitPaths(['status', '--porcelain', '--ignored=matching', '--untracked-files=normal'], { cwd: folder, allowFail: true });
+  if (r.code !== 0) return null;
+  const copied = localAgentFiles(root);
+  const same = (p) => { try { return readFileSync(join(folder, p)).equals(readFileSync(join(root, p))); } catch { return false; } };
+  const own = (p) => !TOOL_FOLDER.test(p) && !TOOL_FILE.test(p) && (LOCAL_DATA.test(p) || !OUTPUT_FOLDER.test(p))
+    && !copied.some((c) => `${p}/`.startsWith(`${c}/`)) && !same(p);
+  const search = (p) => p.endsWith('/') && !TOOL_FOLDER.test(p) && (OUTPUT_FOLDER.test(p) || copied.some((c) => c.startsWith(p)));
+  try {
+    return r.paths.filter((l) => l.startsWith('!! ')).map((l) => l.slice(3))
+      .flatMap((p) => (search(p) ? filesIn(folder, p) : [p])).filter(own);
+  } catch {
+    return null; // a folder that cannot be read
+  }
+}
+
+/** Of the folders cleanup kept: those of closed tasks that wait for a person, with the reason. */
+export const keptForPerson = (kept = []) => kept.filter((k) => !/ — (task #\d+ is still|this is the current folder)/.test(k));
+
 /**
  * The folders of closed tasks go away by themselves: crew task next runs the same safe cleanup (closed, nothing
  * uncommitted, everything saved in main or on GitHub) at most every few hours, and prunes old logs. Never throws.
- * → what was removed, or null when it was not time yet.
+ * → what was removed and which folders of closed tasks stay (kept, only when there are any), or null when it was not time yet.
  */
 export const AUTO_CLEANUP_HOURS = 6;
 export function autoCleanup(root, { now = Date.now(), run = () => cleanup.run({ quiet: true, cwd: root }), prune = () => pruneLogs(join(mainRepoRoot(root), '.crew', 'logs')) } = {}) {
@@ -969,7 +1023,8 @@ export function autoCleanup(root, { now = Date.now(), run = () => cleanup.run({ 
     writeFileSync(stamp, String(now));
     const r = run();
     const logs = prune();
-    return { removed: r?.artifacts?.removed ?? [], logs_removed: logs };
+    const kept = keptForPerson(r?.artifacts?.kept);
+    return { removed: r?.artifacts?.removed ?? [], logs_removed: logs, ...(kept.length ? { kept } : {}) };
   } catch {
     return null; // housekeeping must never stop the agent from getting its next task
   }
@@ -1023,11 +1078,12 @@ const cleanup = {
         if (!states.has(id)) states.set(id, issueState(id));
         return states.get(id);
       },
-      // a folder someone deleted by hand has nothing left to lose
-      dirty: (w) => (existsSync(w.path) ? listed(git(['status', '--porcelain'], { cwd: w.path, allowFail: true })) : false),
+      // a folder someone deleted by hand has nothing left to lose; -unormal: status.showUntrackedFiles=no hides new files
+      dirty: (w) => (existsSync(w.path) ? listed(git(['status', '--porcelain', '--untracked-files=normal'], { cwd: w.path, allowFail: true })) : false),
       // branch commits that are on no branch of origin: not in the default one, whatever its name, nor in the branch's
       // own copy on GitHub (if it was not deleted)
       unsaved: (w) => listed(git(['log', '--oneline', `refs/heads/${w.branch}`, '--not', '--remotes=origin'], { cwd: root, allowFail: true })),
+      ignored: (w) => (existsSync(w.path) ? ignoredFiles(w.path, root) : []),
     });
     const removed = [];
     if (!dry_run) {
@@ -1047,7 +1103,7 @@ const cleanup = {
     const would = plan.filter((p) => p.remove).map((p) => p.path);
     return ok(dry_run ? `Task folders to remove: ${would.length}, kept: ${kept.length} (dry-run)` : `Task folders removed: ${removed.length}, kept: ${kept.length}`, {
       artifacts: { removed, would_remove: dry_run ? would : [], kept },
-      next_actions: kept.length ? ['kept ones — see the reason in kept; a human needs to save or discard uncommitted work'] : ['crew task next'],
+      next_actions: kept.length ? ['kept ones — see the reason in kept; a human needs to save or discard uncommitted work and ignored files'] : ['crew task next'],
     });
   },
 };

@@ -9,7 +9,7 @@ import { runShell, run, git, gitPaths, currentBranch } from '../core/exec.js';
 import { loadConfig, agentId } from '../core/config.js';
 import { checkLease } from '../core/lease.js';
 import { claimedUnderOtherName, otherNameRecovery } from '../core/session.js';
-import { depsState } from '../core/deps.js';
+import { depsState, missingScript } from '../core/deps.js';
 
 const tail = (s, n = 20) => s.trim().split('\n').slice(-n).join('\n');
 
@@ -207,6 +207,11 @@ export default {
         results.push({ name: s.name, ok: true, skipped: true, reason: `${s.when_exists} is missing`, exit: 0, excerpt: '' });
         continue;
       }
+      const noScript = missingScript(s, root);
+      if (noScript) {
+        results.push({ name: s.name, ok: true, skipped: true, reason: noScript, exit: 0, excerpt: '' });
+        continue;
+      }
       // requires: tools the step needs (e.g. docker). At the hackathon a Docker test in main blocked every
       // member without Docker. Locally a missing tool skips the step with a note; in CI (CI=true) it fails.
       const missing = (s.requires ?? []).filter((t) => !(deps.hasTool ?? hasTool)(t));
@@ -272,7 +277,7 @@ export default {
           cause_hint: changed === null
             ? 'crew cannot tell what changed: there is no base commit to compare with (no origin/main, no CREW_BASE_SHA), and a run where every step was skipped proves nothing'
             : `code changed (${code.slice(0, 5).join(', ')}${code.length > 5 ? `, +${code.length - 5} more` : ''}) but no check step ran on it`,
-          retry: 'make a step run: write the acceptance tests of your task (tests_dir) or the code a step keys on (when_exists); if no step covers this code, a human adds one to crew.config.json → check (agents do not change it); then crew check again',
+          retry: 'make a step run: write the acceptance tests of your task (tests_dir) or the code a step keys on (when_exists); a step skipped for a missing npm script: add the script to package.json; if no step covers this code, a human adds one to crew.config.json → check (agents do not change it); then crew check again',
           stop_when: 'no step can cover this change: crew ask <area> --human --text "no crew check step runs <path>" and wait; never open a PR that verified nothing',
           ...(leaseNote.length ? { next_actions: leaseNote } : {}),
           artifacts: { log: logPath, sha, outcome, green: false, verified: false, base, skipped, ...(code.length ? { unverified_code: code.slice(0, 50) } : {}) },

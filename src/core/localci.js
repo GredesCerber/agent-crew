@@ -6,7 +6,7 @@
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { run, runShell } from './exec.js';
+import { ghJson, run, runShell } from './exec.js';
 
 export const CHECK_CONTEXT = 'check';
 /** The name of crew.yml: its job `check` is the run this one stands in for. */
@@ -15,12 +15,48 @@ export const CHECK_WORKFLOW = 'crew';
 /** Is this commit status one that checkPr posted? Told by its text: whatever checkPr says has to match here. */
 export const isOwnStatus = (s) => s?.context === CHECK_CONTEXT && /^(crew (tick|check)\b|dependencies: (\.|web|api): npm )/.test(s.description ?? '');
 
-/** Does this PR still need a local `check` run? Not a draft, not from a fork, and no check result on its head yet. */
-export function needsLocalCheck(pr) {
+/** A time as a number, 0 when there is none: gh prints a missing time as 0001-01-01T00:00:00Z. */
+export const timeOf = (s) => Math.max(Date.parse(s ?? '') || 0, 0);
+
+/** Has this check run not finished yet? A commit status has no `status` field: its state says it. */
+export const isRunning = (c) => c.status != null && String(c.status).toUpperCase() !== 'COMPLETED';
+
+/** When a check started, to tell a current result from an older one; one still running comes after any that has ended. */
+export const startOf = (c) => (isRunning(c) ? Infinity : timeOf(c.startedAt) || timeOf(c.createdAt) || timeOf(c.completedAt));
+
+/** When a check ended. A commit status has only the time it was posted, and crew tick posts it at the end of its run. */
+const endOf = (c) => (isRunning(c) ? Infinity : timeOf(c.completedAt) || startOf(c));
+
+/**
+ * The newest entries: the one that started last and the one that ended last. Mostly that is one entry; two that ran at
+ * the same time both count, so neither hides what the other found. All of them when their times do not tell them apart.
+ */
+export function newestOf(entries) {
+  const last = (at) => { const max = Math.max(...entries.map(at)); return entries.filter((c) => at(c) === max); };
+  return [...new Set([...last(startOf), ...last(endOf)])];
+}
+
+/**
+ * Did GitHub fail this check run without running a step of its job? That is what it does while Actions are blocked by
+ * billing (#286). Asked from GitHub, for a failed Actions job only; without a clear answer the failure counts as real.
+ */
+export function neverRan(c, { j = (args) => ghJson(args, { allowFail: true }) } = {}) {
+  if (isRunning(c) || String(c.conclusion ?? '').toUpperCase() !== 'FAILURE') return false;
+  const job = /\/actions\/runs\/\d+\/job\/(\d+)/.exec(c.detailsUrl ?? '')?.[1];
+  if (!job) return false;
+  let got = null;
+  try { got = j(['api', `repos/{owner}/{repo}/actions/jobs/${job}`]); } catch { /* no answer */ }
+  return got?.conclusion === 'failure' && Array.isArray(got.steps) && got.steps.length === 0;
+}
+
+/** Does this PR still need a local `check` run? Not a draft, not from a fork, and no check that ran on its head yet. */
+export function needsLocalCheck(pr, { neverRan: idle = () => false } = {}) {
   if (!pr || pr.isDraft || pr.isCrossRepository || !pr.headRefOid) return false;
-  // any entry (a pending run here or on another machine, or a finished result) means it is taken care of
   if (pr.checksUnread) return false; // #258: it may well have reported; the next run asks again
-  return !(pr.statusCheckRollup ?? []).some((c) => (c.name ?? c.context) === CHECK_CONTEXT);
+  const seen = (pr.statusCheckRollup ?? []).filter((c) => (c.name ?? c.context) === CHECK_CONTEXT);
+  // the newest entry (a pending run here or on another machine, or a finished result) means it is taken care of, unless
+  // it is a job GitHub never started: that one says nothing about the commit (#286)
+  return newestOf(seen).every((c) => idle(c));
 }
 
 /** The setup steps crew.yml runs before crew check: npm dependencies in the root, web/ and api/. member(d): is d an npm workspace of the root? Then the root's install covers it, if npm installs the root. */
@@ -94,7 +130,8 @@ export function checkPr(pr, root, deps) {
 export async function localChecks({ root = process.cwd(), prs, deps = {} } = {}) {
   const check = deps.check ?? (await import('../commands/check.js')).default.run;
   const list = prs ?? JSON.parse(run('gh', ['pr', 'list', '--state', 'open', '--limit', '50', '--json', 'number,headRefOid,baseRefOid,isDraft,isCrossRepository,statusCheckRollup'], { cwd: root }).stdout || '[]');
-  const todo = list.filter(needsLocalCheck);
+  const idle = deps.neverRan ?? ((c) => neverRan(c, { j: (args) => ghJson(args, { cwd: root, allowFail: true }) }));
+  const todo = list.filter((pr) => needsLocalCheck(pr, { neverRan: idle }));
   const runs = todo.map((pr) => checkPr(pr, root, { ...deps, check }));
   const bad = runs.filter((r) => r.state !== 'success');
   return {

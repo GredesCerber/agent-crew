@@ -31,9 +31,24 @@ function stepFolders(s) {
   return (found.length ? found : [base]).filter(inside);
 }
 
+/**
+ * `npm run <script> --if-present` ends with 0 when package.json has no such script: the step would count as passed
+ * although nothing ran (#287). → why it is skipped, or null when it runs. Only the plain command, as in templates/stacks.
+ */
+export function missingScript(s, root) {
+  const script = /^npm(?:\s+--prefix[ =]\S+)?\s+run\s+([\w:.-]+)\s+--if-present$/.exec(String(s.run ?? '').trim())?.[1];
+  const [dir] = script ? stepFolders(s) : [];
+  if (!dir) return null;
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, dir, 'package.json'), 'utf8'));
+    return pkg.scripts?.[script] ? null : `${dir === '.' ? '' : `${dir}/`}package.json has no "${script}" script`;
+  } catch { return null; } // missing or unreadable: npm says what is wrong
+}
+
 /** Would the step run on this machine? Mirrors the skip rules of crew check. */
 function stepRuns(s, root, { env, hasTool }) {
   if (s.when_exists && !existsSync(join(root, s.when_exists))) return false;
+  if (missingScript(s, root)) return false;
   if ((s.requires ?? []).some((t) => !hasTool(t))) return false;
   if (s.tests_dir && countTests(join(root, s.tests_dir), s.tests_pattern) === 0) return false;
   return true;
