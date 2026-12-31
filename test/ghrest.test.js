@@ -299,6 +299,15 @@ test('merge-ready over REST tells a check of another workflow from a rerun, and 
   assert.deepEqual(mergeReady({ ...workflows('crew'), ...one, ...status }), { ready: [12], asked: 1 });
 });
 
+test('merge-ready over REST waits when GitHub did not answer about some of the checks', () => {
+  const statuses = ['check', 'crew-guard'].map((context) => ({ context, state: 'success', description: '', created_at: '2026-11-26T12:00:00Z' }));
+  const local = { 'GET repos/{owner}/{repo}/commits/abc/statuses': statuses };
+  assert.deepEqual(mergeReady(local).ready, [12]);
+  assert.deepEqual(mergeReady({ ...local, 'GET repos/{owner}/{repo}/commits/abc/check-runs': { __error: 'HTTP 502' } }).ready, [], 'the check runs');
+  const runs = checkRuns(checkRun(1, 'failure', 10, 11), checkRun(2, 'success', 12, 13));
+  assert.deepEqual(mergeReady(runs), { ready: [], asked: 1 }, 'the workflows of the check runs');
+});
+
 test('#284: pr view names the workflow of same-named checks, asked only when a name occurs in several suites', () => {
   const pr = { number: 12, state: 'open', head: { sha: 'abc' } };
   const check = (name, suite, conclusion, hour) => ({ name, check_suite: { id: suite }, status: 'completed', conclusion, started_at: `2026-11-26T${hour}:00:00Z`, completed_at: `2026-11-26T${hour}:01:00Z` });
