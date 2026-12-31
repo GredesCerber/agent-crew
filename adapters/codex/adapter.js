@@ -62,6 +62,26 @@ export default {
   quota,
 
   // "You've hit your usage limit ... try again at <time>" in stderr or a JSONL error.
+  // A run the host cut short (crew eval, #277). Only the host's own error events count: a failed turn for any other
+  // reason stays a task failure.
+  hostError({ code, stdout = '', stderr = '' }) {
+    if (code === 0) return null;
+    const messages = stdout.split(/\r?\n/).flatMap((line) => {
+      try {
+        const o = JSON.parse(line);
+        const m = o?.type === 'turn.failed' ? o.error?.message : o?.type === 'error' ? o.message : null;
+        return typeof m === 'string' ? [m] : [];
+      } catch { return []; }
+    });
+    const limit = this.usageLimit({ logTail: [stderr, ...messages.map((m) => `error: ${m}`)].join('\n') });
+    if (limit) return { kind: 'usage_limit', message: 'usage limit reached', resetsAt: limit.resetsAt };
+    const find = (re) => messages.find((m) => re.test(m))?.slice(0, 200);
+    const auth = find(/\b(?:401 Unauthorized|403 Forbidden|not logged in)\b/i);
+    if (auth) return { kind: 'auth', message: auth };
+    const api = find(/\bunexpected status 5\d\d\b/i);
+    return api ? { kind: 'api', message: api } : null;
+  },
+
   usageLimit({ logTail }) {
     const match = logTail.match(/(?:^\s*(?:error:\s*)?|"message"\s*:\s*")you['’]ve hit your usage limit\b[^"\r\n]*/im);
     if (!match) return null;

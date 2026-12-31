@@ -5,6 +5,10 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Fixed
+
+- `crew eval` no longer scores a run the host cut short (usage limit, sign-in or API error) as a failed task: it is left out of the metrics, counted in `host_errors`, and the report is a warning. After a usage limit the agent is not launched again (#277).
+
 ## [0.28.2] — 2026-12-24
 
 **Before you upgrade a project that has a `package-lock.json` in the root:** run `npm ci` there once. CI now does the same, so `check` turns red when the lockfile does not match `package.json`; `npm install` and a commit of the lockfile fix it. A root that needs private npm packages turns red too: this job gets no secrets. Then run `crew upgrade --apply` (it opens a PR with the new workflows) and `crew adapters build` for the local host files.
