@@ -177,7 +177,7 @@ export function publishPlan({ root, me, files = PLAN_DOCS, sh = (cmd, args) => r
   }
   const pull = sh('git', ['pull', '--rebase', '-q', 'origin', 'main']);
   if (pull.code !== 0) return { state: 'failed', note: `could not pull main before publishing the plan: ${first(pull)} — captain: run git status, resolve, then git push origin HEAD:main` };
-  const ahead = sh('git', ['diff', '--name-only', 'origin/main..HEAD']).stdout.split('\n').map((s) => s.trim()).filter(Boolean);
+  const ahead = sh('git', ['diff', '--name-only', '-z', 'origin/main..HEAD']).stdout.split('\0').map((s) => s.trim()).filter(Boolean);
   if (!ahead.length) return { state: 'clean', note: 'the plan is already in main' };
   const foreign = ahead.filter((f) => !files.includes(f));
   if (foreign.length) return { state: 'failed', note: `local main has unpushed changes that are not part of the plan (${foreign.slice(0, 3).join(', ')}) — not pushing; the captain sorts it out` };

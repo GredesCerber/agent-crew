@@ -5,7 +5,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ok, warn, fail } from '../core/output.js';
-import { gh, run, git, remoteCheck } from '../core/exec.js';
+import { gh, run, git, gitPaths, remoteCheck } from '../core/exec.js';
 import { noteStaleRemote, reportRemote, staleRemoteFail, withRemoteRepair } from '../core/remote.js';
 import { loadConfig, requireProject } from '../core/config.js';
 import { HUMAN_LABEL, QUESTION_LABEL } from '../core/questions.js';
@@ -18,8 +18,8 @@ import {
 
 /** Tracked files under spikes/ (local git, no network). */
 export function spikeFiles(root) {
-  const r = git(['ls-files', SPIKES_DIR], { cwd: root, allowFail: true });
-  return r.code === 0 ? r.stdout.split('\n').map((s) => s.trim()).filter(Boolean) : [];
+  const r = gitPaths(['ls-files', SPIKES_DIR], { cwd: root, allowFail: true });
+  return r.code === 0 ? r.paths : [];
 }
 
 /** The captain's lifecycle view for this project (#14): discovery status from GitHub and main, spikes from git. */

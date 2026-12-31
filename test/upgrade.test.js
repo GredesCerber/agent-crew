@@ -128,6 +128,15 @@ test('pr open: conflicts with main are found before pushing (real git merge-tree
   g('checkout', '-q', 'crew/5-x');
   const sh = (args) => (args[0] === 'fetch' ? { code: 0, stdout: '', stderr: '' } : git(args, { cwd: root, allowFail: true }));
   assert.deepEqual(mainConflicts(root, sh), ['tr.json']);
+  // #285: names outside ASCII come as they are
+  const names = ['заметки.md', 'план работ.md'];
+  const all = (text) => { for (const n of names) writeFileSync(join(root, n), text); g('add', '-A'); g('commit', '-q', '-m', text); };
+  all('mine');
+  g('checkout', '-q', 'main');
+  all('theirs');
+  g('update-ref', 'refs/remotes/origin/main', 'main');
+  g('checkout', '-q', 'crew/5-x');
+  assert.deepEqual(mainConflicts(root, sh), ['tr.json', ...names]);
   g('checkout', '-q', 'main');
   g('checkout', '-q', '-b', 'crew/6-y');
   assert.deepEqual(mainConflicts(root, sh), [], 'no conflicts on a fresh branch');

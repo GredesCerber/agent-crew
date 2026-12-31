@@ -71,9 +71,9 @@ export function addPrLabels(target, labels = [], sh = (args) => gh(args, { allow
  */
 export function mainConflicts(root, sh = (args) => git(args, { cwd: root, allowFail: true })) {
   sh(['fetch', '--quiet', 'origin', 'main']);
-  const r = sh(['merge-tree', '--write-tree', '--name-only', '--no-messages', 'origin/main', 'HEAD']);
+  const r = sh(['merge-tree', '--write-tree', '-z', '--name-only', '--no-messages', 'origin/main', 'HEAD']);
   if (r.code !== 1) return [];
-  return r.stdout.split('\n').slice(1).map((s) => s.trim()).filter(Boolean);
+  return r.stdout.split('\0').slice(1).filter(Boolean); // the tree id comes first
 }
 
 /** What crew pr open leaves under "## What was done" until the agent writes a summary (#114). */

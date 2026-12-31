@@ -9,6 +9,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { outcomeOf, isNonCode, checkLine, changedFiles } from '../src/commands/check.js';
+import { spikeFiles } from '../src/commands/discover.js';
 import { checkPr } from '../src/core/localci.js';
 
 const CREW = join(dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'crew.js');
@@ -86,6 +87,7 @@ test('#285: file names outside ASCII are read as they are: a document is a docum
   commit(dir, 'docs/заметки.md', '# заметки\n');
   writeFileSync(join(dir, 'docs', 'план работ.md'), 'not committed yet\n');
   assert.deepEqual(changedFiles(dir, base).sort(), ['docs/заметки.md', 'docs/план работ.md']);
+  assert.deepEqual(spikeFiles(fixture({ 'spikes/проба.js': '' }).dir), ['spikes/проба.js']);
   const docs = crew(['check'], dir, { CREW_BASE_SHA: base });
   assert.equal(docs.code, 0, JSON.stringify(docs.out));
   assert.equal(docs.out.artifacts.outcome, 'not_applicable');

@@ -144,6 +144,10 @@ test('publishPlan: on main - commit the plan documents with Agent and push; on a
   const foreign = run(repo({ status: '', ahead: 'docs/prd.md\napi/src/x.ts\n' }));
   assert.equal(publishPlan({ root: '.', me: 'x', sh: foreign.sh }).state, 'failed');
   assert.ok(!foreign.calls.some((c) => c.startsWith('push')));
+  // #285: the names are asked for with -z, so the note shows them as they are
+  const quoted = run(repo({ status: '', ahead: 'docs/prd.md\0docs/заметки.md\0' }));
+  assert.match(publishPlan({ root: '.', me: 'x', sh: quoted.sh }).note, /\(docs\/заметки\.md\)/);
+  assert.ok(quoted.calls.includes('diff --name-only -z origin/main..HEAD'));
   // a fresh clone without user.name/email (a real project, 13.11): set a noreply from the gh account, the commit goes through
   const noId = run((a) => (a[0] === 'config' && a.length === 2 ? { code: 1, stdout: '', stderr: '' }
     : a[0] === 'api' ? { code: 0, stdout: 'cap 42\n', stderr: '' } : repo()(a)));
