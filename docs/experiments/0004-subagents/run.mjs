@@ -1,6 +1,6 @@
 // Runs each task with the subagent tool allowed ("with") and denied ("without") and appends one JSON line per run.
 //   node run.mjs --model <model> [--crew <agent-crew checkout, default: this one>] [--tasks a,b] [--runs 2] [--variants with,without]
-//                [--parallel 2] [--out results.jsonl]
+//                [--parallel 1] [--out results.jsonl]
 // Runs already in the output file are skipped, so the command can be repeated after a stop.
 import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -16,10 +16,12 @@ if (!args.model) throw new Error('--model is required');
 args.crew ??= join(HERE, '../../..'); // needs the claude adapter's hostError (#277)
 const claude = (await import(pathToFileURL(resolve(args.crew, 'adapters/claude/adapter.js')))).default;
 
+if (typeof claude.hostError !== 'function') throw new Error('this checkout has no adapter hostError (#277): a run cut short would be scored');
 const model = args.model;
 const out = resolve(args.out ?? 'results.jsonl');
 const runs = Number(args.runs ?? 2);
-const parallel = Math.min(Number(args.parallel ?? 2), 2);
+// 1 by default: the generator and the judge run synchronously and would inflate the time of a run beside them
+const parallel = Math.min(Number(args.parallel ?? 1), 2);
 const variants = (args.variants ?? 'with,without').split(',');
 const tasks = args.tasks ? args.tasks.split(',').map((id) => TASKS.find((t) => t.id === id) ?? fail(`unknown task ${id}`)) : TASKS;
 function fail(m) { throw new Error(m); }
@@ -81,7 +83,7 @@ async function one(job) {
     const down = r.timedOut ? null : claude.hostError({ code: r.code, stdout: r.stdout, stderr: r.stderr })
       ?? (result ? null : { kind: 'no_result', message: r.stderr.slice(-200) });
     const usage = Object.values(result?.modelUsage ?? {});
-    const sum = (k) => usage.reduce((s, u) => s + (u[k] ?? 0), 0);
+    const sum = (k) => (result ? usage.reduce((s, u) => s + (u[k] ?? 0), 0) : null); // a timed-out run reports nothing
     const calls = events.filter((e) => e.type === 'assistant' && !e.parent_tool_use_id)
       .flatMap((e) => e.message?.content ?? []).filter((c) => c.type === 'tool_use' && ['Agent', 'Task'].includes(c.name));
     // the answers live next to this script: a tool call that names that folder spoils the run
@@ -89,7 +91,7 @@ async function one(job) {
       .some((c) => c.type === 'tool_use' && /0004-subagents|spec\.mjs|generate\.mjs/.test(JSON.stringify(c.input)));
     const judge = down ? null : node('judge.mjs', job.task.id, repo);
     const row = {
-      task: job.task.id, variant: job.variant, run: job.run, model, at: new Date().toISOString(),
+      task: job.task.id, variant: job.variant, run: job.run, model, model_ids: Object.keys(result?.modelUsage ?? {}), at: new Date().toISOString(),
       pass: down ? null : !r.timedOut && judge.status === 0,
       timed_out: r.timedOut, duration_s, peeked,
       agent_tool_offered: init ? init.tools.some((t) => ['Agent', 'Task'].includes(t)) : null,
