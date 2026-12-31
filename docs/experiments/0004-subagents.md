@@ -1,40 +1,44 @@
 # Experiment 0004: do subagents help an agent on a task? (#276)
 
-- **Date:** 2026-12-31. **Host:** Claude Code 2.1.354, headless (`claude -p`), Windows.
-- **Result:** not compared. No subagent was started in any of the 4 launches that offered the tool, so the probes gave no reason to expect a difference between "with" and "without".
+- **Date:** 2026-12-31. **Host:** Claude Code 2.1.354, headless (`claude -p`), Windows. **Main model:** `claude-opus-5-6` (the first probe also `sonnet`).
+- **Result:** on these tasks, asking for subagents made runs slower and more expensive and changed no outcome. Unprompted, the agent never started one.
 
-## What was planned
-About 10 tasks, each 2-3 times with the subagent tool allowed and denied, same model, at most 60 launches; count passes, time, tokens, subagent calls and which tasks flipped. First 1-2 probe launches: if no subagent starts, stop.
+## Setup
+`0004-subagents/` generates one codebase (about 220 files, 15k lines, 40 modules) and ten tasks on it: nine inject a defect into some modules, `event-map` asks for a map. A judge checks behaviour. Three variants:
 
-## What was run
-| | codebase | model | tool offered | launches | passed | subagent calls |
-|---|---|---|---|---|---|---|
-| pilot (2026-12-30, see #276) | `mini-app`, about 30 lines | sonnet | allowed | 2 | 2 | 0 |
-| pilot | `mini-app` | sonnet | denied | 2 | 2 | 0 |
-| probe | 40 modules, `audit-trail` | `claude-sonnet-5-6` | allowed | 1 | 1 | 0 |
-| probe | 40 modules, `audit-trail` | `claude-opus-5-6` | allowed | 1 | 1 | 0 |
+- **unprompted:** subagent tool allowed, plain prompt;
+- **asked:** tool allowed, and the prompt also says to split the work among subagents in parallel and check their results;
+- **denied:** tool removed, plain prompt.
 
-| probe | time | model turns | output tokens | input tokens, mostly cache | cost (CLI estimate) |
-|---|---|---|---|---|---|
-| sonnet | 71 s | 23 | 9.4k | 0.73M | $0.58 |
-| opus | 70 s | 29 | 8.4k | 0.71M | $1.14 |
+Runs used `--setting-sources project,local --strict-mcp-config`, so no user instructions, user agents or MCP servers. Built-in agents stayed available. "asked" and "denied" alternated, 2 at a time; the "unprompted" runs came after them.
 
-The session transcripts of the two probes (not committed) show the model IDs above and 19-20 Bash calls each, against 0-1 file reads: the agents worked through shell commands and scripts.
+## Results (10 tasks, main model Opus)
+| variant | runs | passed | runs with subagents | time, mean / median | cost, mean (CLI estimate) | input tokens, mostly cache | output tokens |
+|---|---|---|---|---|---|---|---|
+| unprompted | 10 | 10 | 0 | 92 s / 88 s | $0.99 | 0.80M | 9.4k |
+| asked | 20 | 20 | 20 (74 subagents) | 139 s / 140 s | $2.12 | 2.58M | 38.5k |
+| denied | 20 | 20 | 0 | 96 s / 97 s | $1.10 | 0.76M | 11.4k |
 
-The probes ran with `--setting-sources project,local --strict-mcp-config`: no user instructions, user agents or MCP servers (31 tools offered, checked from the init event). Built-in agents stayed available. The pilot did not isolate the user configuration.
+"asked" against "denied": about 1.45x the time, 1.9x the cost, 3.4x the input tokens. Mean time per task was higher with "asked" in 9 of 10 tasks (ratios 1.15 to 2.35); in `config-limits` it was equal (0.93). No task flipped between pass and fail.
 
-## What this shows and what it does not
-- Without being asked, Sonnet did not delegate on either of the two tasks it ran, and Opus did not on `audit-trail`.
-- It does **not** show that subagents do not help: none ran. It says nothing about tasks much larger than about 15k lines, long sessions with a full context, prompts that ask for delegation, other hosts, or other models.
-- Two probes on one task are a stop signal, not a measurement. The other nine tasks were never run by an agent; their judges pass `selftest.mjs`.
-- For crew: nothing here is a reason to change a role, skill or adapter.
+Five more "asked" runs (`asked-extra` in the data) repeated the picture: 143 s and $2.37 on average.
 
-## The harness
-[`0004-subagents/`](0004-subagents/) generates the codebase (about 220 files, 15k lines), and sets one of ten tasks (nine inject a defect, `event-map` asks for a map), judged by behaviour. It is kept for a later attempt and is not part of `npm test`; the two probes are in `probe.jsonl` there.
+Before these, 4 pilot launches on a 30-line fixture (#276) and one `sonnet` probe on `audit-trail` also started no subagent. In all: 60 scored launches. 14 more were cut off by a network outage, recorded as host errors (the `hostError` path of #277), not scored, and repeated.
 
+## Limits of the conclusion
+- **Ceiling:** every run passed, so the data cannot show that subagents improve or worsen quality. Only time and cost differ.
+- **Subagents ran on Sonnet.** Opus itself passed `model: sonnet` in the Agent calls that were inspected, and setting `CLAUDE_CODE_SUBAGENT_MODEL=opus` for the five extra runs did not change that. "Opus delegating to Opus" was not measured.
+- **"asked" is two changes:** delegation and an instruction to check the results. The check is part of the extra time and cost.
+- One generated codebase of one shape, independent fixes per module, two runs per task and variant. Nothing here speaks about much larger codebases, long sessions with a full context, research across unrelated sources, other hosts or other models.
+- Two runs shared the machine; the reasoning effort was the operator's (medium).
+
+## For crew
+No change to a role, skill or adapter follows. A prompt that orders delegation for work of this size would cost more without a measured gain.
+
+## Repeat it
 ```bash
 node docs/experiments/0004-subagents/selftest.mjs
-node docs/experiments/0004-subagents/run.mjs --model sonnet --tasks audit-trail --runs 1
+node docs/experiments/0004-subagents/run.mjs --model opus --variants asked,without --runs 2
 ```
 
-`run.mjs` needs the `hostError` adapter method from #277, so a run cut short by a limit is not scored. It starts real, paid agent sessions. It flags a run whose tool calls name the harness files (`peeked`), since they hold the answers; neither probe did.
+`run.mjs` needs the `hostError` adapter method from #277. It starts real, paid agent sessions. In the data and the script the variants are named `with` (unprompted), `asked` and `without` (denied). No run's tool calls named the harness files, which hold the answers (`peeked: false`).

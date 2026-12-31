@@ -1,8 +1,9 @@
-// Runs each task with the subagent tool allowed ("with") and denied ("without") and appends one JSON line per run.
-//   node run.mjs --model <model> [--crew <agent-crew checkout, default: this one>] [--tasks a,b] [--runs 2] [--variants with,without]
-//                [--parallel 1] [--out results.jsonl]
+// Runs tasks in three variants and appends one JSON line per run: "with" (subagent tool allowed, plain prompt),
+// "asked" (allowed, and the prompt asks to delegate) and "without" (denied).
+//   node run.mjs --model <model> [--crew <agent-crew checkout, default: this one>] [--tasks a,b] [--runs 2] [--variants asked,without]
+//                [--parallel 2] [--subagent-model sonnet] [--out results.jsonl]
 // Runs already in the output file are skipped, so the command can be repeated after a stop.
-import { spawn, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { freemem, tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -20,9 +21,8 @@ if (typeof claude.hostError !== 'function') throw new Error('this checkout has n
 const model = args.model;
 const out = resolve(args.out ?? 'results.jsonl');
 const runs = Number(args.runs ?? 2);
-// 1 by default: the generator and the judge run synchronously and would inflate the time of a run beside them
-const parallel = Math.min(Number(args.parallel ?? 1), 2);
-const variants = (args.variants ?? 'with,without').split(',');
+const parallel = Math.min(Number(args.parallel ?? 2), 2);
+const variants = (args.variants ?? 'asked,without').split(',');
 const tasks = args.tasks ? args.tasks.split(',').map((id) => TASKS.find((t) => t.id === id) ?? fail(`unknown task ${id}`)) : TASKS;
 function fail(m) { throw new Error(m); }
 
@@ -36,16 +36,21 @@ for (let run = 1; run <= runs; run++) {
   });
 }
 
+const ASK = ' Split the work into independent parts and hand them to subagents (the Agent tool), running them in parallel; then check their results yourself.';
 const ALLOWED = ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'TodoWrite', 'Agent', 'Task', 'Bash(node:*)', 'Bash(npm:*)'];
 
 function runClaude({ task, variant }, cwd) {
-  const spec = claude.headless({ prompt: task.prompt, model });
+  const prompt = variant === 'asked' ? task.prompt + ASK : task.prompt;
+  const spec = claude.headless({ prompt, model });
   const prefix = spec.args.slice(0, spec.args.indexOf('-p'));
-  const cli = [...prefix, '-p', task.prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
+  const cli = [...prefix, '-p', prompt, '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits',
     '--setting-sources', 'project,local', '--strict-mcp-config', '--model', model, '--allowedTools', ...ALLOWED];
   if (variant === 'without') cli.push('--disallowedTools', 'Agent', 'Task');
   const env = { ...process.env };
   delete env.NODE_TEST_CONTEXT;
+  // what subagents run on must be said here, not inherited from the shell
+  delete env.CLAUDE_CODE_SUBAGENT_MODEL;
+  if (args["subagent-model"]) env.CLAUDE_CODE_SUBAGENT_MODEL = args["subagent-model"];
   return new Promise((done_) => {
     const child = spawn(spec.cmd, cli, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
     let stdout = '';
@@ -68,8 +73,10 @@ async function one(job) {
   const tmp = mkdtempSync(join(tmpdir(), 'bench-'));
   const repo = join(tmp, 'repo');
   try {
-    const node = (file, ...a) => spawnSync(process.execPath, [join(HERE, file), ...a], { encoding: 'utf8', timeout: 5 * 60_000 });
-    const gen = node('generate.mjs', job.task.id, repo);
+    // asynchronous, so that a run beside this one is not stalled and its time stays its own
+    const node = (file, ...a) => new Promise((res) => execFile(process.execPath, [join(HERE, file), ...a], { encoding: 'utf8', timeout: 5 * 60_000 },
+      (e, stdout, stderr) => res({ status: e ? 1 : 0, stdout, stderr })));
+    const gen = await node('generate.mjs', job.task.id, repo);
     if (gen.status !== 0) throw new Error(gen.stderr);
     for (const a of [['init', '-q'], ['add', '-A'], ['-c', 'user.email=bench@localhost', '-c', 'user.name=bench', 'commit', '-q', '-m', 'base']]) {
       spawnSync('git', a, { cwd: repo });
@@ -89,7 +96,7 @@ async function one(job) {
     // the answers live next to this script: a tool call that names that folder spoils the run
     const peeked = events.filter((e) => e.type === 'assistant').flatMap((e) => e.message?.content ?? [])
       .some((c) => c.type === 'tool_use' && /0004-subagents|spec\.mjs|generate\.mjs/.test(JSON.stringify(c.input)));
-    const judge = down ? null : node('judge.mjs', job.task.id, repo);
+    const judge = down ? null : await node('judge.mjs', job.task.id, repo);
     const row = {
       task: job.task.id, variant: job.variant, run: job.run, model, model_ids: Object.keys(result?.modelUsage ?? {}), at: new Date().toISOString(),
       pass: down ? null : !r.timedOut && judge.status === 0,
