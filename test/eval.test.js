@@ -10,6 +10,8 @@ import { spawnSync } from 'node:child_process';
 import {
   validateTask, loadTasks, parseAgents, passAtK, score, extractCost, prepareRepo, runJudges, runEval, reportTable, globToRegExp,
 } from '../src/commands/eval.js';
+import claude from '../adapters/claude/adapter.js';
+import codex from '../adapters/codex/adapter.js';
 
 const ROOT = join(import.meta.dirname, '..');
 const TASKS = join(ROOT, 'evals', 'tasks');
@@ -217,4 +219,80 @@ test('CLI: crew eval --dry-run shows the plan, bad tasks -> bad_task, an agent w
   assert.equal(crew(['eval', '--dry-run', '--agents', 'gemini']).out.error.code, 'unknown_agent');
   assert.equal(crew(['eval', '--dry-run', '--task', 'nope']).out.error.code, 'no_tasks');
   assert.equal(crew(['eval', '--dry-run', '--runs', '0']).out.error.code, 'bad_input');
+});
+
+// ---------- host errors (#277) ----------
+
+const apiResult = (extra) => JSON.stringify({ type: 'result', subtype: 'success', is_error: true, terminal_reason: 'api_error', ...extra });
+const exits = (key, out, seen, adapter = claude) => ({
+  key,
+  host: key.split(':')[0],
+  adapter: { hostError: (x) => adapter.hostError(x), headless: () => { seen.push(key); return { cmd: process.execPath, args: ['-e', `process.stdout.write(${JSON.stringify(out)});process.exit(1)`] }; } },
+});
+
+test('hostError: limit, sign-in and API errors are told apart from a failed task', () => {
+  const of = (extra) => claude.hostError({ code: 1, stdout: apiResult(extra) })?.kind ?? null;
+  assert.equal(of({ api_error_status: null, api_error: 'no_credential', result: 'Not logged in' }), 'auth');
+  assert.equal(of({ api_error_status: 429, result: 'slow down' }), 'usage_limit');
+  assert.equal(of({ api_error_status: null, result: 'Claude AI usage limit reached|1893456000' }), 'usage_limit');
+  assert.equal(of({ api_error_status: 404, result: 'no such model' }), 'api');
+  assert.equal(of({ api_error_status: 400, result: 'prompt is too long' }), null);
+  assert.equal(of({ terminal_reason: 'max_turns', result: 'x' }), null);
+  assert.equal(claude.hostError({ code: 1, stdout: 'crashed' }), null);
+  assert.equal(claude.hostError({ code: 0, stdout: apiResult({ api_error_status: 429 }) }), null);
+
+  const failed = (message) => codex.hostError({ code: 1, stdout: JSON.stringify({ type: 'turn.failed', error: { message } }) })?.kind ?? null;
+  assert.equal(failed("You've hit your usage limit. Try again later."), 'usage_limit');
+  assert.equal(failed('unexpected status 401 Unauthorized'), 'auth');
+  assert.equal(failed('unexpected status 503 Service Unavailable'), 'api');
+  assert.equal(failed('the context window is full'), null);
+  // as codex-cli 0.180.0 printed them
+  assert.equal(failed("The 'gpt-nonexistent' model is not supported when using Codex with a ChatGPT account."), 'api');
+  assert.equal(codex.hostError({ code: 1, stdout: '', stderr: 'Error: Not logged in. Run `codex login` or set CODEX_API_KEY.' }).kind, 'auth');
+  assert.equal(failed('exceeded retry limit, last status: 429 Too Many Requests'), 'usage_limit');
+  assert.equal(failed('exceeded retry limit, last status: 503 Service Unavailable'), 'api');
+  assert.equal(failed('stream disconnected before completion: error sending request'), 'api');
+  const recovered = [{ type: 'error', message: 'Reconnecting... 1/5 (unexpected status 503)' }, { type: 'turn.failed', error: { message: 'the context window is full' } }];
+  assert.equal(codex.hostError({ code: 1, stdout: recovered.map((e) => JSON.stringify(e)).join('\n') }), null);
+  assert.equal(of({ api_error_status: 400, result: 'Credit balance is too low' }), 'usage_limit');
+  assert.equal(of({ terminal_reason: undefined, result: 'Claude AI usage limit reached|1893456000' }), 'usage_limit');
+  assert.equal(codex.hostError({ code: 1, stderr: 'Error: unexpected status 401 Unauthorized' }).kind, 'auth');
+  const full = JSON.stringify({ type: 'turn.failed', error: { message: 'the context window is full' } });
+  assert.equal(codex.hostError({ code: 1, stdout: full, stderr: "Error: you've hit your usage limit" }), null);
+  assert.equal(of({ api_error_status: null, result: "You've hit your session limit" }), 'usage_limit');
+  assert.equal(of({ api_error_status: 403, result: 'no access to the model' }), 'api');
+  // texts Claude Code printed in real sessions
+  assert.equal(of({ api_error_status: 429, result: "You've hit your 5-hour limit · resets 9:30pm" }), 'usage_limit');
+  assert.equal(of({ api_error_status: null, result: 'Failed to authenticate: this login reached its time limit and cannot be renewed.' }), 'auth');
+  assert.equal(of({ api_error_status: 403, result: 'Failed to authenticate. API Error: 403' }), 'api');
+});
+
+test('runEval: a usage limit is not a task failure and stops that agent; a sign-in error stops the whole host', () => {
+  const [task] = loadTasks(TASKS, { only: ['fix-off-by-one'] }).tasks;
+  const seen = [];
+  const results = runEval({
+    tasks: [task],
+    agents: [
+      exits('claude:a', apiResult({ api_error_status: 429, result: 'limit' }), seen),
+      exits('claude:b', apiResult({ api_error_status: null, api_error: 'no_credential', result: 'Not logged in' }), seen),
+      exits('claude:c', '', seen),
+      { ...fake('noop', '0'), host: 'noop' },
+    ],
+    runs: 2,
+  });
+  assert.deepEqual(seen, ['claude:a', 'claude:b'], 'one launch each, none for the signed-out host');
+  assert.deepEqual(results.map((r) => r.host_error ?? null), ['usage_limit', 'usage_limit', 'auth', 'auth', 'auth', 'auth', null, null]);
+  assert.ok(results.slice(0, 6).every((r) => !r.judges.length && r.error));
+
+  const s = score(results);
+  assert.deepEqual(s.by_agent.map((a) => [a.agent, a.runs, a.host_errors, a.pass_at_1]), [['claude:a', 0, 2, null], ['claude:b', 0, 2, null], ['claude:c', 0, 2, null], ['noop', 2, 0, 0]]);
+  assert.deepEqual(s.by_task[0].consistency, null);
+  assert.match(reportTable(s), /pass@2/);
+});
+
+test('score: an API error leaves the other runs of the task scored', () => {
+  const run = (pass, extra = {}) => ({ task: 't', agent: 'a', pass, duration_ms: 1000, cost_usd: 1, error: null, ...extra });
+  const s = score([run(true), run(false, { host_error: 'api', error: 'api: x', duration_ms: 9000 }), run(false)]);
+  assert.deepEqual([s.by_task[0].runs, s.by_task[0].pass_at_1, s.by_task[0].avg_time_ms, s.by_task[0].host_errors], [2, 0.5, 1000, 1]);
+  assert.equal(s.by_agent[0].total_cost_usd, 3);
 });

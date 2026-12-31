@@ -271,15 +271,23 @@ function runAgent(agent, task, workdir) {
 /**
  * Run: tasks × agents × runs. agents: [{ key, model?, adapter }] — an adapter with headless().
  * If the agent fails to start (no binary), its remaining runs are skipped with the same error.
- * → [{ task, agent, run, pass, judges, duration_ms, cost_usd, exit, error }]
+ * A run the host cut short (adapter.hostError: usage limit, sign-in, API) is not judged and carries `host_error`;
+ * after a usage limit the agent is not launched again, after a sign-in error no agent of that host is.
+ * → [{ task, agent, run, pass, judges, duration_ms, cost_usd, exit, error, host_error?, skipped?, resets_at? }]
  */
 export function runEval({ tasks, agents, runs = 1, keep = false, log = () => {} }) {
   const results = [];
+  const signedOut = new Map();
   for (const agent of agents) {
     let broken = null;
+    let stopped = signedOut.get(agent.host) ?? null;
     for (const task of tasks) {
       for (let i = 1; i <= runs; i++) {
         const base = { task: task.name, agent: agent.key, run: i };
+        if (stopped) {
+          results.push({ ...base, pass: false, judges: [], duration_ms: null, cost_usd: null, exit: null, skipped: true, ...stopped });
+          continue;
+        }
         if (broken) {
           results.push({ ...base, pass: false, judges: [], duration_ms: null, cost_usd: null, exit: null, error: broken });
           continue;
@@ -299,6 +307,15 @@ export function runEval({ tasks, agents, runs = 1, keep = false, log = () => {} 
           if (r.spawnError) {
             broken = `agent_failed: ${r.spawnError}`;
             results.push({ ...base, pass: false, judges: [], duration_ms, cost_usd: null, exit: -1, error: broken });
+            continue;
+          }
+          const down = r.timedOut ? null : agent.adapter.hostError?.({ code: r.exit, stdout: r.stdout, stderr: r.stderr });
+          if (down) {
+            const failure = { host_error: down.kind, error: `${down.kind}: ${down.message}`, ...(down.resetsAt ? { resets_at: down.resetsAt } : {}) };
+            results.push({ ...base, pass: false, judges: [], duration_ms, cost_usd: extractCost(r.stdout), exit: r.exit, ...failure, ...(keep ? { workdir: repo.workdir } : {}) });
+            if (down.kind !== 'api') stopped = failure;
+            if (down.kind === 'auth' && agent.host) signedOut.set(agent.host, failure);
+            log(`  NOT SCORED (${down.kind})`);
             continue;
           }
           const judges = runJudges(task, repo.workdir);
@@ -343,6 +360,7 @@ const mean = (xs) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : nu
  *   pass_at_1    share of successful runs
  *   pass_at_k    at least one success out of k = number of runs (unbiased estimate)
  *   consistency  share of runs matching the majority (1 — the agent behaves identically)
+ * Runs with `host_error` are left out of every metric and counted in `host_errors`.
  * → { by_task: [{ agent, task, ... }], by_agent: [{ agent, ... }] }
  */
 export function score(results) {
@@ -352,7 +370,8 @@ export function score(results) {
     if (!groups.has(key)) groups.set(key, { agent: r.agent, task: r.task, list: [] });
     groups.get(key).list.push(r);
   }
-  const by_task = [...groups.values()].map(({ agent, task, list }) => {
+  const by_task = [...groups.values()].map(({ agent, task, list: all }) => {
+    const list = all.filter((r) => !r.host_error);
     const n = list.length;
     const c = list.filter((r) => r.pass).length;
     const times = list.map((r) => r.duration_ms).filter(Number.isFinite);
@@ -363,24 +382,28 @@ export function score(results) {
       runs: n,
       passes: c,
       k: n,
-      pass_at_1: r2(c / n),
+      pass_at_1: n ? r2(c / n) : null,
       pass_at_k: r2(passAtK(n, c, n)),
-      consistency: r2(Math.max(c, n - c) / n),
+      consistency: n ? r2(Math.max(c, n - c) / n) : null,
       avg_time_ms: times.length ? Math.round(mean(times)) : null,
       avg_cost_usd: costs.length ? Math.round(mean(costs) * 10_000) / 10_000 : null,
       errors: list.filter((r) => r.error).length,
+      host_errors: all.length - n,
     };
   });
   const agents = [...new Set(by_task.map((t) => t.agent))];
   const by_agent = agents.map((agent) => {
-    const rows = by_task.filter((t) => t.agent === agent);
-    const runsOf = results.filter((r) => r.agent === agent);
+    const all = by_task.filter((t) => t.agent === agent);
+    const rows = all.filter((t) => t.runs);
+    const launched = results.filter((r) => r.agent === agent);
+    const runsOf = launched.filter((r) => !r.host_error);
     const times = runsOf.map((r) => r.duration_ms).filter(Number.isFinite);
-    const costs = runsOf.map((r) => r.cost_usd).filter(Number.isFinite);
+    const costs = launched.map((r) => r.cost_usd).filter(Number.isFinite); // money spent, scored or not
     return {
       agent,
       tasks: rows.length,
       runs: runsOf.length,
+      host_errors: launched.length - runsOf.length,
       // the per-task average is computed from exact values, not rounded ones
       pass_at_1: r2(mean(rows.map((t) => t.passes / t.runs))),
       pass_at_k: r2(mean(rows.map((t) => passAtK(t.runs, t.passes, t.k)))),
@@ -396,10 +419,10 @@ const fmt = (x) => (x == null ? null : x.toFixed(2));
 const usd = (x) => (x == null ? null : `$${x}`);
 
 export function reportTable({ by_task, by_agent }) {
-  const k = by_task[0]?.k ?? 1;
+  const k = Math.max(1, ...by_task.map((t) => t.k));
   const tasks = table(
-    ['agent', 'task', 'pass@1', `pass@${k}`, 'consistency', 'time', 'cost'],
-    by_task.map((t) => [t.agent, t.task, fmt(t.pass_at_1), fmt(t.pass_at_k), fmt(t.consistency), humanMs(t.avg_time_ms), usd(t.avg_cost_usd)]),
+    ['agent', 'task', 'scored', 'pass@1', `pass@${k}`, 'consistency', 'time', 'cost'],
+    by_task.map((t) => [t.agent, t.task, t.runs, fmt(t.pass_at_1), fmt(t.pass_at_k), fmt(t.consistency), humanMs(t.avg_time_ms), usd(t.avg_cost_usd)]),
   );
   const agents = table(
     ['agent', 'tasks', 'pass@1', `pass@${k}`, 'consistency', 'avg time', 'total $'],
@@ -491,14 +514,21 @@ export default {
     writeFileSync(report, JSON.stringify({ at: new Date().toISOString(), runs, agents: agentList.map((a) => a.key), ...scored, raw: results }, null, 2));
 
     const broken = [...new Set(results.filter((r) => r.error?.startsWith('agent_failed')).map((r) => r.agent))];
-    const summary = `Eval: ${total} launches, ${results.filter((r) => r.pass).length} successful\n${reportTable(scored)}`;
+    const down = results.filter((r) => r.host_error);
+    const skipped = down.filter((r) => r.skipped).length;
+    const excluded = down.length ? `; not scored: ${down.length} cut short by the host (${skipped} of them not launched)` : '';
+    const summary = `Eval: ${total} runs, ${results.filter((r) => r.pass).length} successful${excluded}\n${reportTable(scored)}`;
     const artifacts = { results: scored.by_task, agents: scored.by_agent, report };
-    if (broken.length) {
+    if (broken.length || down.length) {
       return warn(summary, {
         artifacts,
         next_actions: [
-          `failed to start: ${broken.join(', ')} — check crew doctor and that the binary is on PATH`,
-          'on Windows .cmd wrappers (npm i -g) do not run without a shell — a native binary or WSL/CI is needed',
+          ...[...new Set(down.map((r) => `${r.agent}: ${r.error}${r.resets_at ? ` (resets at ${r.resets_at})` : ''}`))],
+          ...(down.length ? ['fix the cause or wait for the limit to reset, then run these again'] : []),
+          ...(broken.length ? [
+            `failed to start: ${broken.join(', ')} — check crew doctor and that the binary is on PATH`,
+            'on Windows .cmd wrappers (npm i -g) do not run without a shell — a native binary or WSL/CI is needed',
+          ] : []),
         ],
       });
     }

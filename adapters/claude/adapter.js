@@ -172,6 +172,34 @@ export default {
     return match ? { resetsAt: match[1] ? new Date(Number(match[1]) * 1000).toISOString() : null } : null;
   },
 
+  // A run the host cut short (crew eval, #277): the result JSON ends with terminal_reason api_error. A request the model
+  // itself broke (400, 413: e.g. too long a context) stays a task failure, and so does running out of turns.
+  hostError({ code, stdout = '', stderr = '' }) {
+    if (code === 0) return null;
+    let result = null;
+    for (const text of [stdout, ...stdout.split(/\r?\n/).reverse()]) {
+      try {
+        const parsed = JSON.parse(text);
+        result = [parsed].flat().reverse().find((o) => o?.type === 'result') ?? null;
+      } catch { /* a noise line */ }
+      if (result) break;
+    }
+    const limit = this.usageLimit({ logTail: `${stderr}\n${stdout}` });
+    if (!result) return limit ? { kind: 'usage_limit', message: 'usage limit reached', resetsAt: limit.resetsAt } : null;
+    if (!result.is_error || (result.terminal_reason !== 'api_error' && !limit)) return null;
+    const status = result.api_error_status;
+    const message = String(result.result ?? result.api_error ?? 'API error').slice(0, 200);
+    // "session limit" and other wordings usageLimit does not list, and an exhausted API credit (status 400)
+    if (limit || status === 429 || /you['\u2019]ve hit your [\w -]*limit|credit balance is too low/i.test(message)) {
+      return { kind: 'usage_limit', message, resetsAt: limit?.resetsAt ?? null };
+    }
+    // 403 is often one model the account may not use: it must not stop the other models of this host
+    // an expired sign-in comes without a status
+    if (status === 401 || result.api_error === 'no_credential' || (status == null && /^failed to authenticate/i.test(message))) return { kind: 'auth', message };
+    if (status === 400 || status === 413) return null;
+    return { kind: 'api', message };
+  },
+
   id: 'claude',
   binary: 'claude',
 

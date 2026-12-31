@@ -62,6 +62,28 @@ export default {
   quota,
 
   // "You've hit your usage limit ... try again at <time>" in stderr or a JSONL error.
+  // A run the host cut short (crew eval, #277). Only the event that ended the run counts (turn.failed, else the last
+  // error): earlier error events are retries Codex recovered from. A turn that failed for another reason is a task failure.
+  hostError({ code, stdout = '', stderr = '' }) {
+    if (code === 0) return null;
+    let failed = null;
+    let error = null;
+    for (const line of stdout.split(/\r?\n/)) {
+      try {
+        const o = JSON.parse(line);
+        if (o?.type === 'turn.failed') failed = o.error?.message ?? failed;
+        else if (o?.type === 'error') error = o.message ?? error;
+      } catch { /* a noise line */ }
+    }
+    // stderr speaks only when the host sent no event: otherwise an old line there would hide a failed task
+    const event = failed ?? error;
+    const message = String(event ?? stderr.trim()).slice(-200);
+    const limit = this.usageLimit({ logTail: event == null ? stderr : `error: ${event}` });
+    if (limit || /\b429 Too Many Requests\b/i.test(message)) return { kind: 'usage_limit', message: message || 'usage limit reached', resetsAt: limit?.resetsAt ?? null };
+    if (/\b(?:401 Unauthorized|not logged in)\b/i.test(message)) return { kind: 'auth', message };
+    return /\b(?:403 Forbidden|unexpected status 5\d\d|last status: 5\d\d|stream disconnected|model is not supported)\b/i.test(message) ? { kind: 'api', message } : null;
+  },
+
   usageLimit({ logTail }) {
     const match = logTail.match(/(?:^\s*(?:error:\s*)?|"message"\s*:\s*")you['’]ve hit your usage limit\b[^"\r\n]*/im);
     if (!match) return null;
