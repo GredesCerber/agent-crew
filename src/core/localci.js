@@ -25,15 +25,15 @@ export const isRunning = (c) => c.status != null && String(c.status).toUpperCase
 export const startOf = (c) => (isRunning(c) ? Infinity : timeOf(c.startedAt) || timeOf(c.createdAt) || timeOf(c.completedAt));
 
 /** When a check ended. A commit status has only the time it was posted, and crew tick posts it at the end of its run. */
-const endOf = (c) => (isRunning(c) ? Infinity : timeOf(c.completedAt) || startOf(c));
+const endOf = (c) => (isRunning(c) ? Infinity : timeOf(c.completedAt) || startOf(c) || Infinity);
 
 /**
- * The newest entries: the one that started last and the one that ended last. Mostly that is one entry; two that ran at
- * the same time both count, so neither hides what the other found. All of them when their times do not tell them apart.
+ * The entries that still count: all but those another one replaced. An entry replaces another by starting after that
+ * one ended, as a rerun does (GitHub reruns only what has ended). Entries that ran at the same time all count, so none
+ * hides what another found; so does every entry whose times do not tell.
  */
 export function newestOf(entries) {
-  const last = (at) => { const max = Math.max(...entries.map(at)); return entries.filter((c) => at(c) === max); };
-  return [...new Set([...last(startOf), ...last(endOf)])];
+  return entries.filter((c) => !entries.some((x) => startOf(x) > startOf(c) && startOf(x) >= endOf(c)));
 }
 
 /**

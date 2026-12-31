@@ -83,6 +83,27 @@ test('#284: a check that has not finished is pending, also next to an older gree
   }
 });
 
+test('two runs of one check at the same time both have to pass; a rerun starts after the old one ended', () => {
+  const at = (t) => `2026-12-13T10:${t}Z`;
+  const run = (conclusion, from, to, over = {}) => ({ name: 'check', workflowName: 'crew', status: 'COMPLETED', conclusion, startedAt: at(from), completedAt: at(to), ...over });
+  const red = { ok: false, green: [], red: ['check'], pending: [] };
+  const ok = { ok: true, green: ['check'], red: [], pending: [] };
+  const cases = [
+    ['the red one started first and ended last', [run('FAILURE', '00:00', '10:00'), run('SUCCESS', '00:03', '05:00')], red],
+    ['the red one started first and ended first', [run('FAILURE', '00:00', '02:00'), run('SUCCESS', '00:03', '05:00')], red],
+    ['the red one started last', [run('SUCCESS', '00:00', '05:00'), run('FAILURE', '00:03', '02:00')], red],
+    ['started in the same second', [run('FAILURE', '00:00', '02:00'), run('SUCCESS', '00:00', '05:00')], red],
+    ['both green', [run('SUCCESS', '00:00', '10:00'), run('SUCCESS', '00:03', '05:00')], ok],
+    ['a rerun after the red one ended', [run('FAILURE', '00:00', '02:00'), run('SUCCESS', '02:10', '05:00')], ok],
+    ['a run that starts the second the old one ends', [run('CANCELLED', '00:00', '02:00'), run('SUCCESS', '02:00', '05:00')], ok],
+    ['two at the same time, then a rerun of the red one', [run('FAILURE', '00:00', '02:00'), run('SUCCESS', '00:03', '01:00'), run('SUCCESS', '03:00', '05:00')], ok],
+    ['a red one without times', [run('FAILURE', '00:00', '02:00', { startedAt: null, completedAt: null }), run('SUCCESS', '03:00', '05:00')], red],
+    ['a later run that was skipped', [run('FAILURE', '00:00', '02:00'), run('SKIPPED', '03:00', '03:00')], red],
+    ['only skipped', [run('SKIPPED', '00:00', '00:00')], ok],
+  ];
+  for (const [name, rollup, want] of cases) for (const order of [rollup, [...rollup].reverse()]) assert.deepEqual(checksVerdict(order), want, name);
+});
+
 const OWN = 'crew check: Failed: test';
 const local = (state, description, startedAt = '2026-12-13T09:00:00Z') => ({ context: 'check', state, startedAt, description });
 const actions = (conclusion, startedAt, workflowName = 'crew') => ({ name: 'check', workflowName, status: 'COMPLETED', conclusion, startedAt });

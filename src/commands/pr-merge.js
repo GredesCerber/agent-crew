@@ -8,7 +8,7 @@ import { gh, git } from '../core/exec.js';
 import { loadConfig } from '../core/config.js';
 import { linkedIssue, taskOfBranch } from '../core/guard.js';
 import { labelValue } from '../core/issues.js';
-import { CHECK_CONTEXT, CHECK_WORKFLOW, isOwnStatus, isRunning, startOf, timeOf } from '../core/localci.js';
+import { CHECK_CONTEXT, CHECK_WORKFLOW, isOwnStatus, isRunning, newestOf, timeOf } from '../core/localci.js';
 import taskCommands, { keptForPerson, mainRepoRoot } from './task.js';
 
 const GREEN = new Set(['SUCCESS', 'SKIPPED', 'NEUTRAL']);
@@ -37,31 +37,33 @@ function withCheckText(rollup, sha, sh) {
 }
 
 /**
- * Checks of one commit (pure): the latest entry per check, since a rerun leaves the old result beside the new one.
+ * Checks of one commit (pure): the current result of each check, since a rerun leaves the old one beside the new one.
  * A check is a name within its workflow: two workflows may both have a job "build", and each has to pass (#284). A
- * commit status is a check of its own too, except one of crew tick that Actions have replaced. The latest is the one
- * that started last; one that has not finished comes after any that has. -> { ok, green, red, pending }. No checks at all is not ok: nothing was verified.
+ * commit status is a check of its own too, except one of crew tick that Actions have replaced. Two runs of a check
+ * that overlapped are no rerun (newestOf): both have to pass. A skipped or neutral run replaces no result.
+ * -> { ok, green, red, pending }. No checks at all is not ok: nothing was verified.
  */
 export function checksVerdict(rollup = []) {
-  const latest = new Map();
+  const byCheck = new Map();
   for (const c of rollup ?? []) {
     if (replacedByActions(c, rollup)) continue;
     const name = c.name ?? c.context ?? '?';
     const workflow = c.workflowName || (c.name == null ? 'status' : '');
-    const running = isRunning(c);
-    const t = startOf(c);
     const key = JSON.stringify([c.name == null, c.workflowName ?? '', name]);
-    const had = latest.get(key);
-    if (!had || t >= had.t) latest.set(key, { t, c, name, workflow, running });
+    if (!byCheck.has(key)) byCheck.set(key, { name, workflow, runs: [] });
+    byCheck.get(key).runs.push(c);
   }
-  const checks = [...latest.values()];
+  const checks = [...byCheck.values()];
+  const result = (c) => String(c.conclusion || c.state || '').toUpperCase();
+  const colour = (c) => (isRunning(c) ? 'pending' : GREEN.has(result(c)) ? 'green' : RED.has(result(c)) ? 'red' : 'pending');
   const out = { green: [], red: [], pending: [] };
-  for (const { c, name, workflow, running } of checks) {
-    const s = String(c.conclusion || c.state || '').toUpperCase();
+  for (const { name, workflow, runs } of checks) {
+    const ran = runs.filter((c) => !['SKIPPED', 'NEUTRAL'].includes(result(c)));
+    const colours = newestOf(ran.length ? ran : runs).map(colour);
     const shared = workflow && checks.filter((x) => x.name === name).length > 1;
-    (running ? out.pending : GREEN.has(s) ? out.green : RED.has(s) ? out.red : out.pending).push(shared ? `${workflow} / ${name}` : name);
+    out[['red', 'pending'].find((x) => colours.includes(x)) ?? 'green'].push(shared ? `${workflow} / ${name}` : name);
   }
-  return { ok: latest.size > 0 && !out.red.length && !out.pending.length, ...out };
+  return { ok: checks.length > 0 && !out.red.length && !out.pending.length, ...out };
 }
 
 const byName = (name) => taskCommands.find((c) => c.name === name);

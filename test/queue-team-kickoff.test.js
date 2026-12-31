@@ -210,6 +210,7 @@ test('#287: the newest result of a check counts, whatever an older one said', ()
     ['a check here and an Actions job at the same time: neither hides a failure of the other', [status('SUCCESS', '11'), run('FAILURE', '10', { completedAt: at('12') })], 'failure'],
     ['the same, both green', [status('SUCCESS', '11'), run('SUCCESS', '10', { completedAt: at('12') })], 'success'],
     ['an older green run that ended after a later red one', [run('SUCCESS', '09', { completedAt: at('12') }), run('FAILURE', '10', { completedAt: at('11') })], 'failure'],
+    ['two runs at the same time, the red one started and ended first', [run('FAILURE', '09', { completedAt: at('11') }), run('SUCCESS', '10', { completedAt: at('12') })], 'failure'],
     ['a rerun after a failure', [run('FAILURE', '09', { completedAt: at('10') }), run('SUCCESS', '11', { completedAt: at('12') })], 'success'],
     ['a skipped check of another workflow', [run('SKIPPED', '10', { workflowName: 'docs' }), run('SUCCESS', '09')], 'success'],
     ['a skipped check does not hide a red one', [run('FAILURE', '09'), run('NEUTRAL', '10')], 'failure'],
