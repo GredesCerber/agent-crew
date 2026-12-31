@@ -143,3 +143,28 @@ test('github setup --local_checks: required checks from any source; switching ba
   const other = mergeProtection(planSetup({ repo: 'a/b' }).at(-1).body, { required_status_checks: { checks: [{ context: 'check', app_id: 999 }] } });
   assert.equal(other.blockers.length, 1, 'a check of the same name from another app is still a conflict');
 });
+
+test('#293: a check a network failure cut short runs again', async () => {
+  const at = (hoursAgo) => new Date(Date.now() - hoursAgo * 3600_000).toISOString();
+  const status = (state, description, hoursAgo = 0) => pr({ statusCheckRollup: [{ context: 'check', state, startedAt: at(hoursAgo) }], text: description });
+  const run = async (p) => (await localChecks({ root: '/repo', prs: [p], deps: {
+    statusText: () => p.text, git: fakeGit([], { fetch: 1 }), tmp: () => mkdtempSync(join(tmpdir(), 'crew-lci-')), post: () => {}, check: () => assert.fail('no checkout'),
+  } })).runs.length;
+
+  assert.equal(await run(status('ERROR', 'crew tick could not fetch the PR head')), 1);
+  assert.equal(await run(status('PENDING', 'crew tick: running crew check on a team machine', 4)), 1, 'left behind');
+  assert.equal(await run(status('PENDING', 'crew tick: running crew check on a team machine', 0)), 0, 'may be running elsewhere');
+  assert.equal(await run(status('FAILURE', 'crew check: Failed: test', 4)), 0, 'a verdict stays');
+  assert.equal(await run(status('ERROR', 'crew tick: the base commit has no crew.config.json, so this PR cannot be checked against the rules of main')), 0);
+  assert.equal(await run(status('ERROR', 'another service', 4)), 0, 'not crew\'s own');
+});
+
+test('#293: npm failing on the network is no verdict on the commit', () => {
+  const install = (stderr) => checkPr(pr(), '/repo', {
+    git: fakeGit([]), tmp: () => mkdtempSync(join(tmpdir(), 'crew-lci-')), exists: (p) => p.endsWith('package-lock.json') && !/web|api/.test(p),
+    sh: () => ({ code: 1, stdout: '', stderr }), post: () => {}, check: () => assert.fail('install failed'),
+  }).state;
+  assert.equal(install('npm error code ENOTFOUND'), 'error');
+  assert.equal(install('npm error code ERESOLVE'), 'failure');
+  assert.equal(install('Error: connect ECONNREFUSED 127.0.0.1:5432\nnpm error code 1'), 'failure', 'a postinstall of the project');
+});

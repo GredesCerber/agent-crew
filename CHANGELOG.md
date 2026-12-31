@@ -6,6 +6,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Fixed
+- `crew tick` checks a PR again after a network failure cut its local check short: a `check` status of its own left in `error`, or in `pending` for more than three hours. `npm` failing on the network is posted as `error`, not `failure` (#293).
 - `crew task cleanup` (`crew task next` runs it too) keeps the folder and the branch of a closed task when git cannot tell whether everything in them is saved, and says so. In a repository whose default branch is not `main` it could remove a task with commits that were never pushed (#283).
 - `crew pr merge` counts each check on its own: two workflows with a job of the same name both have to pass, and a check that runs again is pending until it ends, whatever its older result was. A `check` status that `crew tick` posted while GitHub Actions were down gives way to a later green `check` of the crew workflow; without one the message says to push a commit (#284).
 - File names outside ASCII: a change that only adds a document such as `docs/заметки.md` is `not_applicable` in `crew check`, not `not_verified`, and `crew commit` and `crew pr open` read such names as they are (#285).

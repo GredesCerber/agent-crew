@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ghJson, run, runShell } from './exec.js';
-import { isRunning, newestOf } from './check-times.js';
+import { isRunning, newestOf, timeOf } from './check-times.js';
 
 export const CHECK_CONTEXT = 'check';
 /** The name of crew.yml: its job `check` is the run this one stands in for. */
@@ -15,6 +15,27 @@ export const CHECK_WORKFLOW = 'crew';
 
 /** Is this commit status one that checkPr posted? Told by its text: whatever checkPr says has to match here. */
 export const isOwnStatus = (s) => s?.context === CHECK_CONTEXT && /^(crew (tick|check)\b|dependencies: (\.|web|api): npm )/.test(s.description ?? '');
+
+/** Longer than one local run can take: a `pending` status this old was left behind, e.g. the network dropped (#293). */
+const LEFT_BEHIND_MS = 3 * 3600_000;
+// npm's own error line only: a lifecycle script may fail the same way every time and must stay red
+const NETWORK_ERROR = /^npm (?:error|ERR!) code (?:ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENETUNREACH|ERR_SOCKET_TIMEOUT|EIDLETIMEOUT)\b/m;
+
+/** A status of crew tick that carries no verdict on the commit, so the check has to run again (#293). */
+export function isLost(c, now = Date.now()) {
+  if (!isOwnStatus(c)) return false;
+  const state = String(c.state).toUpperCase();
+  // a base without crew.config.json stays so for this head: running again would only repeat the message
+  if (state === 'ERROR') return !/crew\.config\.json/.test(c.description);
+  const posted = timeOf(c.startedAt) || timeOf(c.createdAt);
+  return state === 'PENDING' && posted > 0 && now - posted > LEFT_BEHIND_MS;
+}
+
+/** `gh pr list` does not give the text of a commit status: ask for the newest `check` one. */
+const readStatusText = (root) => (sha) => {
+  const got = ghJson(['api', `repos/{owner}/{repo}/commits/${sha}/status?per_page=100`], { cwd: root, allowFail: true });
+  return got?.statuses?.find((s) => s.context === CHECK_CONTEXT)?.description;
+};
 
 /**
  * Did GitHub fail this check run without running a step of its job? That is what it does while Actions are blocked by
@@ -30,13 +51,13 @@ export function neverRan(c, { j = (args) => ghJson(args, { allowFail: true }) } 
 }
 
 /** Does this PR still need a local `check` run? Not a draft, not from a fork, and no check that ran on its head yet. */
-export function needsLocalCheck(pr, { neverRan: idle = () => false } = {}) {
+export function needsLocalCheck(pr, { neverRan: idle = () => false, lost = isLost } = {}) {
   if (!pr || pr.isDraft || pr.isCrossRepository || !pr.headRefOid) return false;
   if (pr.checksUnread) return false; // #258: it may well have reported; the next run asks again
   const seen = (pr.statusCheckRollup ?? []).filter((c) => (c.name ?? c.context) === CHECK_CONTEXT);
   // the newest entry (a pending run here or on another machine, or a finished result) means it is taken care of, unless
-  // it is a job GitHub never started: that one says nothing about the commit (#286)
-  return newestOf(seen).every((c) => idle(c));
+  // it says nothing about the commit: a job GitHub never started (#286), or a run of crew tick that was cut short (#293)
+  return newestOf(seen).every((c) => idle(c) || lost(c));
 }
 
 /** The setup steps crew.yml runs before crew check: npm dependencies in the root, web/ and api/. member(d): is d an npm workspace of the root? Then the root's install covers it, if npm installs the root. */
@@ -88,7 +109,7 @@ export function checkPr(pr, root, deps) {
     writeFileSync(join(dir, 'crew.config.json'), base.stdout + '\n');
     for (const s of installSteps(dir, deps.exists, (d) => sh(`npm pkg get name -w ./${d}`, { cwd: dir, timeout_s: 60 }).code === 0)) {
       const r = sh(s.run, { cwd: join(dir, s.cwd), timeout_s: 900 });
-      if (r.code !== 0) return result('failure', `dependencies: ${s.cwd}: ${s.run} failed`);
+      if (r.code !== 0) return result(NETWORK_ERROR.test(`${r.stderr}\n${r.stdout}`) ? 'error' : 'failure', `dependencies: ${s.cwd}: ${s.run} failed`);
     }
     let env;
     try { env = deps.check({ cwd: dir }, { base: pr.baseRefOid }); } catch (e) { env = { status: 'error', summary: String(e?.message ?? e) }; }
@@ -111,7 +132,12 @@ export async function localChecks({ root = process.cwd(), prs, deps = {} } = {})
   const check = deps.check ?? (await import('../commands/check.js')).default.run;
   const list = prs ?? JSON.parse(run('gh', ['pr', 'list', '--state', 'open', '--limit', '50', '--json', 'number,headRefOid,baseRefOid,isDraft,isCrossRepository,statusCheckRollup'], { cwd: root }).stdout || '[]');
   const idle = deps.neverRan ?? ((c) => neverRan(c, { j: (args) => ghJson(args, { cwd: root, allowFail: true }) }));
-  const todo = list.filter((pr) => needsLocalCheck(pr, { neverRan: idle }));
+  const textOf = deps.statusText ?? readStatusText(root);
+  const lost = (pr) => (c) => {
+    if (c.context !== CHECK_CONTEXT || !['ERROR', 'PENDING'].includes(String(c.state).toUpperCase())) return false;
+    return isLost({ ...c, description: c.description ?? textOf(pr.headRefOid) });
+  };
+  const todo = list.filter((pr) => needsLocalCheck(pr, { neverRan: idle, lost: lost(pr) }));
   const runs = todo.map((pr) => checkPr(pr, root, { ...deps, check }));
   const bad = runs.filter((r) => r.state !== 'success');
   return {
