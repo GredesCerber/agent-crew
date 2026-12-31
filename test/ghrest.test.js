@@ -262,7 +262,11 @@ test('#284: pr view names the workflow of same-named checks, asked only when a n
   assert.equal(asked(two), 1);
   const rerun = run(VIEW, routes(runs, { 'GET repos/{owner}/{repo}/actions/runs': { workflow_runs: [1, 2].map((id) => ({ check_suite_id: id, name: 'ci' })) } }));
   assert.equal(verdict(rerun).ok, true, 'the same workflow ran again: its newer result counts');
-  assert.deepEqual(verdict(run(VIEW, routes(runs))).red, ['check suite 1 / build'], 'GitHub did not name the workflows: nothing is hidden');
+  const oneNamed = { 'GET repos/{owner}/{repo}/actions/runs': { workflow_runs: [{ check_suite_id: 2, name: 'web' }] } };
+  assert.deepEqual(verdict(run(VIEW, routes(runs, oneNamed))).red, ['check suite 1 / build'], 'GitHub did not name one workflow: nothing is hidden');
+  const unnamed = run(VIEW, routes(runs));
+  assert.equal(json(unnamed.r).checksUnread, true, 'the workflows were not read: neither are the checks, so crew pr merge stops');
+  assert.deepEqual(verdict(unnamed).red, [], 'and a result that may be an old one is not shown as red');
   assert.equal(asked(run(VIEW, routes([check('build', 1, 'success', 10), check('lint', 1, 'success', 10)], workflows))), 0, 'no shared name, no extra request');
   assert.equal(asked(run(['pr', 'list', '--json', 'number,statusCheckRollup'], routes(runs, workflows))), 0, 'a list stays as quick as before (#258)');
 });

@@ -227,13 +227,16 @@ const issuePin = () => ({ code: 0, stdout: '', stderr: 'pinning needs GitHub Gra
  * Check runs do not say which workflow they belong to, and two workflows may both have a job "build" (#284). For the
  * names that occur in several check suites it is asked: → the runs of these names, each with its workflowName; a suite
  * GitHub gives no workflow for stands for itself, so that its result is never taken for an older one of another suite.
+ * With no answer an old red run cannot be told from a current one: the checks of this commit count as not read.
  */
 function sharedNames(ctx, sha, runs) {
   const suiteOf = (c) => c.check_suite?.id;
   const shared = runs.filter((c) => suiteOf(c) != null && runs.some((x) => x.name === c.name && suiteOf(x) !== suiteOf(c)));
   if (!shared.length) return new Map();
-  const list = ctx.tryCall('GET', PATHS.workflowRuns(sha)).data?.workflow_runs;
-  const names = new Map((Array.isArray(list) ? list : []).map((w) => [w.check_suite_id, w.name]));
+  const r = ctx.tryCall('GET', PATHS.workflowRuns(sha));
+  const list = r.code === 0 ? r.data?.workflow_runs : null;
+  if (!Array.isArray(list)) { ctx.unread.add(sha); return new Map(); }
+  const names = new Map(list.map((w) => [w.check_suite_id, w.name]));
   return new Map(shared.map((c) => [c, names.get(suiteOf(c)) || `check suite ${suiteOf(c)}`]));
 }
 
