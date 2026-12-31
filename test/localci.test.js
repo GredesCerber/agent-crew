@@ -166,4 +166,5 @@ test('#293: npm failing on the network is no verdict on the commit', () => {
   }).state;
   assert.equal(install('npm error code ENOTFOUND'), 'error');
   assert.equal(install('npm error code ERESOLVE'), 'failure');
+  assert.equal(install('Error: connect ECONNREFUSED 127.0.0.1:5432\nnpm error code 1'), 'failure', 'a postinstall of the project');
 });

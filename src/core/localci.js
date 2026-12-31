@@ -18,7 +18,8 @@ export const isOwnStatus = (s) => s?.context === CHECK_CONTEXT && /^(crew (tick|
 
 /** Longer than one local run can take: a `pending` status this old was left behind, e.g. the network dropped (#293). */
 const LEFT_BEHIND_MS = 3 * 3600_000;
-const NETWORK_ERROR = /ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENETUNREACH/;
+// npm's own error line only: a lifecycle script may fail the same way every time and must stay red
+const NETWORK_ERROR = /^npm (?:error|ERR!) code (?:ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENETUNREACH|ERR_SOCKET_TIMEOUT|EIDLETIMEOUT)\b/m;
 
 /** A status of crew tick that carries no verdict on the commit, so the check has to run again (#293). */
 export function isLost(c, now = Date.now()) {
