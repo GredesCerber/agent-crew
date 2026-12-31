@@ -421,8 +421,8 @@ const usd = (x) => (x == null ? null : `$${x}`);
 export function reportTable({ by_task, by_agent }) {
   const k = Math.max(1, ...by_task.map((t) => t.k));
   const tasks = table(
-    ['agent', 'task', 'pass@1', `pass@${k}`, 'consistency', 'time', 'cost'],
-    by_task.map((t) => [t.agent, t.task, fmt(t.pass_at_1), fmt(t.pass_at_k), fmt(t.consistency), humanMs(t.avg_time_ms), usd(t.avg_cost_usd)]),
+    ['agent', 'task', 'scored', 'pass@1', `pass@${k}`, 'consistency', 'time', 'cost'],
+    by_task.map((t) => [t.agent, t.task, t.runs, fmt(t.pass_at_1), fmt(t.pass_at_k), fmt(t.consistency), humanMs(t.avg_time_ms), usd(t.avg_cost_usd)]),
   );
   const agents = table(
     ['agent', 'tasks', 'pass@1', `pass@${k}`, 'consistency', 'avg time', 'total $'],

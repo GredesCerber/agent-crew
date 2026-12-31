@@ -246,6 +246,14 @@ test('hostError: limit, sign-in and API errors are told apart from a failed task
   assert.equal(failed('unexpected status 401 Unauthorized'), 'auth');
   assert.equal(failed('unexpected status 503 Service Unavailable'), 'api');
   assert.equal(failed('the context window is full'), null);
+  assert.equal(failed('exceeded retry limit, last status: 429 Too Many Requests'), 'usage_limit');
+  assert.equal(failed('exceeded retry limit, last status: 503 Service Unavailable'), 'api');
+  assert.equal(failed('stream disconnected before completion: error sending request'), 'api');
+  const recovered = [{ type: 'error', message: 'Reconnecting... 1/5 (unexpected status 503)' }, { type: 'turn.failed', error: { message: 'the context window is full' } }];
+  assert.equal(codex.hostError({ code: 1, stdout: recovered.map((e) => JSON.stringify(e)).join('\n') }), null);
+  assert.equal(of({ api_error_status: 400, result: 'Credit balance is too low' }), 'usage_limit');
+  assert.equal(of({ api_error_status: null, result: "You've hit your session limit" }), 'usage_limit');
+  assert.equal(of({ api_error_status: 403, result: 'no access to the model' }), 'api');
 });
 
 test('runEval: a usage limit is not a task failure and stops that agent; a sign-in error stops the whole host', () => {

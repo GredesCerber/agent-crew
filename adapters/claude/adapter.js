@@ -189,8 +189,12 @@ export default {
     if (!result.is_error || result.terminal_reason !== 'api_error') return null;
     const status = result.api_error_status;
     const message = String(result.result ?? result.api_error ?? 'API error').slice(0, 200);
-    if (limit || status === 429) return { kind: 'usage_limit', message, resetsAt: limit?.resetsAt ?? null };
-    if (status === 401 || status === 403 || result.api_error === 'no_credential') return { kind: 'auth', message };
+    // "session limit" and other wordings usageLimit does not list, and an exhausted API credit (status 400)
+    if (limit || status === 429 || /you['\u2019]ve hit your [\w -]*limit|credit balance is too low/i.test(message)) {
+      return { kind: 'usage_limit', message, resetsAt: limit?.resetsAt ?? null };
+    }
+    // 403 is often one model the account may not use: it must not stop the other models of this host
+    if (status === 401 || result.api_error === 'no_credential') return { kind: 'auth', message };
     if (status === 400 || status === 413) return null;
     return { kind: 'api', message };
   },
