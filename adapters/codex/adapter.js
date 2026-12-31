@@ -75,8 +75,10 @@ export default {
         else if (o?.type === 'error') error = o.message ?? error;
       } catch { /* a noise line */ }
     }
-    const message = String(failed ?? error ?? '').slice(0, 200);
-    const limit = this.usageLimit({ logTail: `${stderr}\nerror: ${message}` });
+    // stderr speaks only when the host sent no event: otherwise an old line there would hide a failed task
+    const event = failed ?? error;
+    const message = String(event ?? stderr.trim()).slice(-200);
+    const limit = this.usageLimit({ logTail: event == null ? stderr : `error: ${event}` });
     if (limit || /\b429 Too Many Requests\b/i.test(message)) return { kind: 'usage_limit', message: message || 'usage limit reached', resetsAt: limit?.resetsAt ?? null };
     if (/\b(?:401 Unauthorized|not logged in)\b/i.test(message)) return { kind: 'auth', message };
     return /\b(?:403 Forbidden|unexpected status 5\d\d|last status: 5\d\d|stream disconnected)\b/i.test(message) ? { kind: 'api', message } : null;

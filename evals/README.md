@@ -32,7 +32,7 @@ crew eval --agents claude:opus,claude:sonnet --task fix-off-by-one --keep
    `claude --output-format json`; otherwise `null`), exit code.
 
 If the host cuts a run short (usage limit, sign-in or API error, as the adapter's `hostError` reads it), the run is not judged
-and is left out of every metric; `host_errors` counts such runs and the report is a warning. After a usage limit that agent
+and is left out of the scores and times (its cost still counts in `total_cost_usd`); `host_errors` counts such runs and the report is a warning. After a usage limit that agent
 is not launched again; after a sign-in error no agent of that host is. An agent that just fails the task still scores a failure.
 
 If an agent's binary cannot start, its remaining runs are skipped with an `agent_failed` error and the report is a warning.

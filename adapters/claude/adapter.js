@@ -186,7 +186,7 @@ export default {
     }
     const limit = this.usageLimit({ logTail: `${stderr}\n${stdout}` });
     if (!result) return limit ? { kind: 'usage_limit', message: 'usage limit reached', resetsAt: limit.resetsAt } : null;
-    if (!result.is_error || result.terminal_reason !== 'api_error') return null;
+    if (!result.is_error || (result.terminal_reason !== 'api_error' && !limit)) return null;
     const status = result.api_error_status;
     const message = String(result.result ?? result.api_error ?? 'API error').slice(0, 200);
     // "session limit" and other wordings usageLimit does not list, and an exhausted API credit (status 400)

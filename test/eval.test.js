@@ -252,6 +252,10 @@ test('hostError: limit, sign-in and API errors are told apart from a failed task
   const recovered = [{ type: 'error', message: 'Reconnecting... 1/5 (unexpected status 503)' }, { type: 'turn.failed', error: { message: 'the context window is full' } }];
   assert.equal(codex.hostError({ code: 1, stdout: recovered.map((e) => JSON.stringify(e)).join('\n') }), null);
   assert.equal(of({ api_error_status: 400, result: 'Credit balance is too low' }), 'usage_limit');
+  assert.equal(of({ terminal_reason: undefined, result: 'Claude AI usage limit reached|1893456000' }), 'usage_limit');
+  assert.equal(codex.hostError({ code: 1, stderr: 'Error: unexpected status 401 Unauthorized' }).kind, 'auth');
+  const full = JSON.stringify({ type: 'turn.failed', error: { message: 'the context window is full' } });
+  assert.equal(codex.hostError({ code: 1, stdout: full, stderr: "Error: you've hit your usage limit" }), null);
   assert.equal(of({ api_error_status: null, result: "You've hit your session limit" }), 'usage_limit');
   assert.equal(of({ api_error_status: 403, result: 'no access to the model' }), 'api');
 });
