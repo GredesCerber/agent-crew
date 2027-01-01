@@ -5,6 +5,9 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 
 ## [Unreleased]
 
+### Changed
+- The READMEs and the roadmap say what is left before 1.0 and what the five-minute tour needs after `crew init` (#297).
+
 ## [0.28.3] — 2026-12-31
 
 ### Fixed

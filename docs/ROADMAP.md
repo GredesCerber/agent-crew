@@ -21,9 +21,9 @@ The history of how we got here is in [`CHANGELOG.md`](../CHANGELOG.md) and [`ROA
 
 ## Next before 1.0
 
-1. **Prove the full loop on every advertised host.** Run a real task from claim through cross-vendor review and human-approved merge in a sandbox repo on Claude Code, Codex and Antigravity. Record evidence and blockers per host ([#184](https://github.com/GredesCerber/agent-crew/issues/184)).
-2. **Consolidate the command surface (ADR 0001 stage 5).** Use observed usage and the subtraction audit to propose which commands to combine, move out of the default path or retire, with a migration for each. The plan needs maintainer review before implementation ([#186](https://github.com/GredesCerber/agent-crew/issues/186)).
-3. **Rehearse with an outside team.** Recruit a team that did not build crew, use a non-hackathon repo and at least two hosts, then record time to first merged PR, refusals, interventions and participant feedback ([#187](https://github.com/GredesCerber/agent-crew/issues/187)).
+1. **Prove the full loop on every advertised host. Done** (0.25.0, [experiment 0003](experiments/0003-hosts-full-loop.md), [#184](https://github.com/GredesCerber/agent-crew/issues/184)): three tasks went claim → PR → cross-vendor review → merge with Claude Code, Codex and the Antigravity CLI. The Antigravity app has not run a full loop yet.
+2. **Consolidate the command surface (ADR 0001 stage 5).** The plan is [ADR 0002](adr/0002-consolidation.md) ([#186](https://github.com/GredesCerber/agent-crew/issues/186)). Grouped help shipped in 0.27.0 ([#202](https://github.com/GredesCerber/agent-crew/issues/202)). Next is a 30-day usage recount, not before 2027-01-10 ([#203](https://github.com/GredesCerber/agent-crew/issues/203)); the renames [#204](https://github.com/GredesCerber/agent-crew/issues/204)–[#208](https://github.com/GredesCerber/agent-crew/issues/208) wait for it.
+3. **Rehearse with an outside team.** The plan is [REHEARSAL.md](REHEARSAL.md) ([#187](https://github.com/GredesCerber/agent-crew/issues/187)); no team is found yet. Recruit a team that did not build crew, use a non-hackathon repo and at least two hosts, then record time to first merged PR, refusals, interventions and participant feedback.
 
 ## The order of work (ADR 0001)
 
@@ -33,7 +33,7 @@ The history of how we got here is in [`CHANGELOG.md`](../CHANGELOG.md) and [`ROA
 | 2. Detection and guidance | merges past the gates; honest `--local_checks`; the captain's next step | shipped in 0.16.0 |
 | 3. Prose → rules | areas, test weakening, tests-first, secrets at merge, review eligibility, rule bookkeeping | mostly shipped: secrets at merge blocks, the other new guard rules are advisories; rule bookkeeping shipped in 0.17.0 |
 | 4. Measurement | metric semantics; the discipline replay, then the single-agent baseline A/B | metric semantics and replay shipped in 0.16–0.17; the subtraction audit informed 0.24; the A/B is not planned for now (#7 closed by the maintainer, 2026-12-05) |
-| 5. Consolidation | merge read views, fold rare commands, move optional features out of the default surface | planning in [#186](https://github.com/GredesCerber/agent-crew/issues/186); no consolidation shipped |
+| 5. Consolidation | merge read views, fold rare commands, move optional features out of the default surface | plan in [ADR 0002](adr/0002-consolidation.md); grouped help shipped in 0.27.0, renames wait for [#203](https://github.com/GredesCerber/agent-crew/issues/203) |
 
 Changes that need explicit maintainer approval are listed in the ADR (Consequences).
 

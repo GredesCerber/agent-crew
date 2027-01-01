@@ -36,6 +36,8 @@ crew init crew-tour --solo
 
 **One task, from start to finish.** You write an issue with acceptance criteria and an `area:*` label, mark it ready (`crew task status 13 ready`) and tell your agent to work. These are the commands it runs. The output is from a real run of crew 0.26.0 in a test repo with several agents, shortened to the lines that matter.
 
+To run them yourself, the project has to be on GitHub first (the `next` lines above, or `crew up` from [Quick start](#quick-start)), and the default stack also needs [uv](https://docs.astral.sh/uv/) for its Python side.
+
 The agent takes the task. While it works, nobody else can take the same one. It gets a branch and a folder of its own, and goes to that folder:
 
 ```text
@@ -176,7 +178,7 @@ The tool installs from the public npm registry (no tokens):
 npm install -g @gredescerber/agent-crew
 ```
 
-The command is `crew`. Straight from GitHub instead: `npm install -g --allow-git=all github:GredesCerber/agent-crew#vX.Y.Z` (the tag of the release you want) (npm 12+ blocks git installs without the flag).
+The command is `crew`. Straight from GitHub instead: `npm install -g --allow-git=all github:GredesCerber/agent-crew#vX.Y.Z` (use the tag of the release you want; npm 12+ blocks git installs without the flag).
 
 Or clone it and link it (no dependencies; `npm link` only puts `crew` on PATH):
 
@@ -543,7 +545,7 @@ crew eval --agents claude,codex --runs 3         # tasks x agents x runs
 crew eval --agents claude:opus,claude:sonnet --task fix-off-by-one
 ```
 
-Each run happens in a fresh temporary copy of the fixture repo (pinned to `commit` when given): the agent is started through its adapter's `headless()`, then deterministic judges (`command` for tests/build, `grep` for a pattern in files) decide pass/fail. The report is a table plus `artifacts.results`: **pass@1**, **pass@k**, **consistency**, average time and cost (if the agent reports it) per agent and task; the full report is in `.crew/evals/`.
+Each run happens in a fresh temporary copy of the fixture repo (pinned to `commit` when given): the agent is started through its adapter's `headless()`, then deterministic judges (`command` for tests/build, `grep` for a pattern in files) decide pass/fail. The report is a table plus `artifacts.results`: **pass@1**, **pass@k**, **consistency**, average time and cost (if the agent reports it) per agent and task; the full report is in `.crew/evals/`. A run the host cut short (usage limit, sign-in or API error) is not scored as a failure: it is counted in `host_errors`.
 
 Tasks are `evals/tasks/*.json` in a format close to [agent-eval](https://github.com/joaquinhuigomez/agent-eval) (JSON instead of YAML, no dependencies), the fixture is `evals/fixtures/mini-app/`. The format, the mapping to agent-eval and how to add a task are in [`evals/README.md`](evals/README.md). In CI (`.github/workflows/eval.yml`) a `--dry-run` runs on PRs touching `templates/product/AGENTS.md`, `skills/`, `roles/`, `evals/`; a real run is started manually because agents need API keys.
 
@@ -595,7 +597,7 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). What prior art we studi
 - **When GitHub Actions do not run** (the repo owner's account is locked or over its limit), keep `crew tick --every 15` running on one machine: it does the scheduled work and runs the `check` job for open PRs (a clean checkout of the PR head, `crew.config.json` from the base commit, product dependencies, `crew check`), then posts the `check` status. A `check` job that GitHub failed without running a step says nothing about the commit, so its PR is checked here too. That red job stays beside the new status, and a protected `main` and `crew pr merge` want both green: push a commit or re-run the job once Actions work. `main` counts those statuses only after a repo admin runs `crew github setup --local_checks --apply`. The cost: while that is on, anyone with push access could set a status by hand, so switch back (`crew github setup --apply`) once Actions run. PRs from forks never run on a team machine. The real fix is the owner's billing, or moving the repo to an owner whose Actions run (free for a public repo).
 - **Claude Code cloud sessions** (claude.ai/code) work through crew too. The committed `.claude/settings.json` has a `SessionStart` hook that runs `.claude/crew-cloud-setup.mjs`: in a cloud session it installs the crew version the repo pins (`CREW_HARNESS`) and tells the agent to work through crew; on a local machine it does nothing. The agent names itself `claude@cloud-<session>`. The cloud's GitHub proxy blocks GraphQL (`gh issue`, `gh pr`), so there crew sends the same commands over REST (`gh api`). Set `CREW_GH_REST=1` to use REST anywhere, or `CREW_GH_REST=0` to turn it off. Two things REST cannot do: auto-merge (merge with `crew tick` or by hand) and pinning the digest issue. Project threads do not load the repo's hooks; open a session on the single repo.
 - **Operator warnings are a Claude Code pilot.** A `PostToolUse` hook on Bash and PowerShell shows the person at the keyboard a warning when the agent runs a raw `git commit`, pushes `main` or a non-task branch, or runs `gh pr create` or `gh pr merge --admin`; once per session and branch, never blocking. Codex, Antigravity and headless runs get no warning; actions crew never sees (your own terminal, the GitHub web UI) cannot be warned about. `crew digest` and `crew status` stay the place to look. Details: [docs/OPERATOR-WARNINGS.md](docs/OPERATOR-WARNINGS.md).
-- **Antigravity** works in the chat only: there is no headless run for `crew worker` or `crew eval` yet. It names itself through the crew MCP tools; for `crew` in its terminal it follows the plugin rule and sets `CREW_AGENT=gemini` first. If the crew tools are missing in the first conversation after opening a project, restart Antigravity once. Checked live in Antigravity 44.9 on Windows (tools, rules, skills, identity); a full task loop on it is still to be run.
+- **Antigravity** cannot be started by `crew worker` or `crew eval` yet; it works in the chat, or without a window when you run `agy -p` yourself ([docs/AGENT-SETUP.md](docs/AGENT-SETUP.md)). It names itself through the crew MCP tools; for `crew` in its terminal it follows the plugin rule and sets `CREW_AGENT=gemini` first. If the crew tools are missing in the first conversation after opening a project, restart Antigravity once. Checked live in Antigravity 44.9 on Windows (tools, rules, skills, identity). The full task loop has run with the Antigravity CLI ([experiment 0003](docs/experiments/0003-hosts-full-loop.md)), not yet in the app.
 - A commit status `crew-guard` set by `GITHUB_TOKEN` is counted with the GitHub Actions `app_id`; if your setup differs, set branch protection to accept "any source".
 
 ## Roadmap
@@ -608,8 +610,9 @@ Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). What prior art we studi
 - [x] **0.12**: Antigravity as an agent host
 - [x] **0.13–0.21**: see [`CHANGELOG.md`](CHANGELOG.md)
 - [x] **0.22–0.24**: human-approved `crew pr merge`, Claude Code cloud fixes, and simpler blocking rules after the subtraction audit. See [`CHANGELOG.md`](CHANGELOG.md).
+- [x] **0.25–0.28**: the full task loop proven on Claude Code, Codex and the Antigravity CLI, a shorter `crew help`, `crew pr read`, far fewer billed Actions minutes in private repositories, fixes from real use. See [`CHANGELOG.md`](CHANGELOG.md).
 
-Next before 1.0: [prove a full task loop on every advertised host](https://github.com/GredesCerber/agent-crew/issues/184), [plan the ADR 0001 stage 5 command consolidation](https://github.com/GredesCerber/agent-crew/issues/186), and [rehearse with an outside team](https://github.com/GredesCerber/agent-crew/issues/187). See the [roadmap](docs/ROADMAP.md#next-before-10) for the goals and evidence.
+Before 1.0, two things are left: [consolidate the command surface](docs/adr/0002-consolidation.md) (the help is grouped; renames wait for a [usage recount](https://github.com/GredesCerber/agent-crew/issues/203)) and [rehearse with an outside team](docs/REHEARSAL.md). No new features until then. See the [roadmap](docs/ROADMAP.md#next-before-10).
 
 ## Developing the tool itself
 
