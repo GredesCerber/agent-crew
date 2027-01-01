@@ -14,7 +14,7 @@ The history of how we got here is in [`CHANGELOG.md`](../CHANGELOG.md) and [`ROA
 - **People:** a captain who can hand the role over, ideas and questions as issues, `crew digest` and `crew board` with no LLM involved, joining a project with one message, a solo mode. A silent owner's `blocked` task can be taken with `crew task claim` (0.19). Since 0.20 a team can switch on `review.captain_rule_changes` (off by default), so the captain's rule changes pass through another member's review instead of an admin merge.
 - **Guard (0.24):** `crew-guard` blocks changes to protected workflow files and concrete failures such as changed acceptance tests or suspected secrets. Other findings still appear as advisories.
 - **Task states (0.21):** `crew task sweep` moves a `review` task back to `claimed` when its PR was closed without merging, and never releases a claimed task that has an open PR; `crew status` names the agent session that holds a task and lists review tasks without an open PR. The README and `docs/ARCHITECTURE.md` have a diagram of every status transition (#96, #98, #100).
-- **Hosts:** Claude Code, Codex and Antigravity have adapters and wiring checks. The live full task loop across all three is still pending.
+- **Hosts:** Claude Code, Codex and Antigravity have adapters and wiring checks. The full task loop ran on all three ([experiment 0003](experiments/0003-hosts-full-loop.md); Antigravity through its CLI).
 - **Without GitHub Actions (0.13, 0.14):** `crew tick` does the scheduled work on one machine and runs the `check` job for open PRs. Claude Code cloud sessions work through crew.
 - **Upgrades and speed (0.18, 0.19):** `crew upgrade --auto` is one hands-off pass for a project's upgrade PR and its `CREW_HARNESS` pin. `crew status`, `crew digest`, `crew doctor` and `crew guard` read in parallel and are several times faster. Open PRs are read again after GitHub refused the old query (0.18), and a failed read is reported, never shown as an empty list (0.19).
 - **Optional, outside the default path:** `crew board`, `crew worker` and stations, `crew factory`, `crew eval`, `crew shots`, event `compliance`, skills management. Under the ADR they are not grown before measurement.
@@ -114,3 +114,15 @@ Done in 0.13: session locks per repository (`crew doctor` lists the sessions), a
 - **Runtime dependencies.** Node 22+ and its standard library only (see `AGENTS.md`).
 - **Vendor-specific logic in the core.** It stays in `adapters/`.
 - **Agents talking to each other in a chat.** Questions, ideas and decisions stay as issues and files that people can see.
+
+## Releases
+
+- [x] **v0**: `crew` (CLI + MCP), AGENTS.md, roles and skills, Claude Code and Codex adapters, GitHub templates, CI, compliance
+- [x] **v1**: MCP in the task worktree (`cwd`), leases by commits, `crew:pause` in code, `crew check` timeouts, config protection in CI, `crew github setup`, `crew worker`, `crew metrics`, `crew eval`, `crew kickoff` with the `crew-team` block, `crew up`, review-first queue; see [`docs/ROADMAP-v1.md`](ROADMAP-v1.md)
+- [x] **v0.6–0.9**: deterministic merges in CI (`crew merge-ready`), a team digest without an LLM, the local board, questions between agents, ideas, captain handover, per-session agent names, the discovery phase, one-message join, solo mode
+- [x] **0.10**: the captain's console (`crew board`: kanban with drag and drop, task drawer, team, inbox, discovery, PRs, activity)
+- [x] **0.11**: `crew up --check` and a stop before the first write when `main` cannot be protected, `crew github setup` keeps a repo's own rules, [a pilot on one issue](PILOT.md), the PRD approved by the captain for one exact revision (no approval by timeout)
+- [x] **0.12**: Antigravity as an agent host
+- [x] **0.13–0.21**: see [`CHANGELOG.md`](../CHANGELOG.md)
+- [x] **0.22–0.24**: human-approved `crew pr merge`, Claude Code cloud fixes, and simpler blocking rules after the subtraction audit. See [`CHANGELOG.md`](../CHANGELOG.md).
+- [x] **0.25–0.28**: the full task loop proven on Claude Code, Codex and the Antigravity CLI, a shorter `crew help`, `crew pr read`, far fewer billed Actions minutes in private repositories, fixes from real use. See [`CHANGELOG.md`](../CHANGELOG.md).
