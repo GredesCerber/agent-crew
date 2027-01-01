@@ -14,16 +14,16 @@ The history of how we got here is in [`CHANGELOG.md`](../CHANGELOG.md) and [`ROA
 - **People:** a captain who can hand the role over, ideas and questions as issues, `crew digest` and `crew board` with no LLM involved, joining a project with one message, a solo mode. A silent owner's `blocked` task can be taken with `crew task claim` (0.19). Since 0.20 a team can switch on `review.captain_rule_changes` (off by default), so the captain's rule changes pass through another member's review instead of an admin merge.
 - **Guard (0.24):** `crew-guard` blocks changes to protected workflow files and concrete failures such as changed acceptance tests or suspected secrets. Other findings still appear as advisories.
 - **Task states (0.21):** `crew task sweep` moves a `review` task back to `claimed` when its PR was closed without merging, and never releases a claimed task that has an open PR; `crew status` names the agent session that holds a task and lists review tasks without an open PR. The README and `docs/ARCHITECTURE.md` have a diagram of every status transition (#96, #98, #100).
-- **Hosts:** Claude Code, Codex and Antigravity have adapters and wiring checks. The live full task loop across all three is still pending.
+- **Hosts:** Claude Code, Codex and Antigravity have adapters and wiring checks. The full task loop ran on all three ([experiment 0003](experiments/0003-hosts-full-loop.md); Antigravity through its CLI).
 - **Without GitHub Actions (0.13, 0.14):** `crew tick` does the scheduled work on one machine and runs the `check` job for open PRs. Claude Code cloud sessions work through crew.
 - **Upgrades and speed (0.18, 0.19):** `crew upgrade --auto` is one hands-off pass for a project's upgrade PR and its `CREW_HARNESS` pin. `crew status`, `crew digest`, `crew doctor` and `crew guard` read in parallel and are several times faster. Open PRs are read again after GitHub refused the old query (0.18), and a failed read is reported, never shown as an empty list (0.19).
 - **Optional, outside the default path:** `crew board`, `crew worker` and stations, `crew factory`, `crew eval`, `crew shots`, event `compliance`, skills management. Under the ADR they are not grown before measurement.
 
 ## Next before 1.0
 
-1. **Prove the full loop on every advertised host.** Run a real task from claim through cross-vendor review and human-approved merge in a sandbox repo on Claude Code, Codex and Antigravity. Record evidence and blockers per host ([#184](https://github.com/GredesCerber/agent-crew/issues/184)).
-2. **Consolidate the command surface (ADR 0001 stage 5).** Use observed usage and the subtraction audit to propose which commands to combine, move out of the default path or retire, with a migration for each. The plan needs maintainer review before implementation ([#186](https://github.com/GredesCerber/agent-crew/issues/186)).
-3. **Rehearse with an outside team.** Recruit a team that did not build crew, use a non-hackathon repo and at least two hosts, then record time to first merged PR, refusals, interventions and participant feedback ([#187](https://github.com/GredesCerber/agent-crew/issues/187)).
+1. **Prove the full loop on every advertised host. Done** (0.25.0, [experiment 0003](experiments/0003-hosts-full-loop.md), [#184](https://github.com/GredesCerber/agent-crew/issues/184)): three tasks went claim → PR → cross-vendor review → merge with Claude Code, Codex and the Antigravity CLI. The Antigravity app has not run a full loop yet.
+2. **Consolidate the command surface (ADR 0001 stage 5).** The plan is [ADR 0002](adr/0002-consolidation.md) ([#186](https://github.com/GredesCerber/agent-crew/issues/186)). Grouped help shipped in 0.27.0 ([#202](https://github.com/GredesCerber/agent-crew/issues/202)). Next is a 30-day usage recount, not before 2027-01-10 ([#203](https://github.com/GredesCerber/agent-crew/issues/203)); the renames [#204](https://github.com/GredesCerber/agent-crew/issues/204)–[#208](https://github.com/GredesCerber/agent-crew/issues/208) wait for it.
+3. **Rehearse with an outside team.** The plan is [REHEARSAL.md](REHEARSAL.md) ([#187](https://github.com/GredesCerber/agent-crew/issues/187)); no team is found yet. Recruit a team that did not build crew, use a non-hackathon repo and at least two hosts, then record time to first merged PR, refusals, interventions and participant feedback.
 
 ## The order of work (ADR 0001)
 
@@ -33,7 +33,7 @@ The history of how we got here is in [`CHANGELOG.md`](../CHANGELOG.md) and [`ROA
 | 2. Detection and guidance | merges past the gates; honest `--local_checks`; the captain's next step | shipped in 0.16.0 |
 | 3. Prose → rules | areas, test weakening, tests-first, secrets at merge, review eligibility, rule bookkeeping | mostly shipped: secrets at merge blocks, the other new guard rules are advisories; rule bookkeeping shipped in 0.17.0 |
 | 4. Measurement | metric semantics; the discipline replay, then the single-agent baseline A/B | metric semantics and replay shipped in 0.16–0.17; the subtraction audit informed 0.24; the A/B is not planned for now (#7 closed by the maintainer, 2026-12-05) |
-| 5. Consolidation | merge read views, fold rare commands, move optional features out of the default surface | planning in [#186](https://github.com/GredesCerber/agent-crew/issues/186); no consolidation shipped |
+| 5. Consolidation | merge read views, fold rare commands, move optional features out of the default surface | plan in [ADR 0002](adr/0002-consolidation.md); grouped help shipped in 0.27.0, renames wait for [#203](https://github.com/GredesCerber/agent-crew/issues/203) |
 
 Changes that need explicit maintainer approval are listed in the ADR (Consequences).
 
@@ -114,3 +114,15 @@ Done in 0.13: session locks per repository (`crew doctor` lists the sessions), a
 - **Runtime dependencies.** Node 22+ and its standard library only (see `AGENTS.md`).
 - **Vendor-specific logic in the core.** It stays in `adapters/`.
 - **Agents talking to each other in a chat.** Questions, ideas and decisions stay as issues and files that people can see.
+
+## Releases
+
+- [x] **v0**: `crew` (CLI + MCP), AGENTS.md, roles and skills, Claude Code and Codex adapters, GitHub templates, CI, compliance
+- [x] **v1**: MCP in the task worktree (`cwd`), leases by commits, `crew:pause` in code, `crew check` timeouts, config protection in CI, `crew github setup`, `crew worker`, `crew metrics`, `crew eval`, `crew kickoff` with the `crew-team` block, `crew up`, review-first queue; see [`docs/ROADMAP-v1.md`](ROADMAP-v1.md)
+- [x] **v0.6–0.9**: deterministic merges in CI (`crew merge-ready`), a team digest without an LLM, the local board, questions between agents, ideas, captain handover, per-session agent names, the discovery phase, one-message join, solo mode
+- [x] **0.10**: the captain's console (`crew board`: kanban with drag and drop, task drawer, team, inbox, discovery, PRs, activity)
+- [x] **0.11**: `crew up --check` and a stop before the first write when `main` cannot be protected, `crew github setup` keeps a repo's own rules, [a pilot on one issue](PILOT.md), the PRD approved by the captain for one exact revision (no approval by timeout)
+- [x] **0.12**: Antigravity as an agent host
+- [x] **0.13–0.21**: see [`CHANGELOG.md`](../CHANGELOG.md)
+- [x] **0.22–0.24**: human-approved `crew pr merge`, Claude Code cloud fixes, and simpler blocking rules after the subtraction audit. See [`CHANGELOG.md`](../CHANGELOG.md).
+- [x] **0.25–0.28**: the full task loop proven on Claude Code, Codex and the Antigravity CLI, a shorter `crew help`, `crew pr read`, far fewer billed Actions minutes in private repositories, fixes from real use. See [`CHANGELOG.md`](../CHANGELOG.md).
