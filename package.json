@@ -29,7 +29,7 @@
     "type": "git",
     "url": "git+https://github.com/GredesCerber/agent-crew.git"
   },
-  "license": "Apache-2.0",
+  "license": "MIT",
   "keywords": [
     "ai-agents",
     "claude-code",
