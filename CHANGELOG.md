@@ -6,6 +6,7 @@ Every PR adds a line under **Unreleased**; a release renames that section to the
 ## [Unreleased]
 
 ### Changed
+- The license is MIT instead of Apache-2.0. Versions up to 0.28.3 stay under Apache-2.0.
 - Both READMEs are short front pages in one format; the setup steps, concepts, command reference, worker and eval, event mode and limitations moved to pages in `docs/`, in both languages. The READMEs and the roadmap also say what is left before 1.0 and what the five-minute tour needs after `crew init` (#297).
 
 ## [0.28.3] — 2026-12-31

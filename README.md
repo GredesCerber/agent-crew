@@ -9,7 +9,7 @@
 <p align="center">
 <a href="https://github.com/GredesCerber/agent-crew/actions/workflows/ci.yml"><img src="https://github.com/GredesCerber/agent-crew/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
 <a href="https://www.npmjs.com/package/@gredescerber/agent-crew"><img src="https://img.shields.io/npm/v/@gredescerber/agent-crew" alt="npm"></a>
-<a href="LICENSE"><img src="https://img.shields.io/github/license/GredesCerber/agent-crew" alt="License: Apache-2.0"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/GredesCerber/agent-crew" alt="License: MIT"></a>
 </p>
 
 ![crew claims a task, shows a red check, then a green one, and opens a pull request that waits for another reviewer](https://raw.githubusercontent.com/GredesCerber/agent-crew/main/docs/images/tour.svg)
@@ -267,4 +267,4 @@ Rules for contributors (and their agents) are in [`AGENTS.md`](AGENTS.md) at the
 
 ## License
 
-[Apache-2.0](LICENSE)
+[MIT](LICENSE). Versions released earlier under Apache-2.0 (0.28.3 and older) stay under it.
